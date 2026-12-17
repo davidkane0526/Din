@@ -346,7 +346,7 @@ pub fn render_toolbar(
                     PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
                 );
                 let tx = ix + icon_sz + (5.0 * s).round() as i32;
-                let chev_x = hit.rect.right() - (11.0 * s);
+                let chev_x = hit.rect.right() as f32 - 11.0 * s;
                 let chev_y = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
                 texts.push(TextRun {
                     x: tx,
