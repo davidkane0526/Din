@@ -37,8 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, ULW_ALPHA, WM_CHAR,
     WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP, WS_VISIBLE,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WS_VISIBLE,
 };
 
 use crate::floating_ui::{
@@ -179,9 +179,8 @@ impl ScreenDrawSession {
         let now_ms = self.started_at.elapsed().as_millis() as u64;
         let caret = self.state.text_draft.is_some() && (now_ms / 530).is_multiple_of(2);
         self.last_caret_visible = caret;
-        let dst = unsafe {
-            std::slice::from_raw_parts_mut(canvas.layer.bits, canvas.layer.byte_len)
-        };
+        let dst =
+            unsafe { std::slice::from_raw_parts_mut(canvas.layer.bits, canvas.layer.byte_len) };
         composite_dynamic_frame(&self.state, &canvas.static_bgra, dst, now_ms, caret);
 
         let pt_dst = POINT {
@@ -524,11 +523,14 @@ fn expand_dock() {
         st.present_canvas();
         st.redraw_toolbar();
 
-        let target_x = (dock_rc.right - st.bar_layout.width)
-            .clamp(bounds.x + 8, (bounds.right() - st.bar_layout.width - 8).max(bounds.x + 8));
-        let target_y = dock_rc
-            .top
-            .clamp(bounds.y + 8, (bounds.bottom() - st.bar_layout.height - 8).max(bounds.y + 8));
+        let target_x = (dock_rc.right - st.bar_layout.width).clamp(
+            bounds.x + 8,
+            (bounds.right() - st.bar_layout.width - 8).max(bounds.x + 8),
+        );
+        let target_y = dock_rc.top.clamp(
+            bounds.y + 8,
+            (bounds.bottom() - st.bar_layout.height - 8).max(bounds.y + 8),
+        );
         Some((
             canvas_hwnd,
             st.toolbar_hwnd,
@@ -596,9 +598,10 @@ fn collapse_dock() {
         let b = st.state.bounds;
         let x = (dock_rc.right - st.bar_layout.width)
             .clamp(b.x + 8, (b.right() - st.bar_layout.width - 8).max(b.x + 8));
-        let y = dock_rc
-            .top
-            .clamp(b.y + 8, (b.bottom() - st.bar_layout.height - 8).max(b.y + 8));
+        let y = dock_rc.top.clamp(
+            b.y + 8,
+            (b.bottom() - st.bar_layout.height - 8).max(b.y + 8),
+        );
         let kept_canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd);
         Some((
             dropped_canvas,
@@ -1156,10 +1159,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                         st.tooltip.hide();
                     }
                     if st.drag_moved {
-                        return Some((
-                            st.drag_win_origin.x + dx,
-                            st.drag_win_origin.y + dy,
-                        ));
+                        return Some((st.drag_win_origin.x + dx, st.drag_win_origin.y + dy));
                     }
                     return None;
                 }
