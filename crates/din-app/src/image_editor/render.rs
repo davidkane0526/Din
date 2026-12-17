@@ -2448,7 +2448,7 @@ mod tests {
                 let b = buf[off];
                 let g = buf[off + 1];
                 let r = buf[off + 2];
-                if b > 160 && b > r + 40 {
+                if b > 160 && b > r.saturating_add(40) {
                     brand_pixels += 1;
                 }
                 if r > 200 && (60..170).contains(&g) && b < 90 {
