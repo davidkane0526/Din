@@ -14,7 +14,9 @@ use crate::session::ToolbarAction;
 use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{ToolbarTheme, DANGER, WHITE};
 
-use super::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState, DRAW_COLORS};
+use super::state::{
+    BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState, DRAW_COLORS,
+};
 
 const DOCK_BG: Rgba = Rgba::new(0x14, 0x19, 0x23, 0xFF);
 const DOCK_BORDER: Rgba = Rgba::new(0x2D, 0x37, 0x48, 0xFF);
@@ -289,13 +291,7 @@ impl ScreenDrawBarLayout {
         push_btn(ToolbarBtn::Undo, btn_sz, btn_y, btn_sz, &mut x);
         push_btn(ToolbarBtn::Redo, btn_sz, btn_y, btn_sz, &mut x);
         push_btn(ToolbarBtn::Clear, btn_sz, btn_y, btn_sz, &mut x);
-        push_btn(
-            ToolbarBtn::ToggleOrientation,
-            btn_sz,
-            btn_y,
-            btn_sz,
-            &mut x,
-        );
+        push_btn(ToolbarBtn::ToggleOrientation, btn_sz, btn_y, btn_sz, &mut x);
         push_btn(ToolbarBtn::Collapse, btn_sz, btn_y, btn_sz, &mut x);
 
         let width = x - gap + pad;

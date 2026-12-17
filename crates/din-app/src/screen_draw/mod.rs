@@ -38,8 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN, TPM_NONOTIFY,
     TPM_RETURNCMD, ULW_ALPHA, WM_CHAR, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::floating_ui::{
@@ -261,11 +261,8 @@ pub fn current_dock_orientation_str() -> &'static str {
 pub fn set_dock_orientation_str(key: &str) {
     let next = DockOrientation::from_str_key(key);
     let prev = PREFERRED_ORIENTATION.with(|o| o.replace(next));
-    let differs = ACTIVE_SESSION.with(|s| {
-        s.borrow()
-            .as_ref()
-            .is_some_and(|st| st.orientation != next)
-    });
+    let differs =
+        ACTIVE_SESSION.with(|s| s.borrow().as_ref().is_some_and(|st| st.orientation != next));
     if prev != next || differs {
         apply_orientation_to_active_session(next, false);
     }
@@ -583,8 +580,7 @@ fn expand_dock() {
                 } else {
                     dock_rc.left
                 };
-                let raw_y =
-                    dock_rc.top + (dock_rc.bottom - dock_rc.top - st.bar_layout.height) / 2;
+                let raw_y = dock_rc.top + (dock_rc.bottom - dock_rc.top - st.bar_layout.height) / 2;
                 (
                     raw_x.clamp(
                         bounds.x + 8,
@@ -1512,8 +1508,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                     return false;
                 };
                 st.tooltip.hide();
-                st.expanded
-                    && st.bar_layout.hit_test(pt) == Some(ToolbarBtn::Tool(DrawTool::Shape))
+                st.expanded && st.bar_layout.hit_test(pt) == Some(ToolbarBtn::Tool(DrawTool::Shape))
             });
             if is_shape_btn {
                 show_shape_picker_menu(hwnd);

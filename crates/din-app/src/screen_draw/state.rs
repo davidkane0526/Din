@@ -951,9 +951,18 @@ mod tests {
         st.activate_or_cycle_shape();
         assert_eq!(st.shape_kind, DrawShapeKind::Line);
 
-        assert_eq!(DockOrientation::from_str_key("horizontal"), DockOrientation::Horizontal);
-        assert_eq!(DockOrientation::from_str_key("other"), DockOrientation::Vertical);
-        assert_eq!(DockOrientation::Vertical.toggle(), DockOrientation::Horizontal);
+        assert_eq!(
+            DockOrientation::from_str_key("horizontal"),
+            DockOrientation::Horizontal
+        );
+        assert_eq!(
+            DockOrientation::from_str_key("other"),
+            DockOrientation::Vertical
+        );
+        assert_eq!(
+            DockOrientation::Vertical.toggle(),
+            DockOrientation::Horizontal
+        );
     }
 
     #[test]
