@@ -1,40 +1,181 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="256" height="256">
   <defs>
-    <linearGradient id="din-brand" x1="12%" y1="12%" x2="88%" y2="88%">
-      <stop offset="0%" stop-color="#06B6D4"/>
-      <stop offset="52%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#4F46E5"/>
+    <!-- Obsidian-charcoal base gradient -->
+    <linearGradient id="obsidian-base" x1="12%" y1="8%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#252C3D"/>
+      <stop offset="48%" stop-color="#131823"/>
+      <stop offset="100%" stop-color="#090C12"/>
     </linearGradient>
+
+    <!-- Specular glass border for base squircle -->
+    <linearGradient id="base-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="45%" stop-color="#94A3B8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    </linearGradient>
+
+    <!-- Ambient cyan & blue glow pools -->
+    <radialGradient id="ambient-cyan" cx="62%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#3B82F6" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090C12" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ambient-pin-glow" cx="35%" cy="32%" r="32%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#090C12" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Tilted frosted back card -->
+    <linearGradient id="glass-card-fill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#CBD5E1" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#64748B" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="glass-card-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+
+    <!-- Frosted platinum glass D -->
+    <linearGradient id="d-platinum" x1="15%" y1="8%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+
+    <!-- Electric cyan-to-azure fold reveal -->
+    <linearGradient id="cyan-accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="45%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+
+    <!-- Folded sticker flap -->
+    <linearGradient id="flap-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+
+    <!-- Micro-3D cyan pin head -->
+    <radialGradient id="pin-core" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#A5F3FC"/>
+      <stop offset="40%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </radialGradient>
+
+    <!-- Soft layered shadows -->
+    <filter id="card-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#020617" flood-opacity="0.55"/>
+    </filter>
+    <filter id="d-shadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="5" stdDeviation="4.5" flood-color="#020617" flood-opacity="0.65"/>
+    </filter>
+    <filter id="flap-shadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="-1.5" dy="2.5" stdDeviation="2" flood-color="#020617" flood-opacity="0.55"/>
+    </filter>
+    <filter id="pin-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2.5" flood-color="#020617" flood-opacity="0.7"/>
+    </filter>
+
+    <clipPath id="squircle-clip">
+      <rect x="4" y="4" width="120" height="120" rx="28"/>
+    </clipPath>
+    <!-- Exact D geometry clip (even-odd) so cyan reveal never bleeds into the inner counter -->
+    <clipPath id="d-shape-clip">
+      <path clip-rule="evenodd" d="
+        M 40 38
+        C 40 34.7 42.7 32 46 32
+        L 63 32
+        C 80.5 32 90 43.8 90 64
+        C 90 84.2 80.5 96 63 96
+        L 46 96
+        C 42.7 96 40 93.3 40 90
+        Z
+        M 54.5 46.5
+        L 54.5 81.5
+        L 62 81.5
+        C 71 81.5 75.5 75 75.5 64
+        C 75.5 53 71 46.5 62 46.5
+        Z
+      "/>
+    </clipPath>
+    <!-- Clip D to peel off top-right corner cleanly along the fold crease -->
+    <clipPath id="d-peeled-clip">
+      <path d="M 30 28 L 69 32 L 89.2 52.2 L 96 102 L 30 102 Z"/>
+    </clipPath>
   </defs>
-  <!-- Pure white rounded squircle base -->
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
-  <!-- Subtle screenshot viewfinder corner brackets -->
-  <g fill="none" stroke="#BAE6FD" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M 19 31 L 19 23 Q 19 19 23 19 L 31 19"/>
-    <path d="M 97 19 L 105 19 Q 109 19 109 23 L 109 31"/>
-    <path d="M 19 97 L 19 105 Q 19 109 23 109 L 31 109"/>
-    <path d="M 97 109 L 105 109 Q 109 109 109 105 L 109 97"/>
+
+  <!-- 1. Obsidian-charcoal squircle base + ambient radial glow -->
+  <g clip-path="url(#squircle-clip)">
+    <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#obsidian-base)"/>
+    <rect x="4" y="4" width="120" height="120" fill="url(#ambient-cyan)"/>
+    <rect x="4" y="4" width="120" height="120" fill="url(#ambient-pin-glow)"/>
   </g>
-  <!-- Soft cool center halo square -->
-  <rect x="31" y="32" width="64" height="64" rx="18" fill="#E0F2FE" opacity="0.55"/>
-  <!-- Bold geometric D monogram -->
-  <path fill="url(#din-brand)" fill-rule="evenodd" d="
-    M 39 40
-    C 39 36.7 41.7 34 45 34
-    L 61 34
-    C 78.5 34 89 45.2 89 64
-    C 89 82.8 78.5 94 61 94
-    L 45 94
-    C 41.7 94 39 91.3 39 88
-    Z
-    M 53.5 48
-    L 53.5 80
-    L 60.5 80
-    C 69.5 80 74 74.2 74 64
-    C 74 53.8 69.5 48 60.5 48
-    Z
+  <rect x="4.75" y="4.75" width="118.5" height="118.5" rx="27.25" fill="none" stroke="url(#base-rim)" stroke-width="1.5"/>
+
+  <!-- 2. Delicate translucent viewfinder corner ticks -->
+  <g fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 19 29 L 19 22 Q 19 19 22 19 L 29 19"/>
+    <path d="M 99 19 L 106 19 Q 109 19 109 22 L 109 29"/>
+    <path d="M 19 99 L 19 106 Q 19 109 22 109 L 29 109"/>
+    <path d="M 99 109 L 106 109 Q 109 109 109 106 L 109 99"/>
+  </g>
+
+  <!-- 3. Tilted frosted translucent back card -->
+  <g transform="rotate(-7 64 64)" filter="url(#card-shadow)">
+    <rect x="31" y="31" width="66" height="66" rx="16" fill="url(#glass-card-fill)" stroke="url(#glass-card-rim)" stroke-width="1.2"/>
+  </g>
+
+  <!-- 4. Luminous cyan/azure layer clipped strictly to the D body -->
+  <g clip-path="url(#d-shape-clip)">
+    <path fill="url(#cyan-accent)" d="M 68 31 L 92 31 L 92 54 L 68 54 Z"/>
+  </g>
+
+  <!-- 5. Sculpted frosted-platinum D with top-right sticker peel -->
+  <g filter="url(#d-shadow)">
+    <path clip-path="url(#d-peeled-clip)" fill="url(#d-platinum)" fill-rule="evenodd" d="
+      M 40 38
+      C 40 34.7 42.7 32 46 32
+      L 63 32
+      C 80.5 32 90 43.8 90 64
+      C 90 84.2 80.5 96 63 96
+      L 46 96
+      C 42.7 96 40 93.3 40 90
+      Z
+      M 54.5 46.5
+      L 54.5 81.5
+      L 62 81.5
+      C 71 81.5 75.5 75 75.5 64
+      C 75.5 53 71 46.5 62 46.5
+      Z
+    "/>
+  </g>
+
+  <!-- Crisp inner specular edge highlight on the D -->
+  <path clip-path="url(#d-peeled-clip)" fill="none" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1.1" d="
+    M 41 90
+    L 41 38
+    C 41 35.2 43.2 33 46 33
+    L 63 33
   "/>
-  <!-- Sleek angled geometric pin accent at top-right -->
-  <line x1="84" y1="44" x2="94" y2="34" stroke="#0F172A" stroke-width="6.5" stroke-linecap="round"/>
-  <circle cx="96" cy="32" r="7" fill="#06B6D4" stroke="#FFFFFF" stroke-width="2"/>
+
+  <!-- 6. Curled folded sticker flap aligned cleanly with D's outer shoulder -->
+  <g filter="url(#flap-shadow)">
+    <path fill="url(#flap-grad)" d="
+      M 69 32
+      L 89.1 52.1
+      L 73.8 52.1
+      Q 69 52.1 69 47.3
+      Z
+    "/>
+    <path fill="none" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="0.9" d="M 69.5 47.3 Q 69.5 51.6 73.8 51.6 L 88.2 51.6"/>
+  </g>
+
+  <!-- 7. Micro-3D glowing cyan pin anchoring the D's top-left corner -->
+  <g filter="url(#pin-shadow)">
+    <circle cx="43.5" cy="35.5" r="8.2" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.2"/>
+    <circle cx="43.5" cy="35.5" r="5.8" fill="url(#pin-core)"/>
+    <ellipse cx="41.8" cy="33.5" rx="2.1" ry="1.4" transform="rotate(-25 41.8 33.5)" fill="#FFFFFF" fill-opacity="0.85"/>
+  </g>
 </svg>
