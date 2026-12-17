@@ -46,14 +46,6 @@ impl BoardMode {
             Self::Blackboard => Self::Transparent,
         }
     }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Transparent => "白板",
-            Self::Whiteboard => "黑板",
-            Self::Blackboard => "透明",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -561,10 +553,6 @@ impl ScreenDrawState {
         });
         self.static_dirty = true;
         true
-    }
-
-    pub fn cancel_text(&mut self) -> bool {
-        self.text_draft.take().is_some()
     }
 
     pub fn tick_laser(&mut self, now_ms: u64) -> bool {

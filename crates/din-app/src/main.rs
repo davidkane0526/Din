@@ -37,11 +37,11 @@ use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{
     enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, is_capture_hotkey_id,
     save_png_with_dialog, write_image_to_clipboard, write_text_to_clipboard, HotKeyRegistration,
-    PlatformError, SingleInstance, TrayIcon, TrayMenuState, CMD_CAPTURE,
-    CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD,
-    CMD_RECENT_COLOR_BASE, CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS,
-    CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID,
-    HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
+    PlatformError, SingleInstance, TrayIcon, TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY,
+    CMD_EXIT, CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE,
+    CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
+    HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID,
+    WM_TRAY_ICON,
 };
 use tracing::{error, info, warn};
 use windows::core::w;
