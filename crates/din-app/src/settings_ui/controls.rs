@@ -25,9 +25,9 @@ use crate::theme::{
 use super::{
     ControlId, DropdownId, HitItem, InputId, NoticeKind, AI_PROTOCOL_OPTIONS,
     ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS,
-    HISTORY_LIMIT_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS,
-    SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
-    WATERMARK_OPACITY_OPTIONS,
+    FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS,
+    PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS,
+    WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 输入框行右侧可选附属控件（目前仅用于 API Key 明文显示/隐藏切换）。
@@ -605,6 +605,16 @@ pub(super) fn draw_overlay_layer(
     };
     let cfg = snap.config;
     let (labels, selected_idx): (Vec<&str>, usize) = match dd_id {
+        DropdownId::FloatingDockLayout => (
+            FLOATING_DOCK_LAYOUT_OPTIONS
+                .iter()
+                .map(|(_, l)| *l)
+                .collect(),
+            FLOATING_DOCK_LAYOUT_OPTIONS
+                .iter()
+                .position(|(k, _)| *k == cfg.floating_dock_layout)
+                .unwrap_or(0),
+        ),
         DropdownId::HistoryLimit => (
             HISTORY_LIMIT_OPTIONS.iter().map(|(_, l)| *l).collect(),
             HISTORY_LIMIT_OPTIONS

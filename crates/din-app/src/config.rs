@@ -123,6 +123,7 @@ pub struct AppConfig {
     pub ai_ocr_api_key: String,
     pub auto_start: bool,
     pub show_floating_dock: bool,
+    pub floating_dock_layout: String,
     /// 检查更新源：`cnb` / `github`。
     pub update_source: String,
     /// 启动时自动检查新版本并展示托盘/红点/桌面提醒（关闭后仍可手动检查更新）。
@@ -172,6 +173,7 @@ impl Default for AppConfig {
             ai_ocr_api_key: String::new(),
             auto_start: false,
             show_floating_dock: true,
+            floating_dock_layout: "vertical".into(),
             update_source: "github".into(),
             auto_check_update: true,
             ignored_update_version: String::new(),
@@ -449,6 +451,10 @@ impl AppConfig {
             self.show_floating_dock
         ));
         out.push_str(&format!(
+            "floating_dock_layout = \"{}\"\n",
+            escape_toml(&self.floating_dock_layout)
+        ));
+        out.push_str(&format!(
             "update_source = \"{}\"\n",
             escape_toml(&self.update_source)
         ));
@@ -620,6 +626,12 @@ impl AppConfig {
                 "show_floating_dock" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.show_floating_dock = b;
+                    }
+                }
+                "floating_dock_layout" => {
+                    let s = unescape_toml(val);
+                    if matches!(s.as_str(), "vertical" | "horizontal") {
+                        cfg.floating_dock_layout = s;
                     }
                 }
                 "show_shortcut_guide" => {
@@ -1349,6 +1361,7 @@ mod tests {
             ai_ocr_api_key: "sk-test-123".into(),
             auto_start: true,
             show_floating_dock: false,
+            floating_dock_layout: "horizontal".into(),
             update_source: "github".into(),
             auto_check_update: false,
             ignored_update_version: "v0.4.0".into(),

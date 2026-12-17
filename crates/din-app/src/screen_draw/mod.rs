@@ -4,9 +4,10 @@ mod render;
 mod state;
 mod toolbar;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::mem::size_of;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Once;
 use std::time::Instant;
 
@@ -33,12 +34,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
     RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongW, SetWindowPos,
     TrackPopupMenu, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOPMOST,
-    IDC_ARROW, IDC_CROSS, IDC_IBEAM, MF_SEPARATOR, MF_STRING, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, ULW_ALPHA, WM_CHAR,
-    WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WS_VISIBLE,
+    IDC_ARROW, IDC_CROSS, IDC_IBEAM, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, ULW_ALPHA, WM_CHAR, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::floating_ui::{
@@ -49,19 +50,23 @@ use crate::floating_ui::{
 use crate::text::{FontSet, TextRun};
 
 use self::render::{composite_dynamic_frame, render_static_layer};
-use self::state::{BoardMode, DrawTool, ScreenDrawState};
+use self::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState};
 use self::toolbar::{render_toolbar, ScreenDrawBarLayout, ToolbarBtn};
+
+pub const WM_DOCK_LAYOUT_CHANGED: u32 = WM_USER + 143;
 
 const CANVAS_CLASS: PCWSTR = w!("Din.ScreenDrawCanvasWindow");
 const TOOLBAR_CLASS: PCWSTR = w!("Din.ScreenDrawToolbarWindow");
 static REGISTER_CLASSES: Once = Once::new();
+static CONTROLLER_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const TIMER_ANIM: usize = 0x5201;
 const ANIM_INTERVAL_MS: u32 = 16;
 const DRAG_THRESHOLD_PX: i32 = 5;
 
 const DOCK_CMD_TOGGLE_EXPAND: usize = 1;
-const DOCK_CMD_HIDE_DOCK: usize = 2;
+const DOCK_CMD_TOGGLE_ORIENTATION: usize = 2;
+const DOCK_CMD_HIDE_DOCK: usize = 3;
 
 struct CanvasLayerBuffer {
     mem_dc: HDC,
@@ -137,6 +142,8 @@ struct ScreenDrawSession {
     toolbar_hwnd: HWND,
     tooltip: FloatingTooltip,
     expanded: bool,
+    orientation: DockOrientation,
+    collapsed_anchor: Option<PhysicalPoint>,
     state: ScreenDrawState,
     bar_layout: ScreenDrawBarLayout,
     bar_bgra: Vec<u8>,
@@ -230,6 +237,38 @@ impl ScreenDrawSession {
 
 thread_local! {
     static ACTIVE_SESSION: RefCell<Option<ScreenDrawSession>> = const { RefCell::new(None) };
+    static PREFERRED_ORIENTATION: Cell<DockOrientation> = const { Cell::new(DockOrientation::Vertical) };
+}
+
+pub fn set_controller_hwnd(hwnd: HWND) {
+    CONTROLLER_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+}
+
+fn notify_controller_layout_changed() {
+    let raw = CONTROLLER_HWND.load(Ordering::Relaxed);
+    if raw != 0 {
+        let ctrl = HWND(raw as *mut _);
+        unsafe {
+            let _ = PostMessageW(ctrl, WM_DOCK_LAYOUT_CHANGED, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+pub fn current_dock_orientation_str() -> &'static str {
+    PREFERRED_ORIENTATION.with(|o| o.get().as_str())
+}
+
+pub fn set_dock_orientation_str(key: &str) {
+    let next = DockOrientation::from_str_key(key);
+    let prev = PREFERRED_ORIENTATION.with(|o| o.replace(next));
+    let differs = ACTIVE_SESSION.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(|st| st.orientation != next)
+    });
+    if prev != next || differs {
+        apply_orientation_to_active_session(next, false);
+    }
 }
 
 pub fn is_dock_visible() -> bool {
@@ -260,7 +299,8 @@ pub fn show_floating_dock() {
         return;
     };
 
-    let bar_layout = ScreenDrawBarLayout::compute(scale, false);
+    let orientation = PREFERRED_ORIENTATION.with(|o| o.get());
+    let bar_layout = ScreenDrawBarLayout::compute(scale, false, orientation);
     let margin = (24.0 * scale).round() as i32;
     let bar_x = bounds.right() - bar_layout.width - margin;
     let bar_y = bounds.y + ((bounds.height as i32 - bar_layout.height) / 3).max(margin);
@@ -313,6 +353,8 @@ pub fn show_floating_dock() {
         toolbar_hwnd,
         tooltip,
         expanded: false,
+        orientation,
+        collapsed_anchor: None,
         state,
         bar_layout,
         bar_bgra,
@@ -508,11 +550,12 @@ fn expand_dock() {
             st.canvas = Some(ch);
         }
         let canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd)?;
+        st.collapsed_anchor = Some(PhysicalPoint::new(dock_rc.left, dock_rc.top));
         st.expanded = true;
         st.hovered_btn = None;
         st.state.click_through = false;
         st.state.static_dirty = true;
-        st.bar_layout = ScreenDrawBarLayout::compute(scale, true);
+        st.bar_layout = ScreenDrawBarLayout::compute(scale, true, st.orientation);
         st.bar_bgra.resize(
             st.bar_layout.width as usize * st.bar_layout.height as usize * 4,
             0,
@@ -521,14 +564,39 @@ fn expand_dock() {
         st.present_canvas();
         st.redraw_toolbar();
 
-        let target_x = (dock_rc.right - st.bar_layout.width).clamp(
-            bounds.x + 8,
-            (bounds.right() - st.bar_layout.width - 8).max(bounds.x + 8),
-        );
-        let target_y = dock_rc.top.clamp(
-            bounds.y + 8,
-            (bounds.bottom() - st.bar_layout.height - 8).max(bounds.y + 8),
-        );
+        let (target_x, target_y) = match st.orientation {
+            DockOrientation::Vertical => (
+                (dock_rc.right - st.bar_layout.width).clamp(
+                    bounds.x + 8,
+                    (bounds.right() - st.bar_layout.width - 8).max(bounds.x + 8),
+                ),
+                dock_rc.top.clamp(
+                    bounds.y + 8,
+                    (bounds.bottom() - st.bar_layout.height - 8).max(bounds.y + 8),
+                ),
+            ),
+            DockOrientation::Horizontal => {
+                let icon_cx = (dock_rc.left + dock_rc.right) / 2;
+                let on_right_half = icon_cx > bounds.x + bounds.width as i32 / 2;
+                let raw_x = if on_right_half {
+                    dock_rc.right - st.bar_layout.width
+                } else {
+                    dock_rc.left
+                };
+                let raw_y =
+                    dock_rc.top + (dock_rc.bottom - dock_rc.top - st.bar_layout.height) / 2;
+                (
+                    raw_x.clamp(
+                        bounds.x + 8,
+                        (bounds.right() - st.bar_layout.width - 8).max(bounds.x + 8),
+                    ),
+                    raw_y.clamp(
+                        bounds.y + 8,
+                        (bounds.bottom() - st.bar_layout.height - 8).max(bounds.y + 8),
+                    ),
+                )
+            }
+        };
         Some((
             canvas_hwnd,
             st.toolbar_hwnd,
@@ -576,7 +644,7 @@ fn collapse_dock() {
         }
         st.expanded = false;
         st.hovered_btn = None;
-        st.bar_layout = ScreenDrawBarLayout::compute(st.state.scale, false);
+        st.bar_layout = ScreenDrawBarLayout::compute(st.state.scale, false, st.orientation);
         st.bar_bgra.resize(
             st.bar_layout.width as usize * st.bar_layout.height as usize * 4,
             0,
@@ -594,9 +662,17 @@ fn collapse_dock() {
         st.redraw_toolbar();
 
         let b = st.state.bounds;
-        let x = (dock_rc.right - st.bar_layout.width)
-            .clamp(b.x + 8, (b.right() - st.bar_layout.width - 8).max(b.x + 8));
-        let y = dock_rc.top.clamp(
+        let (raw_x, raw_y) = if let Some(anchor) = st.collapsed_anchor.take() {
+            (anchor.x, anchor.y)
+        } else {
+            let rx = match st.orientation {
+                DockOrientation::Vertical => dock_rc.right - st.bar_layout.width,
+                DockOrientation::Horizontal => dock_rc.left,
+            };
+            (rx, dock_rc.top)
+        };
+        let x = raw_x.clamp(b.x + 8, (b.right() - st.bar_layout.width - 8).max(b.x + 8));
+        let y = raw_y.clamp(
             b.y + 8,
             (b.bottom() - st.bar_layout.height - 8).max(b.y + 8),
         );
@@ -623,6 +699,76 @@ fn collapse_dock() {
         }
         apply_rounded_window_region(bar_hwnd, w, h, r);
         sync_anim_timer();
+    }
+}
+
+fn toggle_orientation(notify_controller: bool) {
+    let next = PREFERRED_ORIENTATION.with(|o| {
+        let toggled = o.get().toggle();
+        o.set(toggled);
+        toggled
+    });
+    apply_orientation_to_active_session(next, notify_controller);
+}
+
+fn apply_orientation_to_active_session(next: DockOrientation, notify_controller: bool) {
+    let prep = ACTIVE_SESSION.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        if st.orientation == next {
+            return None;
+        }
+        st.orientation = next;
+        st.tooltip.hide();
+        st.hovered_btn = None;
+        st.bar_layout = ScreenDrawBarLayout::compute(st.state.scale, st.expanded, next);
+        st.bar_bgra.resize(
+            st.bar_layout.width as usize * st.bar_layout.height as usize * 4,
+            0,
+        );
+        st.redraw_toolbar();
+        if !st.expanded {
+            return None;
+        }
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(st.toolbar_hwnd, &mut rc);
+        }
+        let b = st.state.bounds;
+        let mid_x = (rc.left + rc.right) / 2;
+        let on_right_half = mid_x > b.x + b.width as i32 / 2;
+        let x = if on_right_half {
+            rc.right - st.bar_layout.width
+        } else {
+            rc.left
+        }
+        .clamp(b.x + 8, (b.right() - st.bar_layout.width - 8).max(b.x + 8));
+        let y = rc.top.clamp(
+            b.y + 8,
+            (b.bottom() - st.bar_layout.height - 8).max(b.y + 8),
+        );
+        let canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd);
+        Some((
+            canvas_hwnd,
+            st.toolbar_hwnd,
+            x,
+            y,
+            st.bar_layout.width,
+            st.bar_layout.height,
+            st.bar_layout.radius.round() as i32,
+        ))
+    });
+    if let Some((canvas_hwnd, bar_hwnd, x, y, w, h, r)) = prep {
+        unsafe {
+            let _ = SetWindowPos(bar_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+        }
+        apply_rounded_window_region(bar_hwnd, w, h, r);
+        if let Some(ch) = canvas_hwnd {
+            ensure_topmost_order(ch, bar_hwnd);
+        }
+    }
+    if notify_controller {
+        notify_controller_layout_changed();
     }
 }
 
@@ -742,6 +888,10 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
             }
             return;
         }
+        ToolbarBtn::ToggleOrientation => {
+            toggle_orientation(true);
+            return;
+        }
         ToolbarBtn::Collapse => {
             collapse_dock();
             return;
@@ -755,6 +905,7 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
         let prev_ct = st.state.click_through;
         match btn {
             ToolbarBtn::ClickThrough => st.state.toggle_click_through(),
+            ToolbarBtn::Tool(DrawTool::Shape) => st.state.activate_or_cycle_shape(),
             ToolbarBtn::Tool(tool) => st.state.select_tool(tool),
             ToolbarBtn::Size(idx) => st.state.select_size(idx),
             ToolbarBtn::Color(idx) => st.state.select_color(idx),
@@ -773,7 +924,7 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
             ToolbarBtn::Clear => {
                 st.state.clear_all();
             }
-            ToolbarBtn::ToggleExpand | ToolbarBtn::Collapse => {}
+            ToolbarBtn::ToggleExpand | ToolbarBtn::ToggleOrientation | ToolbarBtn::Collapse => {}
         }
         st.present_canvas();
         st.redraw_toolbar();
@@ -796,8 +947,78 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
     }
 }
 
+fn show_shape_picker_menu(hwnd: HWND) {
+    let current_kind = ACTIVE_SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|s| s.state.shape_kind)
+            .unwrap_or(DrawShapeKind::Line)
+    });
+    let cmd = unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        for (idx, &kind) in DrawShapeKind::ALL.iter().enumerate() {
+            let text: Vec<u16> = format!("{}\0", kind.label()).encode_utf16().collect();
+            let flags = if kind == current_kind {
+                MF_STRING | MF_CHECKED
+            } else {
+                MF_STRING | MF_UNCHECKED
+            };
+            let _ = AppendMenuW(menu, flags, idx + 1, PCWSTR(text.as_ptr()));
+        }
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let picked = TrackPopupMenu(
+            menu,
+            TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            None,
+        );
+        let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(menu);
+        picked.0 as usize
+    };
+
+    if let Some(&kind) = cmd.checked_sub(1).and_then(|i| DrawShapeKind::ALL.get(i)) {
+        let sync = ACTIVE_SESSION.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let st = guard.as_mut()?;
+            let prev_ct = st.state.click_through;
+            st.state.select_shape_kind(kind);
+            st.present_canvas();
+            st.redraw_toolbar();
+            let ct_changed = prev_ct != st.state.click_through;
+            let canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd)?;
+            Some((
+                canvas_hwnd,
+                st.toolbar_hwnd,
+                st.state.click_through,
+                ct_changed,
+            ))
+        });
+        if let Some((canvas_hwnd, toolbar_hwnd, click_through, ct_changed)) = sync {
+            if ct_changed {
+                sync_canvas_click_through(canvas_hwnd, toolbar_hwnd, click_through);
+            } else {
+                ensure_topmost_order(canvas_hwnd, toolbar_hwnd);
+            }
+            sync_anim_timer();
+        }
+    }
+}
+
 fn show_dock_context_menu(hwnd: HWND) {
-    let expanded = ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|s| s.expanded));
+    let (expanded, orientation) = ACTIVE_SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|s| (s.expanded, s.orientation))
+            .unwrap_or((false, DockOrientation::Vertical))
+    });
     let cmd = unsafe {
         let Ok(menu) = CreatePopupMenu() else {
             return;
@@ -809,12 +1030,24 @@ fn show_dock_context_menu(hwnd: HWND) {
         }
         .encode_utf16()
         .collect();
+        let orient_text: Vec<u16> = match orientation {
+            DockOrientation::Vertical => "切换为横向工具栏\0",
+            DockOrientation::Horizontal => "切换为竖向工具坞\0",
+        }
+        .encode_utf16()
+        .collect();
         let hide_text: Vec<u16> = "隐藏桌面悬浮图标\0".encode_utf16().collect();
         let _ = AppendMenuW(
             menu,
             MF_STRING,
             DOCK_CMD_TOGGLE_EXPAND,
             PCWSTR(toggle_text.as_ptr()),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            DOCK_CMD_TOGGLE_ORIENTATION,
+            PCWSTR(orient_text.as_ptr()),
         );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(
@@ -848,6 +1081,7 @@ fn show_dock_context_menu(hwnd: HWND) {
                 expand_dock();
             }
         }
+        DOCK_CMD_TOGGLE_ORIENTATION => toggle_orientation(true),
         DOCK_CMD_HIDE_DOCK => hide_floating_dock(),
         _ => {}
     }
@@ -1064,11 +1298,9 @@ unsafe extern "system" fn canvas_wnd_proc(
                     handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Highlighter))
                 }
                 v if v == b'3' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Laser)),
-                v if v == b'4' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Rect)),
-                v if v == b'5' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Ellipse)),
-                v if v == b'6' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Arrow)),
-                v if v == b'7' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Text)),
-                v if v == b'8' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Eraser)),
+                v if v == b'4' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Shape)),
+                v if v == b'5' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Text)),
+                v if v == b'6' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Eraser)),
                 v if v == b'B' as u16 => handle_toolbar_click(ToolbarBtn::BoardCycle),
                 v if v == b'H' as u16 => handle_toolbar_click(ToolbarBtn::ToggleInkVisible),
                 v if v == b'S' as u16 => handle_toolbar_click(ToolbarBtn::Spotlight),
@@ -1154,6 +1386,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                         && (dx.abs() > DRAG_THRESHOLD_PX || dy.abs() > DRAG_THRESHOLD_PX)
                     {
                         st.drag_moved = true;
+                        st.collapsed_anchor = None;
                         st.tooltip.hide();
                     }
                     if st.drag_moved {
@@ -1172,8 +1405,12 @@ unsafe extern "system" fn toolbar_wnd_proc(
                 }
                 if let Some(btn) = next_btn {
                     if let Some(rect) = st.bar_layout.rect_of(btn) {
-                        let (label, keys) =
-                            toolbar::toolbar_tooltip_spec(btn, &st.state, st.expanded);
+                        let (label, keys) = toolbar::toolbar_tooltip_spec(
+                            btn,
+                            &st.state,
+                            st.expanded,
+                            st.orientation,
+                        );
                         st.tooltip.show_for_button(hwnd, rect, label, keys);
                     }
                 } else {
@@ -1268,12 +1505,21 @@ unsafe extern "system" fn toolbar_wnd_proc(
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            ACTIVE_SESSION.with(|slot| {
-                if let Some(st) = slot.borrow_mut().as_mut() {
-                    st.tooltip.hide();
-                }
+            let pt = mouse_point(lparam);
+            let is_shape_btn = ACTIVE_SESSION.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(st) = guard.as_mut() else {
+                    return false;
+                };
+                st.tooltip.hide();
+                st.expanded
+                    && st.bar_layout.hit_test(pt) == Some(ToolbarBtn::Tool(DrawTool::Shape))
             });
-            show_dock_context_menu(hwnd);
+            if is_shape_btn {
+                show_shape_picker_menu(hwnd);
+            } else {
+                show_dock_context_menu(hwnd);
+            }
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {

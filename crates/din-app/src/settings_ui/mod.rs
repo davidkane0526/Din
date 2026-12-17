@@ -110,6 +110,11 @@ pub(super) const HISTORY_LIMIT_OPTIONS: [(usize, &str); 4] = [
     (200, "保留 200 条"),
 ];
 
+pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] = [
+    ("vertical", "竖向工具坞（Epic Pen 风格）"),
+    ("horizontal", "横向工具栏（单排紧凑）"),
+];
+
 pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] = [
     (false, "智能最小 UI 元素（推荐）"),
     (true, "仅检测顶层窗口"),
@@ -221,6 +226,7 @@ impl SettingsTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DropdownId {
+    FloatingDockLayout,
     UpdateSource,
     HistoryLimit,
     SnapMode,
@@ -2027,6 +2033,12 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
 
 fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) {
     match dd_id {
+        DropdownId::FloatingDockLayout => {
+            if let Some(&(k, _)) = FLOATING_DOCK_LAYOUT_OPTIONS.get(idx) {
+                st.config.floating_dock_layout = k.to_string();
+                persist_config(st, "悬浮画笔展开方向已更新", false);
+            }
+        }
         DropdownId::HistoryLimit => {
             if let Some(&(v, _)) = HISTORY_LIMIT_OPTIONS.get(idx) {
                 st.config.history_limit = v;

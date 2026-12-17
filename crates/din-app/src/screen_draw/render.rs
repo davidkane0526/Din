@@ -5,7 +5,7 @@ use din_core::{PhysicalPoint, Rgba};
 use crate::text::rasterize_text_mask;
 
 use super::state::{
-    ActiveDraft, BoardMode, DrawItem, DrawTool, LaserStroke, ScreenDrawState, TextDraft,
+    ActiveDraft, BoardMode, DrawItem, DrawShapeKind, LaserStroke, ScreenDrawState, TextDraft,
     HIGHLIGHTER_ALPHA, LASER_LIFETIME_MS,
 };
 
@@ -115,13 +115,16 @@ pub fn composite_dynamic_frame(
             ActiveDraft::Highlighter(pts) => {
                 draw_highlighter(&mut buf, pts, color, thickness * 2.6)
             }
-            ActiveDraft::Shape { start, end } => match state.tool {
-                DrawTool::Ellipse => draw_ellipse(&mut buf, *start, *end, color, thickness),
-                _ => draw_rect(&mut buf, *start, *end, color, thickness),
+            ActiveDraft::Shape { kind, start, end } => match kind {
+                DrawShapeKind::Line => {
+                    draw_capsule(&mut buf, *start, *end, color, thickness, color.a)
+                }
+                DrawShapeKind::Arrow => draw_arrow(&mut buf, *start, *end, color, thickness),
+                DrawShapeKind::Circle | DrawShapeKind::Ellipse => {
+                    draw_ellipse(&mut buf, *start, *end, color, thickness)
+                }
+                DrawShapeKind::Rect => draw_rect(&mut buf, *start, *end, color, thickness),
             },
-            ActiveDraft::Arrow { start, end } => {
-                draw_arrow(&mut buf, *start, *end, color, thickness)
-            }
         }
     }
 
@@ -156,6 +159,12 @@ fn draw_item(buf: &mut PremulBuf<'_>, item: &DrawItem) {
             color,
             thickness,
         } => draw_highlighter(buf, points, *color, *thickness),
+        DrawItem::Line {
+            start,
+            end,
+            color,
+            thickness,
+        } => draw_capsule(buf, *start, *end, *color, *thickness, color.a),
         DrawItem::Rect {
             start,
             end,
@@ -665,7 +674,7 @@ fn draw_spotlight(
 mod tests {
     use din_core::PhysicalRect;
 
-    use super::super::state::SPOTLIGHT_DIM_ALPHA;
+    use super::super::state::{DrawTool, SPOTLIGHT_DIM_ALPHA};
     use super::*;
 
     #[test]
@@ -744,5 +753,23 @@ mod tests {
             assert_eq!(*px, [0, 0, 0, 1]);
         }
         assert_eq!(st.items.len(), 1);
+    }
+
+    #[test]
+    fn line_shape_renders_visible_premul_pixels() {
+        let bounds = PhysicalRect::new(0, 0, 80, 60);
+        let mut st = ScreenDrawState::new(bounds, 1.0);
+        st.select_shape_kind(DrawShapeKind::Line);
+        st.begin_pointer(PhysicalPoint::new(10, 30), 10);
+        st.move_pointer(PhysicalPoint::new(70, 30), false, 20);
+        assert!(st.end_pointer());
+
+        let mut buf = vec![0u8; 80 * 60 * 4];
+        render_static_layer(&st, &mut buf);
+        let mid = (30 * 80 + 40) * 4;
+        assert!(buf[mid + 3] > 200);
+        for px in buf.as_chunks::<4>().0 {
+            assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
+        }
     }
 }

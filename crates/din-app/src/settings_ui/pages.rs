@@ -31,9 +31,9 @@ use super::controls::{draw_mini_checkerboard, InputAccessory, PageCtx, PathActio
 use super::{
     ActiveHotkeys, ControlId, DropdownId, HitItem, HotkeyTarget, InputId, PathField, SettingsTab,
     AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
-    ANNO_THICKNESS_OPTIONS, HISTORY_LIMIT_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS,
-    PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS,
-    WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, OCR_OPTIONS,
+    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS,
+    UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -75,7 +75,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> 
     let cfg = view.config;
     let path_h = ctx.path_row_height();
 
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 3 + path_h;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 4 + path_h;
     draw_panel_card(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -99,6 +99,20 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> 
         false,
         cfg.show_floating_dock,
         ControlId::CheckShowFloatingDock,
+        true,
+    );
+    ry += pt.row_h;
+
+    let layout_label = FLOATING_DOCK_LAYOUT_OPTIONS
+        .iter()
+        .find(|(k, _)| *k == cfg.floating_dock_layout)
+        .map(|(_, l)| *l)
+        .unwrap_or("竖向工具坞（Epic Pen 风格）");
+    ctx.dropdown_row(
+        ry,
+        "悬浮画笔展开方向",
+        layout_label,
+        DropdownId::FloatingDockLayout,
         true,
     );
     ry += pt.row_h;

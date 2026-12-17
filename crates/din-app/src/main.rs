@@ -248,6 +248,7 @@ impl AppController {
             || self.config.hotkey_screen_draw != next.hotkey_screen_draw;
         let auto_check_changed = self.config.auto_check_update != next.auto_check_update;
         let dock_changed = self.config.show_floating_dock != next.show_floating_dock;
+        let dock_layout_changed = self.config.floating_dock_layout != next.floating_dock_layout;
         let expected_history_dir = AppConfig::app_data_dir().join("history");
         if self.history.root() != expected_history_dir {
             self.history = HistoryStore::open(expected_history_dir);
@@ -259,6 +260,9 @@ impl AppController {
             next.pin_default_topmost,
         );
         self.config = next;
+        if dock_layout_changed {
+            screen_draw::set_dock_orientation_str(&self.config.floating_dock_layout);
+        }
         if dock_changed {
             screen_draw::set_dock_visible(self.config.show_floating_dock);
         }
@@ -672,6 +676,7 @@ fn run_app() -> Result<(), PlatformError> {
 
     let auto_check_update = config.auto_check_update;
     let show_floating_dock = config.show_floating_dock;
+    let floating_dock_layout = config.floating_dock_layout.clone();
     let controller = Box::new(RefCell::new(AppController {
         hwnd,
         tray,
@@ -690,6 +695,7 @@ fn run_app() -> Result<(), PlatformError> {
     pin::set_controller_hwnd(hwnd);
     record_ui::set_controller_hwnd(hwnd);
     settings_ui::set_controller_hwnd(hwnd);
+    screen_draw::set_controller_hwnd(hwnd);
     let controller_ptr = Box::into_raw(controller);
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, controller_ptr as isize);
@@ -705,6 +711,7 @@ fn run_app() -> Result<(), PlatformError> {
     {
         warn!("failed to send Din startup notification");
     }
+    screen_draw::set_dock_orientation_str(&floating_dock_layout);
     if show_floating_dock {
         screen_draw::show_floating_dock();
     }
@@ -796,6 +803,17 @@ unsafe extern "system" fn controller_wnd_proc(
         WM_TIMER if wparam.0 == TIMER_IDLE_MAINTENANCE => {
             let has_overlay = controller.borrow().overlay.is_some();
             memory::periodic_idle_maintenance(has_overlay);
+            LRESULT(0)
+        }
+        screen_draw::WM_DOCK_LAYOUT_CHANGED => {
+            let next_layout = screen_draw::current_dock_orientation_str().to_string();
+            let mut c = controller.borrow_mut();
+            if c.config.floating_dock_layout != next_layout {
+                c.config.floating_dock_layout = next_layout;
+                if let Err(err) = c.config.save() {
+                    warn!("failed to persist floating dock layout: {err}");
+                }
+            }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_BG_UPDATE_CHECK => {

@@ -20,13 +20,80 @@ pub const SPOTLIGHT_DIM_ALPHA: u8 = 175;
 const MAX_UNDO_DEPTH: usize = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockOrientation {
+    Vertical,
+    Horizontal,
+}
+
+impl DockOrientation {
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Vertical => Self::Horizontal,
+            Self::Horizontal => Self::Vertical,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Vertical => "vertical",
+            Self::Horizontal => "horizontal",
+        }
+    }
+
+    pub fn from_str_key(s: &str) -> Self {
+        if s.eq_ignore_ascii_case("horizontal") {
+            Self::Horizontal
+        } else {
+            Self::Vertical
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawShapeKind {
+    Line,
+    Arrow,
+    Circle,
+    Ellipse,
+    Rect,
+}
+
+impl DrawShapeKind {
+    pub const ALL: [Self; 5] = [
+        Self::Line,
+        Self::Arrow,
+        Self::Circle,
+        Self::Ellipse,
+        Self::Rect,
+    ];
+
+    pub const fn cycle(self) -> Self {
+        match self {
+            Self::Line => Self::Arrow,
+            Self::Arrow => Self::Circle,
+            Self::Circle => Self::Ellipse,
+            Self::Ellipse => Self::Rect,
+            Self::Rect => Self::Line,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Line => "直线",
+            Self::Arrow => "箭头",
+            Self::Circle => "圆形",
+            Self::Ellipse => "椭圆",
+            Self::Rect => "矩形",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrawTool {
     Pen,
     Highlighter,
     Laser,
-    Rect,
-    Ellipse,
-    Arrow,
+    Shape,
     Text,
     Eraser,
 }
@@ -57,6 +124,12 @@ pub enum DrawItem {
     },
     Highlighter {
         points: Vec<PhysicalPoint>,
+        color: Rgba,
+        thickness: f32,
+    },
+    Line {
+        start: PhysicalPoint,
+        end: PhysicalPoint,
         color: Rgba,
         thickness: f32,
     },
@@ -104,10 +177,7 @@ pub enum ActiveDraft {
     Pen(Vec<PhysicalPoint>),
     Highlighter(Vec<PhysicalPoint>),
     Shape {
-        start: PhysicalPoint,
-        end: PhysicalPoint,
-    },
-    Arrow {
+        kind: DrawShapeKind,
         start: PhysicalPoint,
         end: PhysicalPoint,
     },
@@ -133,6 +203,7 @@ pub struct ScreenDrawState {
     pub bounds: PhysicalRect,
     pub scale: f32,
     pub tool: DrawTool,
+    pub shape_kind: DrawShapeKind,
     pub board: BoardMode,
     pub click_through: bool,
     pub color_idx: usize,
@@ -158,6 +229,7 @@ impl ScreenDrawState {
             bounds,
             scale,
             tool: DrawTool::Pen,
+            shape_kind: DrawShapeKind::Line,
             board: BoardMode::Transparent,
             click_through: false,
             color_idx: 0,
@@ -207,6 +279,23 @@ impl ScreenDrawState {
         if self.click_through {
             self.click_through = false;
             self.static_dirty = true;
+        }
+    }
+
+    pub fn select_shape_kind(&mut self, kind: DrawShapeKind) {
+        self.shape_kind = kind;
+        self.select_tool(DrawTool::Shape);
+    }
+
+    pub fn activate_or_cycle_shape(&mut self) {
+        if !self.click_through && self.tool == DrawTool::Shape {
+            self.commit_text();
+            self.draft = None;
+            self.active_laser = None;
+            self.erasing = false;
+            self.shape_kind = self.shape_kind.cycle();
+        } else {
+            self.select_tool(DrawTool::Shape);
         }
     }
 
@@ -382,11 +471,12 @@ impl ScreenDrawState {
                 });
                 self.active_laser = Some(self.laser_strokes.len() - 1);
             }
-            DrawTool::Rect | DrawTool::Ellipse => {
-                self.draft = Some(ActiveDraft::Shape { start: pt, end: pt });
-            }
-            DrawTool::Arrow => {
-                self.draft = Some(ActiveDraft::Arrow { start: pt, end: pt });
+            DrawTool::Shape => {
+                self.draft = Some(ActiveDraft::Shape {
+                    kind: self.shape_kind,
+                    start: pt,
+                    end: pt,
+                });
             }
             DrawTool::Text => {
                 self.commit_text();
@@ -434,24 +524,23 @@ impl ScreenDrawState {
                 }
                 false
             }
-            Some(ActiveDraft::Shape { start, end }) => {
-                let target = if shift_held {
-                    snap_square(*start, pt)
-                } else {
-                    pt
-                };
-                if *end != target {
-                    *end = target;
-                    true
-                } else {
-                    false
-                }
-            }
-            Some(ActiveDraft::Arrow { start, end }) => {
-                let target = if shift_held {
-                    snap_45_degrees(*start, pt)
-                } else {
-                    pt
+            Some(ActiveDraft::Shape { kind, start, end }) => {
+                let target = match kind {
+                    DrawShapeKind::Line | DrawShapeKind::Arrow => {
+                        if shift_held {
+                            snap_45_degrees(*start, pt)
+                        } else {
+                            pt
+                        }
+                    }
+                    DrawShapeKind::Circle => snap_square(*start, pt),
+                    DrawShapeKind::Ellipse | DrawShapeKind::Rect => {
+                        if shift_held {
+                            snap_square(*start, pt)
+                        } else {
+                            pt
+                        }
+                    }
                 };
                 if *end != target {
                     *end = target;
@@ -493,36 +582,52 @@ impl ScreenDrawState {
                     thickness: thickness * 2.6,
                 }
             }
-            ActiveDraft::Shape { start, end } => {
-                if (start.x - end.x).abs() < 3 && (start.y - end.y).abs() < 3 {
-                    return false;
-                }
-                match self.tool {
-                    DrawTool::Ellipse => DrawItem::Ellipse {
+            ActiveDraft::Shape { kind, start, end } => match kind {
+                DrawShapeKind::Line => {
+                    if dist_sq(start, end) < 16 {
+                        return false;
+                    }
+                    DrawItem::Line {
                         start,
                         end,
                         color,
                         thickness,
-                    },
-                    _ => DrawItem::Rect {
+                    }
+                }
+                DrawShapeKind::Arrow => {
+                    if dist_sq(start, end) < 16 {
+                        return false;
+                    }
+                    DrawItem::Arrow {
                         start,
                         end,
                         color,
                         thickness,
-                    },
+                    }
                 }
-            }
-            ActiveDraft::Arrow { start, end } => {
-                if dist_sq(start, end) < 16 {
-                    return false;
+                DrawShapeKind::Circle | DrawShapeKind::Ellipse => {
+                    if (start.x - end.x).abs() < 3 && (start.y - end.y).abs() < 3 {
+                        return false;
+                    }
+                    DrawItem::Ellipse {
+                        start,
+                        end,
+                        color,
+                        thickness,
+                    }
                 }
-                DrawItem::Arrow {
-                    start,
-                    end,
-                    color,
-                    thickness,
+                DrawShapeKind::Rect => {
+                    if (start.x - end.x).abs() < 3 && (start.y - end.y).abs() < 3 {
+                        return false;
+                    }
+                    DrawItem::Rect {
+                        start,
+                        end,
+                        color,
+                        thickness,
+                    }
                 }
-            }
+            },
         };
         self.push_undo();
         self.items.push(item);
@@ -656,6 +761,12 @@ fn item_hits_point(item: &DrawItem, pt: PhysicalPoint, tol: f32) -> bool {
                 .windows(2)
                 .any(|w| point_to_segment_dist(pt, w[0], w[1]) <= r)
         }
+        DrawItem::Line {
+            start,
+            end,
+            thickness,
+            ..
+        } => point_to_segment_dist(pt, *start, *end) <= tol + *thickness * 0.5,
         DrawItem::Rect {
             start,
             end,
@@ -747,12 +858,25 @@ mod tests {
         assert!(st.end_pointer());
         assert!(matches!(st.items[1], DrawItem::Highlighter { .. }));
 
-        // 3. Rect with Shift snap -> square
-        st.select_tool(DrawTool::Rect);
+        // 3. Default Shape = Line (with 45 deg Shift snap)
+        st.select_tool(DrawTool::Shape);
+        assert_eq!(st.shape_kind, DrawShapeKind::Line);
+        st.begin_pointer(PhysicalPoint::new(50, 50), 250);
+        st.move_pointer(PhysicalPoint::new(110, 55), true, 260);
+        assert!(st.end_pointer());
+        match &st.items[2] {
+            DrawItem::Line { start, end, .. } => {
+                assert_eq!(end.y, start.y);
+            }
+            other => panic!("expected Line, got {other:?}"),
+        }
+
+        // 4. Rect with Shift snap -> square
+        st.select_shape_kind(DrawShapeKind::Rect);
         st.begin_pointer(PhysicalPoint::new(100, 100), 300);
         st.move_pointer(PhysicalPoint::new(180, 130), true, 310);
         assert!(st.end_pointer());
-        match &st.items[2] {
+        match &st.items[3] {
             DrawItem::Rect { start, end, .. } => {
                 assert_eq!((end.x - start.x).abs(), (end.y - start.y).abs());
                 assert_eq!(end.x - start.x, 80);
@@ -760,42 +884,82 @@ mod tests {
             other => panic!("expected Rect, got {other:?}"),
         }
 
-        // 4. Arrow with Shift snap -> 45 deg
-        st.select_tool(DrawTool::Arrow);
+        // 5. Circle always enforces equal width/height even without Shift
+        st.select_shape_kind(DrawShapeKind::Circle);
+        st.begin_pointer(PhysicalPoint::new(120, 120), 350);
+        st.move_pointer(PhysicalPoint::new(200, 150), false, 360);
+        assert!(st.end_pointer());
+        match &st.items[4] {
+            DrawItem::Ellipse { start, end, .. } => {
+                assert_eq!((end.x - start.x).abs(), (end.y - start.y).abs());
+                assert_eq!(end.x - start.x, 80);
+            }
+            other => panic!("expected Circle Ellipse, got {other:?}"),
+        }
+
+        // 6. Arrow with Shift snap -> 45 deg
+        st.select_shape_kind(DrawShapeKind::Arrow);
         st.begin_pointer(PhysicalPoint::new(200, 200), 400);
         st.move_pointer(PhysicalPoint::new(260, 205), true, 410);
         assert!(st.end_pointer());
-        match &st.items[3] {
+        match &st.items[5] {
             DrawItem::Arrow { start, end, .. } => {
                 assert_eq!(end.y, start.y);
             }
             other => panic!("expected Arrow, got {other:?}"),
         }
 
-        // 5. Text
+        // 7. Text
         st.select_tool(DrawTool::Text);
         st.begin_pointer(PhysicalPoint::new(300, 300), 500);
         st.push_text_char('D');
         st.push_text_char('i');
         st.push_text_char('n');
         assert!(st.commit_text());
-        assert_eq!(st.items.len(), 5);
+        assert_eq!(st.items.len(), 7);
 
         // Undo / Redo / Clear
         assert!(st.undo());
-        assert_eq!(st.items.len(), 4);
+        assert_eq!(st.items.len(), 6);
         assert!(st.redo());
-        assert_eq!(st.items.len(), 5);
+        assert_eq!(st.items.len(), 7);
         assert!(st.clear_all());
         assert!(st.items.is_empty());
         assert!(st.undo());
-        assert_eq!(st.items.len(), 5);
+        assert_eq!(st.items.len(), 7);
+    }
+
+    #[test]
+    fn shape_kind_cycle_and_dock_orientation_work() {
+        let mut st = ScreenDrawState::new(test_bounds(), 1.0);
+        assert_eq!(st.shape_kind, DrawShapeKind::Line);
+
+        // First activation while on Pen selects Shape without advancing shape_kind
+        st.activate_or_cycle_shape();
+        assert_eq!(st.tool, DrawTool::Shape);
+        assert_eq!(st.shape_kind, DrawShapeKind::Line);
+
+        // Subsequent activations cycle Line -> Arrow -> Circle -> Ellipse -> Rect -> Line
+        st.activate_or_cycle_shape();
+        assert_eq!(st.shape_kind, DrawShapeKind::Arrow);
+        st.activate_or_cycle_shape();
+        assert_eq!(st.shape_kind, DrawShapeKind::Circle);
+        st.activate_or_cycle_shape();
+        assert_eq!(st.shape_kind, DrawShapeKind::Ellipse);
+        st.activate_or_cycle_shape();
+        assert_eq!(st.shape_kind, DrawShapeKind::Rect);
+        st.activate_or_cycle_shape();
+        assert_eq!(st.shape_kind, DrawShapeKind::Line);
+
+        assert_eq!(DockOrientation::from_str_key("horizontal"), DockOrientation::Horizontal);
+        assert_eq!(DockOrientation::from_str_key("other"), DockOrientation::Vertical);
+        assert_eq!(DockOrientation::Vertical.toggle(), DockOrientation::Horizontal);
     }
 
     #[test]
     fn eraser_removes_hit_item_and_laser_expires() {
         let mut st = ScreenDrawState::new(test_bounds(), 1.0);
-        st.select_tool(DrawTool::Arrow);
+        st.select_shape_kind(DrawShapeKind::Line);
         st.begin_pointer(PhysicalPoint::new(100, 100), 10);
         st.move_pointer(PhysicalPoint::new(200, 100), false, 20);
         st.end_pointer();

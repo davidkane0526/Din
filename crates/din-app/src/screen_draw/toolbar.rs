@@ -1,19 +1,20 @@
-//! Epic Pen 风格桌面悬浮图标与竖向展开工具坞布局及自绘渲染。
+//! Epic Pen 风格桌面悬浮图标与双方向（竖向/横向）展开工具坞布局及自绘渲染。
 
 use din_core::{PhysicalPoint, PhysicalRect, Rgba};
 
 use crate::canvas::ToolKind;
 use crate::icons::{
     draw_app_icon, draw_board_icon, draw_chevron_icon, draw_cursor_pointer_icon, draw_eye_icon,
-    draw_highlighter_icon, draw_laser_icon, draw_redo_icon, draw_shape_ellipse_icon,
-    draw_spotlight_icon, draw_toolbar_icon_sized, draw_trash_icon,
+    draw_highlighter_icon, draw_laser_icon, draw_layout_orientation_icon, draw_line_icon,
+    draw_oval_icon, draw_redo_icon, draw_shape_ellipse_icon, draw_spotlight_icon,
+    draw_toolbar_icon_sized, draw_trash_icon, fill_triangle_aa,
 };
 use crate::render::Surface;
 use crate::session::ToolbarAction;
 use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{ToolbarTheme, DANGER, WHITE};
 
-use super::state::{BoardMode, DrawTool, ScreenDrawState, DRAW_COLORS};
+use super::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState, DRAW_COLORS};
 
 const DOCK_BG: Rgba = Rgba::new(0x14, 0x19, 0x23, 0xFF);
 const DOCK_BORDER: Rgba = Rgba::new(0x2D, 0x37, 0x48, 0xFF);
@@ -22,12 +23,14 @@ const DOCK_HOVER: Rgba = Rgba::new(0x23, 0x2D, 0x3F, 0xFF);
 const DOCK_ACTIVE_BG: Rgba = Rgba::new(0x10, 0x39, 0x4A, 0xFF);
 const DOCK_ACCENT: Rgba = Rgba::new(0x22, 0xD3, 0xEE, 0xFF);
 const DOCK_ICON: Rgba = Rgba::new(0xE2, 0xE8, 0xF0, 0xFF);
+const DOCK_ICON_MUTED: Rgba = Rgba::new(0x94, 0xA3, 0xB8, 0xFF);
 const DOCK_ICON_DISABLED: Rgba = Rgba::new(0x47, 0x55, 0x69, 0xFF);
 const DOCK_TITLE_TEXT: Rgba = Rgba::new(0xF1, 0xF5, 0xF9, 0xFF);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarBtn {
     ToggleExpand,
+    ToggleOrientation,
     ClickThrough,
     Tool(DrawTool),
     Size(usize),
@@ -48,6 +51,7 @@ pub struct ToolbarHit {
 }
 
 pub struct ScreenDrawBarLayout {
+    pub orientation: DockOrientation,
     pub width: i32,
     pub height: i32,
     pub radius: f32,
@@ -58,7 +62,7 @@ pub struct ScreenDrawBarLayout {
 }
 
 impl ScreenDrawBarLayout {
-    pub fn compute(scale: f32, expanded: bool) -> Self {
+    pub fn compute(scale: f32, expanded: bool, orientation: DockOrientation) -> Self {
         let mut t = ToolbarTheme::for_scale(scale);
         let s = t.scale;
         t.icon_scale = s * 1.04;
@@ -67,6 +71,7 @@ impl ScreenDrawBarLayout {
             let size = (48.0 * s).round() as i32;
             let full = PhysicalRect::new(0, 0, size as u32, size as u32);
             return Self {
+                orientation,
                 width: size,
                 height: size,
                 radius: 14.0 * s,
@@ -80,9 +85,17 @@ impl ScreenDrawBarLayout {
             };
         }
 
+        match orientation {
+            DockOrientation::Vertical => Self::compute_vertical(t),
+            DockOrientation::Horizontal => Self::compute_horizontal(t),
+        }
+    }
+
+    fn compute_vertical(mut t: ToolbarTheme) -> Self {
+        let s = t.scale;
         let pad = (8.0 * s).round() as i32;
         let gap = (4.0 * s).round() as i32;
-        let btn_w = (37.0 * s).round() as i32;
+        let btn_w = (40.0 * s).round() as i32;
         let btn_h = (32.0 * s).round() as i32;
         let inner_w = btn_w * 2 + gap;
         let width = pad * 2 + inner_w;
@@ -93,27 +106,36 @@ impl ScreenDrawBarLayout {
         let mut items = Vec::with_capacity(28);
         let mut dividers = Vec::with_capacity(3);
 
-        // 1. 顶部收起/拖拽标题栏（Din 图标 + 名称 + 上收起箭头）
+        // 1. 顶部拖拽/收起栏 + 右侧布局方向切换钮
         let header_h = (34.0 * s).round() as i32;
-        let header_rect = PhysicalRect::new(pad, y, inner_w as u32, header_h as u32);
+        let orient_w = (24.0 * s).round() as i32;
+        let drag_w = (inner_w - orient_w - gap).max(32);
+        let header_rect = PhysicalRect::new(pad, y, drag_w as u32, header_h as u32);
         items.push(ToolbarHit {
             btn: ToolbarBtn::ToggleExpand,
             rect: header_rect,
+        });
+        items.push(ToolbarHit {
+            btn: ToolbarBtn::ToggleOrientation,
+            rect: PhysicalRect::new(
+                pad + inner_w - orient_w,
+                y,
+                orient_w as u32,
+                header_h as u32,
+            ),
         });
         y += header_h + gap;
 
         dividers.push(y);
         y += gap + 1;
 
-        // 2. 2×5 核心画笔与工具网格
+        // 2. 2×4 核心画笔与标注工具网格（图形钮支持 5 种几何切换）
         let tools = [
             ToolbarBtn::ClickThrough,
             ToolbarBtn::Tool(DrawTool::Pen),
             ToolbarBtn::Tool(DrawTool::Highlighter),
             ToolbarBtn::Tool(DrawTool::Laser),
-            ToolbarBtn::Tool(DrawTool::Rect),
-            ToolbarBtn::Tool(DrawTool::Ellipse),
-            ToolbarBtn::Tool(DrawTool::Arrow),
+            ToolbarBtn::Tool(DrawTool::Shape),
             ToolbarBtn::Tool(DrawTool::Text),
             ToolbarBtn::Tool(DrawTool::Eraser),
             ToolbarBtn::Spotlight,
@@ -128,7 +150,7 @@ impl ScreenDrawBarLayout {
                 rect: PhysicalRect::new(bx, by, btn_w as u32, btn_h as u32),
             });
         }
-        y += 5 * btn_h + 4 * gap + gap;
+        y += 4 * btn_h + 3 * gap + gap;
 
         dividers.push(y);
         y += gap + 1;
@@ -185,9 +207,103 @@ impl ScreenDrawBarLayout {
         y += 3 * btn_h + 2 * gap + pad;
 
         Self {
+            orientation: DockOrientation::Vertical,
             width,
             height: y,
             radius: 13.0 * s,
+            header_rect,
+            items,
+            dividers,
+            theme: t,
+        }
+    }
+
+    fn compute_horizontal(mut t: ToolbarTheme) -> Self {
+        let s = t.scale;
+        let pad = (7.0 * s).round() as i32;
+        let gap = (3.0 * s).round() as i32;
+        let btn_sz = (32.0 * s).round() as i32;
+        let lead_w = (42.0 * s).round() as i32;
+        let size_w = (22.0 * s).round() as i32;
+        let color_sz = (22.0 * s).round() as i32;
+        let div_w = (9.0 * s).round() as i32;
+        t.btn_size = btn_sz;
+        t.btn_radius = 8.0 * s;
+
+        let height = pad * 2 + btn_sz;
+        let btn_y = pad;
+        let color_y = pad + (btn_sz - color_sz) / 2;
+        let mut x = pad;
+
+        let mut items = Vec::with_capacity(28);
+        let mut dividers = Vec::with_capacity(5);
+
+        let header_rect = PhysicalRect::new(x, btn_y, lead_w as u32, btn_sz as u32);
+        items.push(ToolbarHit {
+            btn: ToolbarBtn::ToggleExpand,
+            rect: header_rect,
+        });
+        x += lead_w + gap;
+
+        let mut push_btn = |btn: ToolbarBtn, w: i32, y: i32, h: i32, cur_x: &mut i32| {
+            items.push(ToolbarHit {
+                btn,
+                rect: PhysicalRect::new(*cur_x, y, w as u32, h as u32),
+            });
+            *cur_x += w + gap;
+        };
+        let push_div = |divs: &mut Vec<i32>, cur_x: &mut i32| {
+            divs.push(*cur_x - gap + (div_w + gap) / 2);
+            *cur_x += div_w;
+        };
+
+        push_div(&mut dividers, &mut x);
+        push_btn(ToolbarBtn::ClickThrough, btn_sz, btn_y, btn_sz, &mut x);
+        push_div(&mut dividers, &mut x);
+
+        for tool in [
+            DrawTool::Pen,
+            DrawTool::Highlighter,
+            DrawTool::Laser,
+            DrawTool::Shape,
+            DrawTool::Text,
+            DrawTool::Eraser,
+        ] {
+            push_btn(ToolbarBtn::Tool(tool), btn_sz, btn_y, btn_sz, &mut x);
+        }
+        push_div(&mut dividers, &mut x);
+
+        for i in 0..3 {
+            push_btn(ToolbarBtn::Size(i), size_w, btn_y, btn_sz, &mut x);
+        }
+        for i in 0..DRAW_COLORS.len() {
+            push_btn(ToolbarBtn::Color(i), color_sz, color_y, color_sz, &mut x);
+        }
+        push_div(&mut dividers, &mut x);
+
+        push_btn(ToolbarBtn::BoardCycle, btn_sz, btn_y, btn_sz, &mut x);
+        push_btn(ToolbarBtn::ToggleInkVisible, btn_sz, btn_y, btn_sz, &mut x);
+        push_btn(ToolbarBtn::Spotlight, btn_sz, btn_y, btn_sz, &mut x);
+        push_div(&mut dividers, &mut x);
+
+        push_btn(ToolbarBtn::Undo, btn_sz, btn_y, btn_sz, &mut x);
+        push_btn(ToolbarBtn::Redo, btn_sz, btn_y, btn_sz, &mut x);
+        push_btn(ToolbarBtn::Clear, btn_sz, btn_y, btn_sz, &mut x);
+        push_btn(
+            ToolbarBtn::ToggleOrientation,
+            btn_sz,
+            btn_y,
+            btn_sz,
+            &mut x,
+        );
+        push_btn(ToolbarBtn::Collapse, btn_sz, btn_y, btn_sz, &mut x);
+
+        let width = x - gap + pad;
+        Self {
+            orientation: DockOrientation::Horizontal,
+            width,
+            height,
+            radius: 12.0 * s,
             header_rect,
             items,
             dividers,
@@ -211,6 +327,7 @@ pub fn toolbar_tooltip_spec(
     btn: ToolbarBtn,
     state: &ScreenDrawState,
     expanded: bool,
+    orientation: DockOrientation,
 ) -> (&'static str, &'static [&'static str]) {
     match btn {
         ToolbarBtn::ToggleExpand => {
@@ -220,6 +337,10 @@ pub fn toolbar_tooltip_spec(
                 ("展开 Din 桌面画笔（按住可拖动）", &["Shift+F1"])
             }
         }
+        ToolbarBtn::ToggleOrientation => match orientation {
+            DockOrientation::Vertical => ("切换为横向工具栏", &[]),
+            DockOrientation::Horizontal => ("切换为竖向工具坞", &[]),
+        },
         ToolbarBtn::ClickThrough => {
             if state.click_through {
                 ("回到绘制模式", &["Tab"])
@@ -230,11 +351,15 @@ pub fn toolbar_tooltip_spec(
         ToolbarBtn::Tool(DrawTool::Pen) => ("画笔", &["1"]),
         ToolbarBtn::Tool(DrawTool::Highlighter) => ("荧光笔", &["2"]),
         ToolbarBtn::Tool(DrawTool::Laser) => ("激光渐隐笔", &["3"]),
-        ToolbarBtn::Tool(DrawTool::Rect) => ("矩形", &["4"]),
-        ToolbarBtn::Tool(DrawTool::Ellipse) => ("椭圆", &["5"]),
-        ToolbarBtn::Tool(DrawTool::Arrow) => ("箭头", &["6"]),
-        ToolbarBtn::Tool(DrawTool::Text) => ("文字（支持中文 IME）", &["7"]),
-        ToolbarBtn::Tool(DrawTool::Eraser) => ("橡皮擦（点击图元擦除）", &["8"]),
+        ToolbarBtn::Tool(DrawTool::Shape) => match state.shape_kind {
+            DrawShapeKind::Line => ("图形：直线（再点或右键切换）", &["4"]),
+            DrawShapeKind::Arrow => ("图形：箭头（再点或右键切换）", &["4"]),
+            DrawShapeKind::Circle => ("图形：圆形（再点或右键切换）", &["4"]),
+            DrawShapeKind::Ellipse => ("图形：椭圆（再点或右键切换）", &["4"]),
+            DrawShapeKind::Rect => ("图形：矩形（再点或右键切换）", &["4"]),
+        },
+        ToolbarBtn::Tool(DrawTool::Text) => ("文字（支持中文 IME）", &["5"]),
+        ToolbarBtn::Tool(DrawTool::Eraser) => ("橡皮擦（点击图元擦除）", &["6"]),
         ToolbarBtn::Size(0) => ("线宽：细", &[]),
         ToolbarBtn::Size(1) => ("线宽：中", &[]),
         ToolbarBtn::Size(_) => ("线宽：粗", &[]),
@@ -324,9 +449,20 @@ pub fn render_toolbar(
     }
 
     surface.stroke_rounded_rect(full, layout.radius, 1.2 * s, DOCK_BORDER);
-    let pad = (8.0 * s).round() as i32;
-    for &div_y in &layout.dividers {
-        surface.fill_rect(pad, div_y, layout.width - pad * 2, 1, DOCK_DIVIDER);
+    match layout.orientation {
+        DockOrientation::Vertical => {
+            let pad = (8.0 * s).round() as i32;
+            for &div_y in &layout.dividers {
+                surface.fill_rect(pad, div_y, layout.width - pad * 2, 1, DOCK_DIVIDER);
+            }
+        }
+        DockOrientation::Horizontal => {
+            let pad = (10.0 * s).round() as i32;
+            let div_h = (layout.height - pad * 2).max(8);
+            for &div_x in &layout.dividers {
+                surface.fill_rect(div_x, pad, 1, div_h, DOCK_DIVIDER);
+            }
+        }
     }
 
     let box_px = 18.0 * t.icon_scale;
@@ -338,28 +474,58 @@ pub fn render_toolbar(
                 if is_hovered {
                     surface.fill_rounded_rect(hit.rect, t.btn_radius, DOCK_HOVER);
                 }
-                let icon_sz = (20.0 * s).round() as i32;
-                let ix = hit.rect.x + (3.0 * s).round() as i32;
-                let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
-                draw_app_icon(
+                match layout.orientation {
+                    DockOrientation::Vertical => {
+                        let icon_sz = (18.0 * s).round() as i32;
+                        let ix = hit.rect.x + (3.0 * s).round() as i32;
+                        let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
+                        draw_app_icon(
+                            &mut surface,
+                            PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
+                        );
+                        let tx = ix + icon_sz + (4.0 * s).round() as i32;
+                        texts.push(TextRun {
+                            x: tx,
+                            y: hit.rect.y,
+                            width: (hit.rect.right() - tx - (2.0 * s).round() as i32).max(16),
+                            height: hit.rect.height as i32,
+                            text: "Din".into(),
+                            style: TextStyle::UiSemibold,
+                            align: TextAlign::Left,
+                            color: DOCK_TITLE_TEXT,
+                        });
+                    }
+                    DockOrientation::Horizontal => {
+                        let icon_sz = (20.0 * s).round() as i32;
+                        let ix = hit.rect.x + (4.0 * s).round() as i32;
+                        let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
+                        draw_app_icon(
+                            &mut surface,
+                            PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
+                        );
+                        let chev_x = hit.rect.right() as f32 - 8.5 * s;
+                        let chev_y = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
+                        let chev_col = if is_hovered { DOCK_ACCENT } else { DOCK_ICON };
+                        draw_chevron_icon(&mut surface, chev_x, chev_y, s * 0.85, true, chev_col);
+                    }
+                }
+            }
+            ToolbarBtn::ToggleOrientation => {
+                if is_hovered {
+                    surface.fill_rounded_rect(hit.rect, t.btn_radius, DOCK_HOVER);
+                }
+                let cx = hit.rect.x as f32 + hit.rect.width as f32 * 0.5;
+                let cy = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
+                let color = if is_hovered { DOCK_ACCENT } else { DOCK_ICON };
+                let target_horizontal = layout.orientation == DockOrientation::Vertical;
+                draw_layout_orientation_icon(
                     &mut surface,
-                    PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
+                    cx,
+                    cy,
+                    box_px * 0.92,
+                    target_horizontal,
+                    color,
                 );
-                let tx = ix + icon_sz + (5.0 * s).round() as i32;
-                let chev_x = hit.rect.right() as f32 - 11.0 * s;
-                let chev_y = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
-                texts.push(TextRun {
-                    x: tx,
-                    y: hit.rect.y,
-                    width: (chev_x as i32 - tx - (4.0 * s).round() as i32).max(16),
-                    height: hit.rect.height as i32,
-                    text: "Din".into(),
-                    style: TextStyle::UiSemibold,
-                    align: TextAlign::Left,
-                    color: DOCK_TITLE_TEXT,
-                });
-                let chev_col = if is_hovered { DOCK_ACCENT } else { DOCK_ICON };
-                draw_chevron_icon(&mut surface, chev_x, chev_y, s * 0.9, true, chev_col);
             }
             ToolbarBtn::Size(idx) => {
                 let selected = state.size_idx == idx;
@@ -372,8 +538,8 @@ pub fn render_toolbar(
                 let cy = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
                 let r = match idx {
                     0 => 2.5 * s,
-                    1 => 4.2 * s,
-                    _ => 6.0 * s,
+                    1 => 4.1 * s,
+                    _ => 5.6 * s,
                 };
                 let dot_col = if selected { DOCK_ACCENT } else { DOCK_ICON };
                 surface.fill_circle(cx, cy, r, dot_col);
@@ -439,25 +605,47 @@ pub fn render_toolbar(
                     ToolbarBtn::Tool(DrawTool::Laser) => {
                         draw_laser_icon(&mut surface, cx, cy, box_px, color)
                     }
-                    ToolbarBtn::Tool(DrawTool::Rect) => draw_toolbar_icon_sized(
-                        &mut surface,
-                        ToolbarAction::Tool(ToolKind::Shape),
-                        cx,
-                        cy,
-                        box_px,
-                        color,
-                    ),
-                    ToolbarBtn::Tool(DrawTool::Ellipse) => {
-                        draw_shape_ellipse_icon(&mut surface, cx, cy, s * 0.88, color)
+                    ToolbarBtn::Tool(DrawTool::Shape) => {
+                        match state.shape_kind {
+                            DrawShapeKind::Line => {
+                                draw_line_icon(&mut surface, cx, cy, box_px, color)
+                            }
+                            DrawShapeKind::Arrow => draw_toolbar_icon_sized(
+                                &mut surface,
+                                ToolbarAction::Tool(ToolKind::Arrow),
+                                cx,
+                                cy,
+                                box_px,
+                                color,
+                            ),
+                            DrawShapeKind::Circle => {
+                                draw_shape_ellipse_icon(&mut surface, cx, cy, s * 0.88, color)
+                            }
+                            DrawShapeKind::Ellipse => {
+                                draw_oval_icon(&mut surface, cx, cy, box_px, color)
+                            }
+                            DrawShapeKind::Rect => draw_toolbar_icon_sized(
+                                &mut surface,
+                                ToolbarAction::Tool(ToolKind::Shape),
+                                cx,
+                                cy,
+                                box_px,
+                                color,
+                            ),
+                        }
+                        let rx = hit.rect.right() as f32 - 3.5 * s;
+                        let by = hit.rect.bottom() as f32 - 3.5 * s;
+                        let tri_s = 4.2 * s;
+                        let corner_col = if active { DOCK_ACCENT } else { DOCK_ICON_MUTED };
+                        fill_triangle_aa(
+                            &mut surface,
+                            (rx, by),
+                            (rx - tri_s, by),
+                            (rx, by - tri_s),
+                            0.35 * s,
+                            corner_col,
+                        );
                     }
-                    ToolbarBtn::Tool(DrawTool::Arrow) => draw_toolbar_icon_sized(
-                        &mut surface,
-                        ToolbarAction::Tool(ToolKind::Arrow),
-                        cx,
-                        cy,
-                        box_px,
-                        color,
-                    ),
                     ToolbarBtn::Tool(DrawTool::Text) => draw_toolbar_icon_sized(
                         &mut surface,
                         ToolbarAction::Tool(ToolKind::Text),
@@ -499,7 +687,10 @@ pub fn render_toolbar(
                         box_px,
                         color,
                     ),
-                    ToolbarBtn::ToggleExpand | ToolbarBtn::Size(_) | ToolbarBtn::Color(_) => {}
+                    ToolbarBtn::ToggleExpand
+                    | ToolbarBtn::ToggleOrientation
+                    | ToolbarBtn::Size(_)
+                    | ToolbarBtn::Color(_) => {}
                 }
             }
         }
@@ -536,12 +727,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn collapsed_and_expanded_dock_layouts_render_cleanly() {
-        let st = ScreenDrawState::new(PhysicalRect::new(0, 0, 1920, 1080), 1.0);
+    fn collapsed_vertical_and_horizontal_dock_layouts_render_cleanly() {
+        let mut st = ScreenDrawState::new(PhysicalRect::new(0, 0, 1920, 1080), 1.0);
         let mut texts = Vec::new();
 
-        // Collapsed icon
-        let collapsed = ScreenDrawBarLayout::compute(1.0, false);
+        // Collapsed icon (identical floating icon across orientations)
+        let collapsed = ScreenDrawBarLayout::compute(1.0, false, DockOrientation::Horizontal);
         assert_eq!(collapsed.width, 48);
         assert_eq!(collapsed.height, 48);
         let mut cbuf = vec![0u8; collapsed.width as usize * collapsed.height as usize * 4];
@@ -560,25 +751,52 @@ mod tests {
         );
 
         // Expanded Epic Pen vertical dock
-        let expanded = ScreenDrawBarLayout::compute(1.0, true);
-        assert!(expanded.width < 130 && expanded.height > 320);
-        let mut ebuf = vec![0u8; expanded.width as usize * expanded.height as usize * 4];
+        let vertical = ScreenDrawBarLayout::compute(1.0, true, DockOrientation::Vertical);
+        assert!(vertical.width < 130 && vertical.height > 320);
+        let mut vbuf = vec![0u8; vertical.width as usize * vertical.height as usize * 4];
         render_toolbar(
-            &expanded,
+            &vertical,
             &st,
             true,
             Some(ToolbarBtn::Tool(DrawTool::Pen)),
-            &mut ebuf,
+            &mut vbuf,
             &mut texts,
         );
-        assert!(ebuf.iter().any(|&b| b != 0));
+        assert!(vbuf.iter().any(|&b| b != 0));
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].text, "Din");
-        assert!(expanded
-            .hit_test(PhysicalPoint::new(
-                expanded.items[1].rect.x + 4,
-                expanded.items[1].rect.y + 4
-            ))
-            .is_some());
+        assert_eq!(
+            vertical.hit_test(PhysicalPoint::new(
+                vertical.items[1].rect.x + 4,
+                vertical.items[1].rect.y + 4
+            )),
+            Some(ToolbarBtn::ToggleOrientation)
+        );
+
+        // Expanded compact horizontal dock
+        let horizontal = ScreenDrawBarLayout::compute(1.0, true, DockOrientation::Horizontal);
+        assert!(horizontal.width > 550 && horizontal.width < 1000 && horizontal.height < 64);
+        let mut hbuf = vec![0u8; horizontal.width as usize * horizontal.height as usize * 4];
+        for kind in DrawShapeKind::ALL {
+            st.select_shape_kind(kind);
+            hbuf.fill(0);
+            render_toolbar(
+                &horizontal,
+                &st,
+                true,
+                Some(ToolbarBtn::Tool(DrawTool::Shape)),
+                &mut hbuf,
+                &mut texts,
+            );
+            assert!(hbuf.iter().any(|&b| b != 0));
+            let (tip, keys) = toolbar_tooltip_spec(
+                ToolbarBtn::Tool(DrawTool::Shape),
+                &st,
+                true,
+                DockOrientation::Horizontal,
+            );
+            assert!(tip.contains(kind.label()));
+            assert_eq!(keys, &["4"]);
+        }
     }
 }

@@ -1611,6 +1611,70 @@ pub(crate) fn draw_trash_icon(
     });
 }
 
+/// 直线图标（45° 斜线，供屏幕画笔默认图形使用）。
+pub(crate) fn draw_line_icon(
+    surface: &mut Surface<'_>,
+    cx: f32,
+    cy: f32,
+    box_px: f32,
+    color: Rgba,
+) {
+    let hs = stroke_half(box_px, SW);
+    rasterize_sdf(surface, cx, cy, box_px, color, |p| {
+        sd_segment(p, Vec2::new(5.5, 18.5), Vec2::new(18.5, 5.5)) - hs
+    });
+}
+
+/// 椭圆图标（扁平横向椭圆，与正圆形图标明确区分）。
+pub(crate) fn draw_oval_icon(
+    surface: &mut Surface<'_>,
+    cx: f32,
+    cy: f32,
+    box_px: f32,
+    color: Rgba,
+) {
+    let hs = stroke_half(box_px, SW);
+    let rx = 8.8f32;
+    let ry = 5.8f32;
+    rasterize_sdf(surface, cx, cy, box_px, color, |p| {
+        let dx = p.x - 12.0;
+        let dy = p.y - 12.0;
+        let f = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) - 1.0;
+        let gx = 2.0 * dx / (rx * rx);
+        let gy = 2.0 * dy / (ry * ry);
+        let grad = (gx * gx + gy * gy).sqrt().max(1e-5);
+        (f / grad).abs() - hs
+    });
+}
+
+/// 横向 / 竖向工具栏布局切换图标。
+pub(crate) fn draw_layout_orientation_icon(
+    surface: &mut Surface<'_>,
+    cx: f32,
+    cy: f32,
+    box_px: f32,
+    target_horizontal: bool,
+    color: Rgba,
+) {
+    let hs = stroke_half(box_px, SW_DETAIL);
+    rasterize_sdf(surface, cx, cy, box_px, color, |p| {
+        let c = Vec2::new(12.0, 12.0);
+        if target_horizontal {
+            let pill = sd_rounded_box(p, c, 8.2, 4.4, 2.2).abs() - hs;
+            let d1 = sd_circle(p, Vec2::new(8.0, 12.0), 1.0);
+            let d2 = sd_circle(p, Vec2::new(12.0, 12.0), 1.0);
+            let d3 = sd_circle(p, Vec2::new(16.0, 12.0), 1.0);
+            pill.min(d1).min(d2).min(d3)
+        } else {
+            let pill = sd_rounded_box(p, c, 4.4, 8.2, 2.2).abs() - hs;
+            let d1 = sd_circle(p, Vec2::new(12.0, 8.0), 1.0);
+            let d2 = sd_circle(p, Vec2::new(12.0, 12.0), 1.0);
+            let d3 = sd_circle(p, Vec2::new(12.0, 16.0), 1.0);
+            pill.min(d1).min(d2).min(d3)
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1654,13 +1718,21 @@ mod tests {
     #[test]
     fn screen_draw_icons_render_visible_pixels() {
         type IconDrawer = fn(&mut Surface<'_>, f32, f32, f32, Rgba);
-        let drawers: [(&str, IconDrawer); 6] = [
+        let drawers: [(&str, IconDrawer); 10] = [
             ("cursor_pointer", draw_cursor_pointer_icon),
             ("highlighter", draw_highlighter_icon),
             ("laser", draw_laser_icon),
             ("board", draw_board_icon),
             ("spotlight", draw_spotlight_icon),
             ("trash", draw_trash_icon),
+            ("line", draw_line_icon),
+            ("oval", draw_oval_icon),
+            ("layout_horizontal", |s, cx, cy, box_px, col| {
+                draw_layout_orientation_icon(s, cx, cy, box_px, true, col)
+            }),
+            ("layout_vertical", |s, cx, cy, box_px, col| {
+                draw_layout_orientation_icon(s, cx, cy, box_px, false, col)
+            }),
         ];
         for (name, draw_fn) in drawers {
             let mut buf = vec![0u8; 48 * 48 * 4];
