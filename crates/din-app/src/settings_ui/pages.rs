@@ -19,6 +19,7 @@ use crate::config::{AnnotationPrefs, AppConfig};
 use crate::floating_ui::{
     draw_modern_button, draw_modern_input, draw_panel_card, ButtonStyle, ButtonVariant,
 };
+use crate::icons::draw_app_icon;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{
     ACCENT, DANGER, PANEL_CANVAS_BG, PANEL_DIVIDER, SUCCESS_SOFT, SUCCESS_TEXT, TEXT_HINT,
@@ -1339,27 +1340,15 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         pt,
     );
     let hero_y = cy + pt.card_pad_y;
-    ctx.texts.push(TextRun {
-        x: ix,
-        y: hero_y,
-        width: (right_edge - ix - 150).max(100),
-        height: pt.row_h,
-        text: "Din".into(),
-        style: TextStyle::UiTitle,
-        align: TextAlign::Left,
-        color: TOOLBAR_ICON,
-    });
-    ctx.texts.push(TextRun {
-        x: ix,
-        y: hero_y + pt.row_h,
-        width: (right_edge - ix - 8).max(100),
-        height: pt.row_h,
-        text: "轻巧、顺手的截图与贴图工具".into(),
-        style: TextStyle::UiCaption,
-        align: TextAlign::Left,
-        color: TEXT_HINT,
-    });
-    // 版本徽标靠右呈现，更新可用时在同一区域追加提示。
+
+    // 左侧绘制 Din 应用图标，右侧呈现版本号与更新徽标。
+    let icon_sz = (44.0 * s).round() as i32;
+    let icon_y = hero_y + (pt.row_h * 2 - icon_sz) / 2;
+    draw_app_icon(
+        ctx.surface,
+        PhysicalRect::new(ix, icon_y, icon_sz as u32, icon_sz as u32),
+    );
+
     let badge_h = (28.0 * s).round() as i32;
     let badge_y = hero_y + (pt.row_h * 2 - badge_h) / 2;
     let mut badge_right = right_edge;
@@ -1400,6 +1389,30 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         align: TextAlign::Center,
         color: TOOLBAR_ICON,
     });
+
+    let text_x = ix + icon_sz + (14.0 * s).round() as i32;
+    let text_w = (ver_rc.x - text_x - (12.0 * s).round() as i32).max(80);
+    ctx.texts.push(TextRun {
+        x: text_x,
+        y: hero_y,
+        width: text_w,
+        height: pt.row_h,
+        text: "Din".into(),
+        style: TextStyle::UiTitle,
+        align: TextAlign::Left,
+        color: TOOLBAR_ICON,
+    });
+    ctx.texts.push(TextRun {
+        x: text_x,
+        y: hero_y + pt.row_h,
+        width: text_w,
+        height: pt.row_h,
+        text: "钉住屏幕灵感 · 原生轻量 Windows 截图与贴图工作台".into(),
+        style: TextStyle::UiCaption,
+        align: TextAlign::LeftEllipsis,
+        color: TEXT_HINT,
+    });
+
     let gap = (12.0 * s).round() as i32;
     let card_y = cy + hero_h + gap;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 5;
@@ -1410,10 +1423,10 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     );
     let mut ry = card_y + pt.card_pad_y;
 
-    // 2. 检测更新源
+    // 2. 更新渠道
     ctx.dropdown_row(
         ry,
-        "检测更新源",
+        "更新渠道",
         UPDATE_SOURCE_OPTIONS
             .iter()
             .find(|(key, _)| *key == view.config.update_source)
@@ -1427,7 +1440,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     // 3. 自动检查更新开关
     ctx.checkbox_row(
         ry,
-        "启动时自动检查新版本",
+        "启动时自动检查更新",
         false,
         view.config.auto_check_update,
         ControlId::CheckAutoCheckUpdate,
@@ -1435,7 +1448,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     );
     ry += pt.row_h;
 
-    // 4. 检测更新（左侧标签 + 中间状态与进度条 + 右侧检查/一键更新按钮）
+    // 4. 版本更新（左侧标签 + 中间状态与进度条 + 右侧检查/一键更新按钮）
     let upd_w = (108.0 * s).round() as i32;
     let upd_rc = PhysicalRect::new(
         right_edge - upd_w,
@@ -1459,7 +1472,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         y: ry,
         width: lbl_w,
         height: pt.row_h,
-        text: "检测更新".into(),
+        text: "版本更新".into(),
         style: TextStyle::UiBody,
         align: TextAlign::Left,
         color: TOOLBAR_ICON,
@@ -1542,11 +1555,11 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     ctx.draw_row_divider(ry, pt.row_h);
     ry += pt.row_h;
 
-    // 开源仓库入口，便于查看源码与发布说明。
+    // 项目源码与发布页面
     ctx.action_row(
         ry,
-        "开源项目与版本发布",
-        "GitHub 仓库",
+        "项目主页",
+        "访问 GitHub",
         108.0,
         ButtonVariant::Secondary,
         false,
@@ -1558,7 +1571,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     // 导出诊断日志（便于反馈与排查问题）
     ctx.action_row(
         ry,
-        "诊断日志",
+        "诊断与排错",
         "导出日志",
         108.0,
         ButtonVariant::Secondary,
@@ -1567,5 +1580,18 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         false,
     );
 
-    card_y + card_h
+    let footer_y = card_y + card_h + (10.0 * s).round() as i32;
+    let footer_h = (22.0 * s).round() as i32;
+    ctx.texts.push(TextRun {
+        x: ctx.content_x,
+        y: footer_y,
+        width: ctx.content_w,
+        height: footer_h,
+        text: "MIT License · 开源维护于 github.com/davidkane0526/Din".into(),
+        style: TextStyle::UiCaption,
+        align: TextAlign::Center,
+        color: TEXT_HINT,
+    });
+
+    footer_y + footer_h
 }
