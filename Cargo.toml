@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/din-core",
+    "crates/din-platform",
+    "crates/din-capture",
+    "crates/din-ocr",
+    "crates/din-stitch",
+    "crates/din-recorder",
+    "crates/din-app",
+]
+
+[workspace.package]
+version = "0.4.1"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+din-core = { path = "crates/din-core" }
+din-platform = { path = "crates/din-platform" }
+din-capture = { path = "crates/din-capture" }
+din-ocr = { path = "crates/din-ocr" }
+din-stitch = { path = "crates/din-stitch" }
+din-recorder = { path = "crates/din-recorder" }
+png = "0.18"
+rqrr = { version = "0.9", default-features = false }
+thiserror = "2"
+tracing = { version = "0.1", features = ["release_max_level_warn"] }
+windows = "0.58"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+# 像素编解码与拼接热点保留最高速度优化，其余 UI/控制模块优先压减体积
+[profile.release.package.png]
+opt-level = 3
+
+[profile.release.package.fdeflate]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.din-stitch]
+opt-level = 3
+
+[profile.release.package.din-recorder]
+opt-level = 3

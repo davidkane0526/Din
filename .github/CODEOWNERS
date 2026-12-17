@@ -1,0 +1,18 @@
+# 高风险与核心边界路径的最终审核责任人。
+# 在分支保护中启用「Require review from Code Owners」后，
+# 改动以下路径的 PR 需由 @davidkane0526 批准后方可合并；常规业务模块不在此强锁。
+
+# 工作流、规范、发版与构建基线
+/.github/                           @davidkane0526
+/scripts/                           @davidkane0526
+/CONTRIBUTING.md                    @davidkane0526
+/Cargo.toml                         @davidkane0526
+/Cargo.lock                         @davidkane0526
+/rustfmt.toml                       @davidkane0526
+
+# 嵌入式清单、系统底层与高风险核心模块
+/assets/                            @davidkane0526
+/crates/din-core/               @davidkane0526
+/crates/din-platform/           @davidkane0526
+/crates/din-app/src/updater.rs  @davidkane0526
+/crates/din-app/src/config.rs   @davidkane0526
