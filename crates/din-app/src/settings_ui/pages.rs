@@ -1050,6 +1050,27 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
         action_label: "默认",
         action_enabled: !cfg.hotkey_toggle_pins.is_empty(),
     });
+    hk_rows.push(ShortcutRowKind::Hotkey {
+        target: HotkeyTarget::ScreenDraw,
+        label: "屏幕画笔（白板 / 聚光灯）".into(),
+        display: if cfg.hotkey_screen_draw.is_empty() {
+            format!(
+                "默认 ({})",
+                view.active_hotkeys
+                    .screen_draw
+                    .as_deref()
+                    .unwrap_or("未绑定")
+            )
+        } else {
+            view.active_hotkeys
+                .screen_draw
+                .clone()
+                .unwrap_or_else(|| cfg.hotkey_screen_draw.clone())
+        },
+        action_id: ControlId::ResetHotkey(HotkeyTarget::ScreenDraw),
+        action_label: "默认",
+        action_enabled: !cfg.hotkey_screen_draw.is_empty(),
+    });
 
     let hk_card_h = pt.card_pad_y * 2 + pt.row_h * hk_rows.len() as i32;
     draw_panel_card(

@@ -136,6 +136,7 @@ pub struct AppConfig {
     pub hotkey_quick_copy: String,
     pub hotkey_pin: String,
     pub hotkey_toggle_pins: String,
+    pub hotkey_screen_draw: String,
     pub recent_colors: Vec<String>,
     pub last_selection: Option<PhysicalRect>,
     pub annotation: AnnotationPrefs,
@@ -180,6 +181,7 @@ impl Default for AppConfig {
             hotkey_quick_copy: String::new(),
             hotkey_pin: String::new(),
             hotkey_toggle_pins: String::new(),
+            hotkey_screen_draw: String::new(),
             recent_colors: Vec::new(),
             last_selection: None,
             annotation: AnnotationPrefs::default(),
@@ -487,6 +489,10 @@ impl AppConfig {
             "hotkey_toggle_pins = \"{}\"\n",
             escape_toml(&self.hotkey_toggle_pins)
         ));
+        out.push_str(&format!(
+            "hotkey_screen_draw = \"{}\"\n",
+            escape_toml(&self.hotkey_screen_draw)
+        ));
         if !self.recent_colors.is_empty() {
             out.push_str(&format!(
                 "recent_colors = \"{}\"\n",
@@ -714,6 +720,7 @@ impl AppConfig {
                 "hotkey_quick_copy" => cfg.hotkey_quick_copy = unescape_toml(val),
                 "hotkey_pin" => cfg.hotkey_pin = unescape_toml(val),
                 "hotkey_toggle_pins" => cfg.hotkey_toggle_pins = unescape_toml(val),
+                "hotkey_screen_draw" => cfg.hotkey_screen_draw = unescape_toml(val),
                 "recent_colors" => {
                     let s = unescape_toml(val);
                     cfg.recent_colors = s
@@ -1341,6 +1348,7 @@ mod tests {
             hotkey_quick_copy: "Ctrl+~".into(),
             hotkey_pin: "Ctrl+Alt+P".into(),
             hotkey_toggle_pins: "Ctrl+Shift+H".into(),
+            hotkey_screen_draw: "Ctrl+Shift+D".into(),
             recent_colors: vec!["#2589FF".into(), "rgb(255, 71, 87)".into()],
             last_selection: Some(PhysicalRect::new(100, 200, 640, 480)),
             annotation: AnnotationPrefs {

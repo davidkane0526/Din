@@ -11,6 +11,7 @@ pub const HOTKEY_CAPTURE_ID: i32 = 1;
 pub const HOTKEY_PIN_ID: i32 = 2;
 pub const HOTKEY_TOGGLE_PINS_ID: i32 = 3;
 pub const HOTKEY_QUICK_COPY_ID: i32 = 4;
+pub const HOTKEY_SCREEN_DRAW_ID: i32 = 5;
 pub const HOTKEY_CAPTURE_EXTRA_BASE_ID: i32 = 100;
 pub const MAX_EXTRA_CAPTURE_HOTKEYS: usize = 5;
 
@@ -18,6 +19,7 @@ pub const DEFAULT_CAPTURE_HOTKEY: &str = "F1";
 pub const DEFAULT_QUICK_COPY_HOTKEY: &str = "F4";
 pub const DEFAULT_PIN_HOTKEY: &str = "F3";
 pub const DEFAULT_TOGGLE_PINS_HOTKEY: &str = "Shift+F3";
+pub const DEFAULT_SCREEN_DRAW_HOTKEY: &str = "Shift+F1";
 
 /// 判断给定 `WM_HOTKEY` ID 是否属于截图快捷键（主快捷键或附加自定义快捷键）。
 pub const fn is_capture_hotkey_id(id: i32) -> bool {
@@ -268,6 +270,16 @@ impl HotKeyRegistration {
         )
     }
 
+    /// 注册全局屏幕画笔（Epic Pen）模式快捷键（默认 `Shift+F1` 或用户自定义快捷键）。
+    pub fn register_screen_draw(hwnd: HWND, preferred: &str) -> Result<Self, PlatformError> {
+        Self::register_single(
+            hwnd,
+            HOTKEY_SCREEN_DRAW_ID,
+            preferred,
+            DEFAULT_SCREEN_DRAW_HOTKEY,
+        )
+    }
+
     fn register_single(
         hwnd: HWND,
         id: i32,
@@ -375,8 +387,11 @@ mod tests {
         assert!(!is_capture_hotkey_id(
             HOTKEY_CAPTURE_EXTRA_BASE_ID + MAX_EXTRA_CAPTURE_HOTKEYS as i32
         ));
+        assert_eq!(DEFAULT_SCREEN_DRAW_HOTKEY, "Shift+F1");
+        assert_eq!(parse_hotkey(DEFAULT_SCREEN_DRAW_HOTKEY).unwrap().label, "Shift+F1");
         assert!(!is_capture_hotkey_id(HOTKEY_PIN_ID));
         assert!(!is_capture_hotkey_id(HOTKEY_TOGGLE_PINS_ID));
+        assert!(!is_capture_hotkey_id(HOTKEY_SCREEN_DRAW_ID));
     }
 
     #[test]

@@ -33,6 +33,7 @@ pub const CMD_TOGGLE_PINS: usize = 1008;
 pub const CMD_UPDATE: usize = 1009;
 pub const CMD_IGNORE_UPDATE: usize = 1010;
 pub const CMD_DISABLE_UPDATE_NOTIFY: usize = 1011;
+pub const CMD_SCREEN_DRAW: usize = 1012;
 pub const CMD_RECENT_COLOR_BASE: usize = 1100;
 
 pub struct TrayIcon {
@@ -115,6 +116,8 @@ impl TrayIcon {
     pub fn show_context_menu(
         hwnd: HWND,
         capture_hotkey: &str,
+        screen_draw_hotkey: Option<&str>,
+        screen_draw_active: bool,
         pin_hotkey: Option<&str>,
         toggle_pins_hotkey: Option<&str>,
         pins_hidden: bool,
@@ -165,6 +168,17 @@ impl TrayIcon {
             let capture_label: Vec<u16> = format!("截图 ({capture_hotkey})\0")
                 .encode_utf16()
                 .collect();
+            let draw_title = if screen_draw_active {
+                "关闭屏幕画笔"
+            } else {
+                "屏幕画笔"
+            };
+            let screen_draw_label: Vec<u16> = match screen_draw_hotkey {
+                Some(k) => format!("{draw_title} ({k})\0"),
+                None => format!("{draw_title}\0"),
+            }
+            .encode_utf16()
+            .collect();
             let pin_label: Vec<u16> = match pin_hotkey {
                 Some(k) => format!("剪贴板贴图 ({k})\0"),
                 None => "剪贴板贴图\0".into(),
@@ -195,6 +209,12 @@ impl TrayIcon {
             let exit_label: Vec<u16> = "退出\0".encode_utf16().collect();
 
             let _ = AppendMenuW(menu, MF_STRING, CMD_CAPTURE, PCWSTR(capture_label.as_ptr()));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_SCREEN_DRAW,
+                PCWSTR(screen_draw_label.as_ptr()),
+            );
             let _ = AppendMenuW(
                 menu,
                 MF_STRING,

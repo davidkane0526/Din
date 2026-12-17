@@ -19,7 +19,7 @@ use din_ocr::{detect_local_ocr_paths, AiVisionOcrEngine};
 use din_platform::{
     format_hotkey, parse_hotkey, pick_file_dialog, pick_folder_dialog, save_file_dialog,
     PlatformError, DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY, DEFAULT_QUICK_COPY_HOTKEY,
-    DEFAULT_TOGGLE_PINS_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS,
+    DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS,
 };
 use tracing::{error, info};
 use windows::core::{w, HSTRING};
@@ -262,6 +262,7 @@ pub struct ActiveHotkeys {
     pub quick_copy: Option<String>,
     pub pin: Option<String>,
     pub toggle_pins: Option<String>,
+    pub screen_draw: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,6 +273,7 @@ pub(super) enum HotkeyTarget {
     QuickCopy,
     Pin,
     TogglePins,
+    ScreenDraw,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1617,6 +1619,12 @@ unsafe extern "system" fn settings_wnd_proc(
                                         persist_config(st, "已恢复默认快捷键", false);
                                     }
                                 }
+                                HotkeyTarget::ScreenDraw => {
+                                    if !st.config.hotkey_screen_draw.is_empty() {
+                                        st.config.hotkey_screen_draw.clear();
+                                        persist_config(st, "已恢复默认快捷键", false);
+                                    }
+                                }
                                 HotkeyTarget::CaptureExtra(idx) => {
                                     if idx < st.config.hotkey_capture_extra.len() {
                                         st.config.hotkey_capture_extra.remove(idx);
@@ -1868,6 +1876,7 @@ fn handle_settings_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool, shift: bool) 
                             HotkeyTarget::QuickCopy => st.config.hotkey_quick_copy = formatted,
                             HotkeyTarget::Pin => st.config.hotkey_pin = formatted,
                             HotkeyTarget::TogglePins => st.config.hotkey_toggle_pins = formatted,
+                            HotkeyTarget::ScreenDraw => st.config.hotkey_screen_draw = formatted,
                         }
                         st.recording_hotkey = None;
                         persist_config(st, "全局快捷键已生效", false);
@@ -2283,6 +2292,12 @@ fn is_hotkey_taken(cfg: &AppConfig, candidate: &str, exclude: HotkeyTarget) -> b
     }
     if exclude != HotkeyTarget::TogglePins
         && canonical_hotkey_label(&cfg.hotkey_toggle_pins, DEFAULT_TOGGLE_PINS_HOTKEY)
+            .eq_ignore_ascii_case(candidate)
+    {
+        return true;
+    }
+    if exclude != HotkeyTarget::ScreenDraw
+        && canonical_hotkey_label(&cfg.hotkey_screen_draw, DEFAULT_SCREEN_DRAW_HOTKEY)
             .eq_ignore_ascii_case(candidate)
     {
         return true;

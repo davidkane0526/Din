@@ -16,6 +16,7 @@ mod pin;
 mod record_result;
 mod record_ui;
 mod render;
+mod screen_draw;
 mod session;
 mod settings_ui;
 mod sha256;
@@ -38,8 +39,8 @@ use din_platform::{
     save_png_with_dialog, write_image_to_clipboard, write_text_to_clipboard, HotKeyRegistration,
     PlatformError, SingleInstance, TrayIcon, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT,
     CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTORE_PIN,
-    CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID,
-    HOTKEY_QUICK_COPY_ID, HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
+    CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID,
+    HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
 };
 use tracing::{error, info, warn};
 use windows::core::w;
@@ -73,6 +74,7 @@ struct AppController {
     quick_copy_hotkey: Option<HotKeyRegistration>,
     pin_hotkey: Option<HotKeyRegistration>,
     toggle_pins_hotkey: Option<HotKeyRegistration>,
+    screen_draw_hotkey: Option<HotKeyRegistration>,
     overlay: Option<ActiveOverlay>,
     overlay_quick_copy: bool,
     editing_pin: Option<HWND>,
@@ -140,6 +142,10 @@ impl AppController {
                 .toggle_pins_hotkey
                 .as_ref()
                 .map(|h| h.label().to_string()),
+            screen_draw: self
+                .screen_draw_hotkey
+                .as_ref()
+                .map(|h| h.label().to_string()),
         }
     }
 
@@ -182,6 +188,7 @@ impl AppController {
         self.quick_copy_hotkey = None;
         self.pin_hotkey = None;
         self.toggle_pins_hotkey = None;
+        self.screen_draw_hotkey = None;
 
         let mut any_conflict = false;
         match HotKeyRegistration::register_capture(self.hwnd, &self.config.hotkey_capture) {
@@ -217,6 +224,13 @@ impl AppController {
                 any_conflict = true;
             }
         }
+        match HotKeyRegistration::register_screen_draw(self.hwnd, &self.config.hotkey_screen_draw) {
+            Ok(reg) => self.screen_draw_hotkey = Some(reg),
+            Err(err) => {
+                warn!("failed to bind screen-draw hotkey: {err}");
+                any_conflict = true;
+            }
+        }
 
         let tooltip = self.build_tray_tooltip();
         self.tray.update_tooltip(&tooltip);
@@ -229,7 +243,8 @@ impl AppController {
             || self.config.hotkey_capture_extra != next.hotkey_capture_extra
             || self.config.hotkey_quick_copy != next.hotkey_quick_copy
             || self.config.hotkey_pin != next.hotkey_pin
-            || self.config.hotkey_toggle_pins != next.hotkey_toggle_pins;
+            || self.config.hotkey_toggle_pins != next.hotkey_toggle_pins
+            || self.config.hotkey_screen_draw != next.hotkey_screen_draw;
         let auto_check_changed = self.config.auto_check_update != next.auto_check_update;
         let expected_history_dir = AppConfig::app_data_dir().join("history");
         if self.history.root() != expected_history_dir {
@@ -637,6 +652,8 @@ fn run_app() -> Result<(), PlatformError> {
     let pin_hotkey = HotKeyRegistration::register_pin(hwnd, &config.hotkey_pin).ok();
     let toggle_pins_hotkey =
         HotKeyRegistration::register_toggle_pins(hwnd, &config.hotkey_toggle_pins).ok();
+    let screen_draw_hotkey =
+        HotKeyRegistration::register_screen_draw(hwnd, &config.hotkey_screen_draw).ok();
 
     let capture_label =
         format_capture_hotkey_summary(capture_hotkey.as_ref(), &capture_extra_hotkeys);
@@ -657,6 +674,7 @@ fn run_app() -> Result<(), PlatformError> {
         quick_copy_hotkey,
         pin_hotkey,
         toggle_pins_hotkey,
+        screen_draw_hotkey,
         overlay: None,
         overlay_quick_copy: false,
         editing_pin: None,
@@ -728,6 +746,13 @@ unsafe extern "system" fn controller_wnd_proc(
                 }
                 HOTKEY_TOGGLE_PINS_ID => {
                     let _ = crate::pin::toggle_all_pins_visibility();
+                }
+                HOTKEY_SCREEN_DRAW_ID => {
+                    if screen_draw::is_active() {
+                        screen_draw::toggle_click_through();
+                    } else {
+                        screen_draw::open_screen_draw();
+                    }
                 }
                 _ => {}
             }
@@ -867,6 +892,8 @@ unsafe extern "system" fn controller_wnd_proc(
                     TrayIcon::show_context_menu(
                         hwnd,
                         &capture_summary,
+                        active.screen_draw.as_deref(),
+                        screen_draw::is_active(),
                         active.pin.as_deref(),
                         active.toggle_pins.as_deref(),
                         crate::pin::are_pins_hidden(),
@@ -882,6 +909,13 @@ unsafe extern "system" fn controller_wnd_proc(
             let cmd = wparam.0 & 0xFFFF;
             match cmd {
                 CMD_CAPTURE => controller.borrow_mut().start_capture(),
+                CMD_SCREEN_DRAW => {
+                    if screen_draw::is_active() {
+                        screen_draw::close_screen_draw();
+                    } else {
+                        screen_draw::open_screen_draw();
+                    }
+                }
                 CMD_PIN_CLIPBOARD => {
                     if let Err(err) = crate::pin::pin_from_clipboard() {
                         error!("failed to pin clipboard: {err}");
@@ -971,7 +1005,10 @@ unsafe extern "system" fn controller_wnd_proc(
                         &c.config.ignored_update_version,
                     );
                 }
-                CMD_EXIT => PostQuitMessage(0),
+                CMD_EXIT => {
+                    screen_draw::close_screen_draw();
+                    PostQuitMessage(0);
+                }
                 _ => {}
             }
             LRESULT(0)
