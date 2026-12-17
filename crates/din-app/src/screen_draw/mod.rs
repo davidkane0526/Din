@@ -159,9 +159,7 @@ impl ScreenDrawSession {
         let now_ms = self.now_ms();
         let caret = self.caret_visible();
         self.last_caret_visible = caret;
-        let dst = unsafe {
-            std::slice::from_raw_parts_mut(self.layer.bits, self.layer.byte_len)
-        };
+        let dst = unsafe { std::slice::from_raw_parts_mut(self.layer.bits, self.layer.byte_len) };
         composite_dynamic_frame(&self.state, &self.static_bgra, dst, now_ms, caret);
 
         let pt_dst = POINT {
@@ -513,7 +511,12 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
         st.present_canvas();
         st.redraw_toolbar();
         let ct_changed = prev_ct != st.state.click_through;
-        Some((st.canvas_hwnd, st.toolbar_hwnd, st.state.click_through, ct_changed))
+        Some((
+            st.canvas_hwnd,
+            st.toolbar_hwnd,
+            st.state.click_through,
+            ct_changed,
+        ))
     });
     if let Some((canvas_hwnd, toolbar_hwnd, click_through, ct_changed)) = sync {
         if ct_changed {
@@ -765,8 +768,8 @@ unsafe extern "system" fn canvas_wnd_proc(
                     let laser_changed = st.state.tick_laser(now_ms);
                     let cur = current_local_cursor(st.state.bounds);
                     let spot_changed = st.state.update_spotlight_cursor(cur);
-                    let caret_changed =
-                        st.state.text_draft.is_some() && st.caret_visible() != st.last_caret_visible;
+                    let caret_changed = st.state.text_draft.is_some()
+                        && st.caret_visible() != st.last_caret_visible;
                     if laser_changed || spot_changed || caret_changed {
                         st.present_canvas();
                     }
@@ -789,7 +792,9 @@ unsafe extern "system" fn toolbar_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_SETCURSOR => {
             let grip = ACTIVE_SESSION.with(|slot| {
-                slot.borrow().as_ref().map(|s| (s.hovering_grip, s.hovered_btn.is_some()))
+                slot.borrow()
+                    .as_ref()
+                    .map(|s| (s.hovering_grip, s.hovered_btn.is_some()))
             });
             let kind = match grip {
                 Some((true, _)) => CursorKind::SizeAll,

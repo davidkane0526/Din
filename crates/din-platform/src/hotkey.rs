@@ -388,7 +388,10 @@ mod tests {
             HOTKEY_CAPTURE_EXTRA_BASE_ID + MAX_EXTRA_CAPTURE_HOTKEYS as i32
         ));
         assert_eq!(DEFAULT_SCREEN_DRAW_HOTKEY, "Shift+F1");
-        assert_eq!(parse_hotkey(DEFAULT_SCREEN_DRAW_HOTKEY).unwrap().label, "Shift+F1");
+        assert_eq!(
+            parse_hotkey(DEFAULT_SCREEN_DRAW_HOTKEY).unwrap().label,
+            "Shift+F1"
+        );
         assert!(!is_capture_hotkey_id(HOTKEY_PIN_ID));
         assert!(!is_capture_hotkey_id(HOTKEY_TOGGLE_PINS_ID));
         assert!(!is_capture_hotkey_id(HOTKEY_SCREEN_DRAW_ID));

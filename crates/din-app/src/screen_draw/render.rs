@@ -35,10 +35,8 @@ impl<'a> PremulBuf<'a> {
         let src_g = (color.g as u32 * a + 127) / 255;
         let src_r = (color.r as u32 * a + 127) / 255;
         self.bgra[idx] = (src_b + (self.bgra[idx] as u32 * inv + 127) / 255).min(255) as u8;
-        self.bgra[idx + 1] =
-            (src_g + (self.bgra[idx + 1] as u32 * inv + 127) / 255).min(255) as u8;
-        self.bgra[idx + 2] =
-            (src_r + (self.bgra[idx + 2] as u32 * inv + 127) / 255).min(255) as u8;
+        self.bgra[idx + 1] = (src_g + (self.bgra[idx + 1] as u32 * inv + 127) / 255).min(255) as u8;
+        self.bgra[idx + 2] = (src_r + (self.bgra[idx + 2] as u32 * inv + 127) / 255).min(255) as u8;
         self.bgra[idx + 3] = (a + (self.bgra[idx + 3] as u32 * inv + 127) / 255).min(255) as u8;
     }
 
@@ -48,8 +46,8 @@ impl<'a> PremulBuf<'a> {
         self.bgra[idx] = ((self.bgra[idx] as u32 * inv + 127) / 255) as u8;
         self.bgra[idx + 1] = ((self.bgra[idx + 1] as u32 * inv + 127) / 255) as u8;
         self.bgra[idx + 2] = ((self.bgra[idx + 2] as u32 * inv + 127) / 255) as u8;
-        self.bgra[idx + 3] = (alpha as u32 + (self.bgra[idx + 3] as u32 * inv + 127) / 255)
-            .min(255) as u8;
+        self.bgra[idx + 3] =
+            (alpha as u32 + (self.bgra[idx + 3] as u32 * inv + 127) / 255).min(255) as u8;
     }
 }
 
@@ -208,12 +206,8 @@ fn draw_capsule(
     let pad = radius + 1.5;
     let x0 = (a.x.min(b.x) as f32 - pad).floor().max(0.0) as i32;
     let y0 = (a.y.min(b.y) as f32 - pad).floor().max(0.0) as i32;
-    let x1 = (a.x.max(b.x) as f32 + pad)
-        .ceil()
-        .min(buf.w as f32) as i32;
-    let y1 = (a.y.max(b.y) as f32 + pad)
-        .ceil()
-        .min(buf.h as f32) as i32;
+    let x1 = (a.x.max(b.x) as f32 + pad).ceil().min(buf.w as f32) as i32;
+    let y1 = (a.y.max(b.y) as f32 + pad).ceil().min(buf.h as f32) as i32;
 
     let vx = (b.x - a.x) as f32;
     let vy = (b.y - a.y) as f32;
@@ -453,12 +447,8 @@ fn fill_triangle(
 ) {
     let x0 = (a.0.min(b.0).min(c.0) - 1.5).floor().max(0.0) as i32;
     let y0 = (a.1.min(b.1).min(c.1) - 1.5).floor().max(0.0) as i32;
-    let x1 = (a.0.max(b.0).max(c.0) + 1.5)
-        .ceil()
-        .min(buf.w as f32) as i32;
-    let y1 = (a.1.max(b.1).max(c.1) + 1.5)
-        .ceil()
-        .min(buf.h as f32) as i32;
+    let x1 = (a.0.max(b.0).max(c.0) + 1.5).ceil().min(buf.w as f32) as i32;
+    let y1 = (a.1.max(b.1).max(c.1) + 1.5).ceil().min(buf.h as f32) as i32;
 
     let area_sign = ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).signum();
     if area_sign == 0.0 {
@@ -655,7 +645,12 @@ fn draw_spotlight(
             let rim_d = (d - r_inner).abs() - 0.85 * scale;
             let rim_cov = (0.5 - rim_d).clamp(0.0, 1.0);
             if rim_cov > 0.0 {
-                buf.blend(px as i32, py as i32, rim_color, (170.0 * rim_cov).round() as u8);
+                buf.blend(
+                    px as i32,
+                    py as i32,
+                    rim_color,
+                    (170.0 * rim_cov).round() as u8,
+                );
             }
         }
         for px in rx1..buf.w {

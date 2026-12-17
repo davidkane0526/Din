@@ -255,7 +255,9 @@ pub fn render_toolbar(
         let cy = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
 
         match btn {
-            ToolbarBtn::ClickThrough => draw_cursor_pointer_icon(&mut surface, cx, cy, box_px, color),
+            ToolbarBtn::ClickThrough => {
+                draw_cursor_pointer_icon(&mut surface, cx, cy, box_px, color)
+            }
             ToolbarBtn::Tool(DrawTool::Pen) => draw_toolbar_icon_sized(
                 &mut surface,
                 ToolbarAction::Tool(ToolKind::Pen),
@@ -315,24 +317,14 @@ pub fn render_toolbar(
             }
             ToolbarBtn::BoardCycle => draw_board_icon(&mut surface, cx, cy, box_px, color),
             ToolbarBtn::Spotlight => draw_spotlight_icon(&mut surface, cx, cy, box_px, color),
-            ToolbarBtn::Undo => draw_toolbar_icon_sized(
-                &mut surface,
-                ToolbarAction::Undo,
-                cx,
-                cy,
-                box_px,
-                color,
-            ),
+            ToolbarBtn::Undo => {
+                draw_toolbar_icon_sized(&mut surface, ToolbarAction::Undo, cx, cy, box_px, color)
+            }
             ToolbarBtn::Redo => draw_redo_icon(&mut surface, cx, cy, box_px, color),
             ToolbarBtn::Clear => draw_trash_icon(&mut surface, cx, cy, box_px, color),
-            ToolbarBtn::Close => draw_toolbar_icon_sized(
-                &mut surface,
-                ToolbarAction::Cancel,
-                cx,
-                cy,
-                box_px,
-                color,
-            ),
+            ToolbarBtn::Close => {
+                draw_toolbar_icon_sized(&mut surface, ToolbarAction::Cancel, cx, cy, box_px, color)
+            }
             ToolbarBtn::Color(_) => {}
         }
     }
@@ -373,8 +365,18 @@ mod tests {
         assert!(layout.width > 500 && layout.width < 1100);
         let st = ScreenDrawState::new(PhysicalRect::new(0, 0, 1920, 1080), 1.0);
         let mut buf = vec![0u8; layout.width as usize * layout.height as usize * 4];
-        render_toolbar(&layout, &st, Some(ToolbarBtn::Tool(DrawTool::Pen)), &mut buf);
+        render_toolbar(
+            &layout,
+            &st,
+            Some(ToolbarBtn::Tool(DrawTool::Pen)),
+            &mut buf,
+        );
         assert!(buf.iter().any(|&b| b != 0));
-        assert!(layout.hit_test(PhysicalPoint::new(layout.items[0].rect.x + 4, layout.height / 2)).is_some());
+        assert!(layout
+            .hit_test(PhysicalPoint::new(
+                layout.items[0].rect.x + 4,
+                layout.height / 2
+            ))
+            .is_some());
     }
 }
