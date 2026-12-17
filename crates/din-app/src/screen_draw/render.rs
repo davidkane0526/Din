@@ -703,7 +703,7 @@ mod tests {
         let off = (40 * 160 + 50) * 4;
         // 重叠往返处透明度仍严格受限于 HIGHLIGHTER_ALPHA + 背景 1
         assert!(static_buf[off + 3] <= HIGHLIGHTER_ALPHA + 2);
-        for px in static_buf.chunks_exact(4) {
+        for px in static_buf.as_chunks::<4>().0 {
             assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
         }
 
@@ -721,7 +721,7 @@ mod tests {
         let corner_off = 0;
         assert!(dyn_buf[center_off + 3] <= 2);
         assert!(dyn_buf[corner_off + 3] >= SPOTLIGHT_DIM_ALPHA);
-        for px in dyn_buf.chunks_exact(4) {
+        for px in dyn_buf.as_chunks::<4>().0 {
             assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
         }
     }

@@ -141,7 +141,7 @@ impl ScreenDrawSession {
     }
 
     fn caret_visible(&self) -> bool {
-        self.state.text_draft.is_some() && ((self.now_ms() / 530) % 2 == 0)
+        self.state.text_draft.is_some() && (self.now_ms() / 530).is_multiple_of(2)
     }
 
     fn needs_anim_timer(&self) -> bool {

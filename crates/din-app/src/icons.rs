@@ -1653,7 +1653,8 @@ mod tests {
 
     #[test]
     fn screen_draw_icons_render_visible_pixels() {
-        let drawers: [(&str, fn(&mut Surface<'_>, f32, f32, f32, Rgba)); 6] = [
+        type IconDrawer = fn(&mut Surface<'_>, f32, f32, f32, Rgba);
+        let drawers: [(&str, IconDrawer); 6] = [
             ("cursor_pointer", draw_cursor_pointer_icon),
             ("highlighter", draw_highlighter_icon),
             ("laser", draw_laser_icon),
@@ -1667,7 +1668,9 @@ mod tests {
             surface.fill_rect(0, 0, 48, 48, WHITE);
             draw_fn(&mut surface, 24.0, 24.0, 22.0, TOOLBAR_ICON);
             let count = buf
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|px| px[0] < 245 || px[1] < 245 || px[2] < 245)
                 .count();
             assert!(count > 30, "{name} icon rendered too few pixels: {count}");
