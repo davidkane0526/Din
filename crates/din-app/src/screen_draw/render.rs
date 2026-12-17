@@ -79,8 +79,10 @@ pub fn render_static_layer(state: &ScreenDrawState, bgra: &mut [u8]) {
         w,
         h,
     };
-    for item in &state.items {
-        draw_item(&mut buf, item);
+    if state.ink_visible {
+        for item in &state.items {
+            draw_item(&mut buf, item);
+        }
     }
 }
 
@@ -724,5 +726,23 @@ mod tests {
         for px in dyn_buf.as_chunks::<4>().0 {
             assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
         }
+    }
+
+    #[test]
+    fn ink_visible_false_hides_items_without_deleting() {
+        let bounds = PhysicalRect::new(0, 0, 80, 60);
+        let mut st = ScreenDrawState::new(bounds, 1.0);
+        st.begin_pointer(PhysicalPoint::new(10, 10), 10);
+        st.move_pointer(PhysicalPoint::new(50, 40), false, 20);
+        st.end_pointer();
+        assert_eq!(st.items.len(), 1);
+
+        st.toggle_ink_visible();
+        let mut buf = vec![0u8; 80 * 60 * 4];
+        render_static_layer(&st, &mut buf);
+        for px in buf.as_chunks::<4>().0 {
+            assert_eq!(*px, [0, 0, 0, 1]);
+        }
+        assert_eq!(st.items.len(), 1);
     }
 }

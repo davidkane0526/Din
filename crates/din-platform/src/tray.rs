@@ -178,9 +178,9 @@ impl TrayIcon {
                 .encode_utf16()
                 .collect();
             let draw_title = if screen_draw_active {
-                "关闭屏幕画笔"
+                "隐藏桌面悬浮画笔"
             } else {
-                "屏幕画笔"
+                "显示桌面悬浮画笔"
             };
             let screen_draw_label: Vec<u16> = match screen_draw_hotkey {
                 Some(k) => format!("{draw_title} ({k})\0"),

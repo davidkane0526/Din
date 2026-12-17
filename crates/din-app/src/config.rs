@@ -122,6 +122,7 @@ pub struct AppConfig {
     pub ai_ocr_model: String,
     pub ai_ocr_api_key: String,
     pub auto_start: bool,
+    pub show_floating_dock: bool,
     /// 检查更新源：`cnb` / `github`。
     pub update_source: String,
     /// 启动时自动检查新版本并展示托盘/红点/桌面提醒（关闭后仍可手动检查更新）。
@@ -170,6 +171,7 @@ impl Default for AppConfig {
             ai_ocr_model: String::new(),
             ai_ocr_api_key: String::new(),
             auto_start: false,
+            show_floating_dock: true,
             update_source: "github".into(),
             auto_check_update: true,
             ignored_update_version: String::new(),
@@ -443,6 +445,10 @@ impl AppConfig {
         ));
         out.push_str(&format!("auto_start = {}\n", self.auto_start));
         out.push_str(&format!(
+            "show_floating_dock = {}\n",
+            self.show_floating_dock
+        ));
+        out.push_str(&format!(
             "update_source = \"{}\"\n",
             escape_toml(&self.update_source)
         ));
@@ -609,6 +615,11 @@ impl AppConfig {
                 "auto_start" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.auto_start = b;
+                    }
+                }
+                "show_floating_dock" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.show_floating_dock = b;
                     }
                 }
                 "show_shortcut_guide" => {
@@ -1337,6 +1348,7 @@ mod tests {
             ai_ocr_model: "gpt-4o-mini".into(),
             ai_ocr_api_key: "sk-test-123".into(),
             auto_start: true,
+            show_floating_dock: false,
             update_source: "github".into(),
             auto_check_update: false,
             ignored_update_version: "v0.4.0".into(),

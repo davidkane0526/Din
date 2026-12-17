@@ -281,6 +281,7 @@ pub(super) enum ControlId {
     Tab(SettingsTab),
     ResetDefaults,
     CheckAutoStart,
+    CheckShowFloatingDock,
     CheckAutoSave,
     CheckShowGuide,
     CheckPinTopmost,
@@ -1412,6 +1413,11 @@ unsafe extern "system" fn settings_wnd_proc(
                             st.open_dropdown = None;
                             st.config.auto_start = !st.config.auto_start;
                             persist_config(st, "设置已自动保存", true);
+                        }
+                        Some((ControlId::CheckShowFloatingDock, _)) => {
+                            st.open_dropdown = None;
+                            st.config.show_floating_dock = !st.config.show_floating_dock;
+                            persist_config(st, "桌面悬浮画笔设置已保存", false);
                         }
                         Some((ControlId::CheckAutoSave, _)) => {
                             st.open_dropdown = None;

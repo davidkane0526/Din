@@ -137,6 +137,7 @@ pub struct ScreenDrawState {
     pub click_through: bool,
     pub color_idx: usize,
     pub size_idx: usize,
+    pub ink_visible: bool,
     pub spotlight: SpotlightState,
     pub items: Vec<DrawItem>,
     undo_stack: Vec<Vec<DrawItem>>,
@@ -161,6 +162,7 @@ impl ScreenDrawState {
             click_through: false,
             color_idx: 0,
             size_idx: 1,
+            ink_visible: true,
             spotlight: SpotlightState {
                 enabled: false,
                 center,
@@ -217,12 +219,28 @@ impl ScreenDrawState {
         }
     }
 
-    pub fn cycle_size(&mut self) {
-        self.size_idx = (self.size_idx + 1) % STROKE_WIDTHS.len();
-        let font_size = self.current_font_size();
-        if let Some(td) = self.text_draft.as_mut() {
-            td.font_size = font_size;
+    pub fn select_size(&mut self, idx: usize) {
+        if idx < STROKE_WIDTHS.len() {
+            self.size_idx = idx;
+            let font_size = self.current_font_size();
+            if let Some(td) = self.text_draft.as_mut() {
+                td.font_size = font_size;
+            }
         }
+    }
+
+    pub fn cycle_size(&mut self) {
+        let next = (self.size_idx + 1) % STROKE_WIDTHS.len();
+        self.select_size(next);
+    }
+
+    pub fn toggle_ink_visible(&mut self) {
+        self.ink_visible = !self.ink_visible;
+        self.static_dirty = true;
+    }
+
+    pub fn has_persistent_visual(&self) -> bool {
+        (self.ink_visible && !self.items.is_empty()) || self.spotlight.enabled
     }
 
     pub fn toggle_click_through(&mut self) {
@@ -821,5 +839,28 @@ mod tests {
         assert!((st.spotlight.radius - 70.0).abs() < 1e-3);
         st.adjust_spotlight_radius(100);
         assert!((st.spotlight.radius - 420.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn select_size_and_ink_visibility_work() {
+        let mut st = ScreenDrawState::new(test_bounds(), 1.0);
+        assert!(!st.has_persistent_visual());
+
+        st.select_size(2);
+        assert_eq!(st.size_idx, 2);
+        st.select_size(99);
+        assert_eq!(st.size_idx, 2);
+
+        st.begin_pointer(PhysicalPoint::new(10, 10), 10);
+        st.move_pointer(PhysicalPoint::new(40, 40), false, 20);
+        st.end_pointer();
+        assert!(st.has_persistent_visual());
+
+        st.toggle_ink_visible();
+        assert!(!st.ink_visible);
+        assert!(!st.has_persistent_visual());
+        st.toggle_ink_visible();
+        assert!(st.ink_visible);
+        assert!(st.has_persistent_visual());
     }
 }

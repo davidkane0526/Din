@@ -75,7 +75,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> 
     let cfg = view.config;
     let path_h = ctx.path_row_height();
 
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 2 + path_h;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 3 + path_h;
     draw_panel_card(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -89,6 +89,16 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> 
         true,
         cfg.auto_start,
         ControlId::CheckAutoStart,
+        true,
+    );
+    ry += pt.row_h;
+
+    ctx.checkbox_row(
+        ry,
+        "显示桌面悬浮画笔图标（Epic Pen 风格）",
+        false,
+        cfg.show_floating_dock,
+        ControlId::CheckShowFloatingDock,
         true,
     );
     ry += pt.row_h;

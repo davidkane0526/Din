@@ -1,4 +1,4 @@
-//! 屏幕画笔（Epic Pen）Win32 悬浮画布、工具栏与交互宿主模块。
+//! Epic Pen 风格桌面悬浮画笔图标与竖向展开工具坞宿主模块。
 
 mod render;
 mod state;
@@ -13,8 +13,8 @@ use std::time::Instant;
 use din_core::{PhysicalPoint, PhysicalRect};
 use din_platform::enumerate_monitors;
 use tracing::{error, info};
-use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint, GetDC,
     InvalidateRect, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
@@ -29,31 +29,39 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongW, KillTimer,
-    LoadCursorW, RegisterClassW, SetCursor, SetTimer, SetWindowLongW, SetWindowPos,
-    UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOPMOST, IDC_ARROW, IDC_CROSS,
-    IDC_IBEAM, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, ULW_ALPHA, WM_CHAR,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    GetCursorPos, GetWindowLongW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
+    RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongW, SetWindowPos,
+    TrackPopupMenu, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOPMOST,
+    IDC_ARROW, IDC_CROSS, IDC_IBEAM, MF_SEPARATOR, MF_STRING, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, ULW_ALPHA, WM_CHAR,
     WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP, WS_VISIBLE,
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_rounded_window_region, begin_window_drag, blit_surface_with_texts,
-    mouse_point, track_mouse_leave, CursorKind, FloatingTooltip, WM_MOUSELEAVE,
+    apply_cursor, apply_rounded_window_region, blit_surface_with_texts,
+    exclude_window_from_capture, mouse_point, track_mouse_leave, CursorKind, FloatingTooltip,
+    WM_MOUSELEAVE,
 };
-use crate::text::FontSet;
+use crate::text::{FontSet, TextRun};
 
 use self::render::{composite_dynamic_frame, render_static_layer};
-use self::state::{DrawTool, ScreenDrawState};
+use self::state::{BoardMode, DrawTool, ScreenDrawState};
 use self::toolbar::{render_toolbar, ScreenDrawBarLayout, ToolbarBtn};
 
-const CANVAS_CLASS: windows::core::PCWSTR = w!("Din.ScreenDrawCanvasWindow");
-const TOOLBAR_CLASS: windows::core::PCWSTR = w!("Din.ScreenDrawToolbarWindow");
+const CANVAS_CLASS: PCWSTR = w!("Din.ScreenDrawCanvasWindow");
+const TOOLBAR_CLASS: PCWSTR = w!("Din.ScreenDrawToolbarWindow");
 static REGISTER_CLASSES: Once = Once::new();
 
 const TIMER_ANIM: usize = 0x5201;
 const ANIM_INTERVAL_MS: u32 = 16;
+const DRAG_THRESHOLD_PX: i32 = 5;
+
+const DOCK_CMD_TOGGLE_EXPAND: usize = 1;
+const DOCK_CMD_HIDE_DOCK: usize = 2;
 
 struct CanvasLayerBuffer {
     mem_dc: HDC,
@@ -117,21 +125,30 @@ impl Drop for CanvasLayerBuffer {
     }
 }
 
+struct CanvasHost {
+    hwnd: HWND,
+    layer: CanvasLayerBuffer,
+    static_bgra: Vec<u8>,
+    timer_running: bool,
+}
+
 struct ScreenDrawSession {
-    canvas_hwnd: HWND,
+    canvas: Option<CanvasHost>,
     toolbar_hwnd: HWND,
     tooltip: FloatingTooltip,
+    expanded: bool,
     state: ScreenDrawState,
-    static_bgra: Vec<u8>,
-    layer: CanvasLayerBuffer,
     bar_layout: ScreenDrawBarLayout,
     bar_bgra: Vec<u8>,
+    bar_texts: Vec<TextRun>,
     bar_fonts: FontSet,
     hovered_btn: Option<ToolbarBtn>,
-    hovering_grip: bool,
     tracking_bar: bool,
+    dragging_header: bool,
+    drag_moved: bool,
+    drag_origin_screen: POINT,
+    drag_win_origin: POINT,
     started_at: Instant,
-    timer_running: bool,
     last_caret_visible: bool,
 }
 
@@ -145,21 +162,27 @@ impl ScreenDrawSession {
     }
 
     fn needs_anim_timer(&self) -> bool {
-        !self.state.laser_strokes.is_empty()
-            || self.state.spotlight.enabled
-            || self.state.text_draft.is_some()
+        self.canvas.is_some()
+            && (!self.state.laser_strokes.is_empty()
+                || self.state.spotlight.enabled
+                || self.state.text_draft.is_some())
     }
 
     fn present_canvas(&mut self) {
+        let Some(canvas) = self.canvas.as_mut() else {
+            return;
+        };
         if self.state.static_dirty {
-            render_static_layer(&self.state, &mut self.static_bgra);
+            render_static_layer(&self.state, &mut canvas.static_bgra);
             self.state.static_dirty = false;
         }
-        let now_ms = self.now_ms();
-        let caret = self.caret_visible();
+        let now_ms = self.started_at.elapsed().as_millis() as u64;
+        let caret = self.state.text_draft.is_some() && (now_ms / 530).is_multiple_of(2);
         self.last_caret_visible = caret;
-        let dst = unsafe { std::slice::from_raw_parts_mut(self.layer.bits, self.layer.byte_len) };
-        composite_dynamic_frame(&self.state, &self.static_bgra, dst, now_ms, caret);
+        let dst = unsafe {
+            std::slice::from_raw_parts_mut(canvas.layer.bits, canvas.layer.byte_len)
+        };
+        composite_dynamic_frame(&self.state, &canvas.static_bgra, dst, now_ms, caret);
 
         let pt_dst = POINT {
             x: self.state.bounds.x,
@@ -178,11 +201,11 @@ impl ScreenDrawSession {
         };
         unsafe {
             let _ = UpdateLayeredWindow(
-                self.canvas_hwnd,
+                canvas.hwnd,
                 None,
                 Some(&pt_dst),
                 Some(&sz),
-                self.layer.mem_dc,
+                canvas.layer.mem_dc,
                 Some(&pt_src),
                 COLORREF(0),
                 Some(&blend),
@@ -195,8 +218,10 @@ impl ScreenDrawSession {
         render_toolbar(
             &self.bar_layout,
             &self.state,
+            self.expanded,
             self.hovered_btn,
             &mut self.bar_bgra,
+            &mut self.bar_texts,
         );
         unsafe {
             let _ = InvalidateRect(self.toolbar_hwnd, None, false);
@@ -208,25 +233,21 @@ thread_local! {
     static ACTIVE_SESSION: RefCell<Option<ScreenDrawSession>> = const { RefCell::new(None) };
 }
 
-pub fn is_active() -> bool {
+pub fn is_dock_visible() -> bool {
     ACTIVE_SESSION.with(|s| s.borrow().is_some())
 }
 
-pub fn open_screen_draw() {
-    if is_active() {
-        close_screen_draw();
+pub fn show_floating_dock() {
+    if is_dock_visible() {
         return;
     }
     let monitors = match enumerate_monitors() {
         Ok(m) if !m.is_empty() => m,
         _ => return,
     };
-    let mut cursor = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut cursor) };
-    let cursor_pt = PhysicalPoint::new(cursor.x, cursor.y);
     let monitor = monitors
         .iter()
-        .find(|m| m.bounds.contains(cursor_pt))
+        .find(|m| m.is_primary)
         .unwrap_or(&monitors[0]);
     let bounds = monitor.bounds;
     let scale = monitor.scale_factor();
@@ -234,66 +255,22 @@ pub fn open_screen_draw() {
     let Ok(hinstance) = (unsafe { GetModuleHandleW(None) }) else {
         return;
     };
-    REGISTER_CLASSES.call_once(|| {
-        let canvas_wc = WNDCLASSW {
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(canvas_wnd_proc),
-            hInstance: hinstance.into(),
-            lpszClassName: CANVAS_CLASS,
-            ..Default::default()
-        };
-        let bar_wc = WNDCLASSW {
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(toolbar_wnd_proc),
-            hInstance: hinstance.into(),
-            lpszClassName: TOOLBAR_CLASS,
-            ..Default::default()
-        };
-        unsafe {
-            RegisterClassW(&canvas_wc);
-            RegisterClassW(&bar_wc);
-        }
-    });
+    ensure_classes_registered(hinstance.into());
 
-    let Some(layer) = CanvasLayerBuffer::new(bounds.width as i32, bounds.height as i32) else {
-        error!("screen_draw failed to allocate DIB buffer");
-        return;
-    };
     let Ok(tooltip) = FloatingTooltip::new(scale) else {
         return;
     };
 
-    let canvas_hwnd = match unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            CANVAS_CLASS,
-            w!("Din 屏幕画笔"),
-            WS_POPUP | WS_VISIBLE,
-            bounds.x,
-            bounds.y,
-            bounds.width as i32,
-            bounds.height as i32,
-            None,
-            None,
-            hinstance,
-            None,
-        )
-    } {
-        Ok(h) => h,
-        Err(err) => {
-            error!("failed to create screen draw canvas: {err}");
-            return;
-        }
-    };
+    let bar_layout = ScreenDrawBarLayout::compute(scale, false);
+    let margin = (24.0 * scale).round() as i32;
+    let bar_x = bounds.right() - bar_layout.width - margin;
+    let bar_y = bounds.y + ((bounds.height as i32 - bar_layout.height) / 3).max(margin);
 
-    let bar_layout = ScreenDrawBarLayout::compute(scale);
-    let bar_x = bounds.x + ((bounds.width as i32 - bar_layout.width) / 2).max(8);
-    let bar_y = bounds.y + (18.0 * scale).round() as i32;
     let toolbar_hwnd = match unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             TOOLBAR_CLASS,
-            w!("Din 屏幕画笔工具栏"),
+            w!("Din 屏幕画笔"),
             WS_POPUP | WS_VISIBLE,
             bar_x,
             bar_y,
@@ -307,71 +284,344 @@ pub fn open_screen_draw() {
     } {
         Ok(h) => h,
         Err(err) => {
-            unsafe {
-                let _ = DestroyWindow(canvas_hwnd);
-            }
-            error!("failed to create screen draw toolbar: {err}");
+            error!("failed to create floating dock: {err}");
             return;
         }
     };
+    let _ = exclude_window_from_capture(toolbar_hwnd);
     apply_rounded_window_region(
         toolbar_hwnd,
         bar_layout.width,
         bar_layout.height,
-        bar_layout.theme.bar_radius.round() as i32,
+        bar_layout.radius.round() as i32,
     );
 
-    let byte_len = bounds.width as usize * bounds.height as usize * 4;
     let bar_len = bar_layout.width as usize * bar_layout.height as usize * 4;
-    let mut session = ScreenDrawSession {
-        canvas_hwnd,
+    let state = ScreenDrawState::new(bounds, scale);
+    let mut bar_bgra = vec![0u8; bar_len];
+    let mut bar_texts = Vec::new();
+    render_toolbar(
+        &bar_layout,
+        &state,
+        false,
+        None,
+        &mut bar_bgra,
+        &mut bar_texts,
+    );
+
+    let session = ScreenDrawSession {
+        canvas: None,
         toolbar_hwnd,
         tooltip,
-        state: ScreenDrawState::new(bounds, scale),
-        static_bgra: vec![0u8; byte_len],
-        layer,
+        expanded: false,
+        state,
         bar_layout,
-        bar_bgra: vec![0u8; bar_len],
+        bar_bgra,
+        bar_texts,
         bar_fonts: FontSet::new(scale),
         hovered_btn: None,
-        hovering_grip: false,
         tracking_bar: false,
+        dragging_header: false,
+        drag_moved: false,
+        drag_origin_screen: POINT::default(),
+        drag_win_origin: POINT::default(),
         started_at: Instant::now(),
-        timer_running: false,
         last_caret_visible: false,
     };
-    session.present_canvas();
-    render_toolbar(
-        &session.bar_layout,
-        &session.state,
-        None,
-        &mut session.bar_bgra,
-    );
 
     ACTIVE_SESSION.with(|slot| {
         *slot.borrow_mut() = Some(session);
     });
-    ensure_topmost_order(canvas_hwnd, toolbar_hwnd);
     unsafe {
         let _ = InvalidateRect(toolbar_hwnd, None, false);
-        let _ = SetFocus(canvas_hwnd);
     }
-    info!("screen draw mode opened");
+    info!("floating screen draw dock shown");
 }
 
-pub fn close_screen_draw() {
+pub fn hide_floating_dock() {
     let taken = ACTIVE_SESSION.with(|slot| slot.borrow_mut().take());
     if let Some(mut session) = taken {
         session.tooltip.hide();
+        destroy_canvas_host(session.canvas.take());
         unsafe {
-            if session.timer_running {
-                let _ = KillTimer(session.canvas_hwnd, TIMER_ANIM);
-            }
             let _ = DestroyWindow(session.tooltip.hwnd());
             let _ = DestroyWindow(session.toolbar_hwnd);
-            let _ = DestroyWindow(session.canvas_hwnd);
         }
-        info!("screen draw mode closed");
+        info!("floating screen draw dock hidden");
+    }
+}
+
+pub fn set_dock_visible(visible: bool) {
+    if visible {
+        show_floating_dock();
+    } else {
+        hide_floating_dock();
+    }
+}
+
+pub fn toggle_dock_from_tray() {
+    if is_dock_visible() {
+        hide_floating_dock();
+    } else {
+        show_floating_dock();
+    }
+}
+
+pub fn toggle_from_hotkey() {
+    if !is_dock_visible() {
+        show_floating_dock();
+        expand_dock();
+        return;
+    }
+    let expanded = ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|s| s.expanded));
+    if expanded {
+        toggle_click_through();
+    } else {
+        expand_dock();
+    }
+}
+
+fn ensure_classes_registered(hinstance: windows::Win32::Foundation::HINSTANCE) {
+    REGISTER_CLASSES.call_once(|| {
+        let canvas_wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(canvas_wnd_proc),
+            hInstance: hinstance,
+            lpszClassName: CANVAS_CLASS,
+            ..Default::default()
+        };
+        let bar_wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(toolbar_wnd_proc),
+            hInstance: hinstance,
+            lpszClassName: TOOLBAR_CLASS,
+            ..Default::default()
+        };
+        unsafe {
+            RegisterClassW(&canvas_wc);
+            RegisterClassW(&bar_wc);
+        }
+    });
+}
+
+fn create_canvas_host(bounds: PhysicalRect) -> Option<CanvasHost> {
+    let Ok(hinstance) = (unsafe { GetModuleHandleW(None) }) else {
+        return None;
+    };
+    ensure_classes_registered(hinstance.into());
+    let layer = CanvasLayerBuffer::new(bounds.width as i32, bounds.height as i32)?;
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            CANVAS_CLASS,
+            w!("Din 屏幕画笔画布"),
+            WS_POPUP | WS_VISIBLE,
+            bounds.x,
+            bounds.y,
+            bounds.width as i32,
+            bounds.height as i32,
+            None,
+            None,
+            hinstance,
+            None,
+        )
+    }
+    .ok()?;
+    let byte_len = bounds.width as usize * bounds.height as usize * 4;
+    Some(CanvasHost {
+        hwnd,
+        layer,
+        static_bgra: vec![0u8; byte_len],
+        timer_running: false,
+    })
+}
+
+fn destroy_canvas_host(canvas: Option<CanvasHost>) {
+    if let Some(ch) = canvas {
+        unsafe {
+            if ch.timer_running {
+                let _ = KillTimer(ch.hwnd, TIMER_ANIM);
+            }
+            let _ = DestroyWindow(ch.hwnd);
+        }
+    }
+}
+
+fn monitor_for_window(hwnd: HWND) -> Option<(PhysicalRect, f32)> {
+    let monitors = enumerate_monitors().ok()?;
+    if monitors.is_empty() {
+        return None;
+    }
+    let mut rc = RECT::default();
+    let center = if unsafe { GetWindowRect(hwnd, &mut rc).is_ok() } {
+        PhysicalPoint::new((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2)
+    } else {
+        PhysicalPoint::new(0, 0)
+    };
+    let mon = monitors
+        .iter()
+        .find(|m| m.bounds.contains(center))
+        .unwrap_or(&monitors[0]);
+    Some((mon.bounds, mon.scale_factor()))
+}
+
+fn expand_dock() {
+    let toolbar_hwnd = ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().map(|s| s.toolbar_hwnd));
+    let Some(toolbar_hwnd) = toolbar_hwnd else {
+        return;
+    };
+    let mut dock_rc = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(toolbar_hwnd, &mut dock_rc);
+    }
+    let Some((bounds, scale)) = monitor_for_window(toolbar_hwnd) else {
+        return;
+    };
+
+    let old_canvas = ACTIVE_SESSION.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        st.tooltip.hide();
+        if st.state.bounds != bounds {
+            let prev = st.canvas.take();
+            st.state = ScreenDrawState::new(bounds, scale);
+            Some(prev)
+        } else {
+            None
+        }
+    });
+    if let Some(prev) = old_canvas {
+        destroy_canvas_host(prev);
+    }
+
+    let need_new_canvas =
+        ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|s| s.canvas.is_none()));
+    let new_canvas = if need_new_canvas {
+        create_canvas_host(bounds)
+    } else {
+        None
+    };
+
+    let prep = ACTIVE_SESSION.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        if let Some(ch) = new_canvas {
+            st.canvas = Some(ch);
+        }
+        let Some(canvas_hwnd) = st.canvas.as_ref().map(|c| c.hwnd) else {
+            return None;
+        };
+        st.expanded = true;
+        st.hovered_btn = None;
+        st.state.click_through = false;
+        st.state.static_dirty = true;
+        st.bar_layout = ScreenDrawBarLayout::compute(scale, true);
+        st.bar_bgra.resize(
+            st.bar_layout.width as usize * st.bar_layout.height as usize * 4,
+            0,
+        );
+        st.bar_fonts = FontSet::new(scale);
+        st.present_canvas();
+        st.redraw_toolbar();
+
+        let target_x = (dock_rc.right - st.bar_layout.width)
+            .clamp(bounds.x + 8, (bounds.right() - st.bar_layout.width - 8).max(bounds.x + 8));
+        let target_y = dock_rc
+            .top
+            .clamp(bounds.y + 8, (bounds.bottom() - st.bar_layout.height - 8).max(bounds.y + 8));
+        Some((
+            canvas_hwnd,
+            st.toolbar_hwnd,
+            target_x,
+            target_y,
+            st.bar_layout.width,
+            st.bar_layout.height,
+            st.bar_layout.radius.round() as i32,
+        ))
+    });
+
+    if let Some((canvas_hwnd, bar_hwnd, x, y, w, h, r)) = prep {
+        sync_canvas_click_through(canvas_hwnd, bar_hwnd, false);
+        unsafe {
+            let _ = SetWindowPos(bar_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+        }
+        apply_rounded_window_region(bar_hwnd, w, h, r);
+        ensure_topmost_order(canvas_hwnd, bar_hwnd);
+        unsafe {
+            let _ = SetFocus(canvas_hwnd);
+        }
+        sync_anim_timer();
+    }
+}
+
+fn collapse_dock() {
+    let toolbar_hwnd = ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().map(|s| s.toolbar_hwnd));
+    let Some(toolbar_hwnd) = toolbar_hwnd else {
+        return;
+    };
+    let mut dock_rc = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(toolbar_hwnd, &mut dock_rc);
+    }
+
+    let prep = ACTIVE_SESSION.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        st.tooltip.hide();
+        st.state.commit_text();
+        st.state.draft = None;
+        st.state.laser_strokes.clear();
+        if st.state.board != BoardMode::Transparent {
+            st.state.board = BoardMode::Transparent;
+        }
+        st.expanded = false;
+        st.hovered_btn = None;
+        st.bar_layout = ScreenDrawBarLayout::compute(st.state.scale, false);
+        st.bar_bgra.resize(
+            st.bar_layout.width as usize * st.bar_layout.height as usize * 4,
+            0,
+        );
+
+        let keep_canvas = st.state.has_persistent_visual();
+        let dropped_canvas = if keep_canvas {
+            st.state.click_through = true;
+            st.state.static_dirty = true;
+            st.present_canvas();
+            None
+        } else {
+            st.canvas.take()
+        };
+        st.redraw_toolbar();
+
+        let b = st.state.bounds;
+        let x = (dock_rc.right - st.bar_layout.width)
+            .clamp(b.x + 8, (b.right() - st.bar_layout.width - 8).max(b.x + 8));
+        let y = dock_rc
+            .top
+            .clamp(b.y + 8, (b.bottom() - st.bar_layout.height - 8).max(b.y + 8));
+        let kept_canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd);
+        Some((
+            dropped_canvas,
+            kept_canvas_hwnd,
+            st.toolbar_hwnd,
+            x,
+            y,
+            st.bar_layout.width,
+            st.bar_layout.height,
+            st.bar_layout.radius.round() as i32,
+        ))
+    });
+
+    if let Some((dropped, kept_canvas, bar_hwnd, x, y, w, h, r)) = prep {
+        destroy_canvas_host(dropped);
+        if let Some(ch_hwnd) = kept_canvas {
+            sync_canvas_click_through(ch_hwnd, bar_hwnd, true);
+        }
+        unsafe {
+            let _ = SetWindowPos(bar_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+        }
+        apply_rounded_window_region(bar_hwnd, w, h, r);
+        sync_anim_timer();
     }
 }
 
@@ -379,10 +629,11 @@ pub fn toggle_click_through() {
     let result = ACTIVE_SESSION.with(|slot| {
         let mut guard = slot.borrow_mut();
         let st = guard.as_mut()?;
+        let canvas_hwnd = st.canvas.as_ref()?.hwnd;
         st.state.toggle_click_through();
         st.present_canvas();
         st.redraw_toolbar();
-        Some((st.canvas_hwnd, st.toolbar_hwnd, st.state.click_through))
+        Some((canvas_hwnd, st.toolbar_hwnd, st.state.click_through))
     });
     if let Some((canvas_hwnd, toolbar_hwnd, click_through)) = result {
         sync_canvas_click_through(canvas_hwnd, toolbar_hwnd, click_through);
@@ -447,11 +698,12 @@ fn sync_anim_timer() {
         let mut guard = slot.borrow_mut();
         let st = guard.as_mut()?;
         let need = st.needs_anim_timer();
-        if need == st.timer_running {
+        let canvas = st.canvas.as_mut()?;
+        if need == canvas.timer_running {
             return None;
         }
-        st.timer_running = need;
-        Some((st.canvas_hwnd, need))
+        canvas.timer_running = need;
+        Some((canvas.hwnd, need))
     });
     if let Some((hwnd, start)) = action {
         unsafe {
@@ -478,10 +730,24 @@ fn is_key_down(vk: i32) -> bool {
 }
 
 fn handle_toolbar_click(btn: ToolbarBtn) {
-    if btn == ToolbarBtn::Close {
-        close_screen_draw();
-        return;
+    match btn {
+        ToolbarBtn::ToggleExpand => {
+            let expanded =
+                ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|s| s.expanded));
+            if expanded {
+                collapse_dock();
+            } else {
+                expand_dock();
+            }
+            return;
+        }
+        ToolbarBtn::Collapse => {
+            collapse_dock();
+            return;
+        }
+        _ => {}
     }
+
     let sync = ACTIVE_SESSION.with(|slot| {
         let mut guard = slot.borrow_mut();
         let st = guard.as_mut()?;
@@ -489,9 +755,10 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
         match btn {
             ToolbarBtn::ClickThrough => st.state.toggle_click_through(),
             ToolbarBtn::Tool(tool) => st.state.select_tool(tool),
+            ToolbarBtn::Size(idx) => st.state.select_size(idx),
             ToolbarBtn::Color(idx) => st.state.select_color(idx),
-            ToolbarBtn::SizeCycle => st.state.cycle_size(),
             ToolbarBtn::BoardCycle => st.state.cycle_board(),
+            ToolbarBtn::ToggleInkVisible => st.state.toggle_ink_visible(),
             ToolbarBtn::Spotlight => {
                 let cur = current_local_cursor(st.state.bounds);
                 st.state.toggle_spotlight(cur);
@@ -505,13 +772,14 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
             ToolbarBtn::Clear => {
                 st.state.clear_all();
             }
-            ToolbarBtn::Close => {}
+            ToolbarBtn::ToggleExpand | ToolbarBtn::Collapse => {}
         }
         st.present_canvas();
         st.redraw_toolbar();
         let ct_changed = prev_ct != st.state.click_through;
+        let canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd)?;
         Some((
-            st.canvas_hwnd,
+            canvas_hwnd,
             st.toolbar_hwnd,
             st.state.click_through,
             ct_changed,
@@ -524,6 +792,63 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
             ensure_topmost_order(canvas_hwnd, toolbar_hwnd);
         }
         sync_anim_timer();
+    }
+}
+
+fn show_dock_context_menu(hwnd: HWND) {
+    let expanded = ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|s| s.expanded));
+    let cmd = unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        let toggle_text: Vec<u16> = if expanded {
+            "收起为悬浮图标\0"
+        } else {
+            "展开画笔面板\0"
+        }
+        .encode_utf16()
+        .collect();
+        let hide_text: Vec<u16> = "隐藏桌面悬浮图标\0".encode_utf16().collect();
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            DOCK_CMD_TOGGLE_EXPAND,
+            PCWSTR(toggle_text.as_ptr()),
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            DOCK_CMD_HIDE_DOCK,
+            PCWSTR(hide_text.as_ptr()),
+        );
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let picked = TrackPopupMenu(
+            menu,
+            TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            None,
+        );
+        let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(menu);
+        picked.0 as usize
+    };
+
+    match cmd {
+        DOCK_CMD_TOGGLE_EXPAND => {
+            if expanded {
+                collapse_dock();
+            } else {
+                expand_dock();
+            }
+        }
+        DOCK_CMD_HIDE_DOCK => hide_floating_dock(),
+        _ => {}
     }
 }
 
@@ -727,21 +1052,11 @@ unsafe extern "system" fn canvas_wnd_proc(
             }
 
             match vk {
-                v if v == VK_ESCAPE.0 => {
-                    close_screen_draw();
-                    return LRESULT(0);
-                }
-                v if v == VK_TAB.0 => {
-                    toggle_click_through();
-                    return LRESULT(0);
-                }
-                v if v == b'Z' as u16 && ctrl && !shift => {
-                    handle_toolbar_click(ToolbarBtn::Undo);
-                    return LRESULT(0);
-                }
+                v if v == VK_ESCAPE.0 => collapse_dock(),
+                v if v == VK_TAB.0 => toggle_click_through(),
+                v if v == b'Z' as u16 && ctrl && !shift => handle_toolbar_click(ToolbarBtn::Undo),
                 v if (v == b'Y' as u16 && ctrl) || (v == b'Z' as u16 && ctrl && shift) => {
-                    handle_toolbar_click(ToolbarBtn::Redo);
-                    return LRESULT(0);
+                    handle_toolbar_click(ToolbarBtn::Redo)
                 }
                 v if v == b'1' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Pen)),
                 v if v == b'2' as u16 => {
@@ -754,6 +1069,7 @@ unsafe extern "system" fn canvas_wnd_proc(
                 v if v == b'7' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Text)),
                 v if v == b'8' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Eraser)),
                 v if v == b'B' as u16 => handle_toolbar_click(ToolbarBtn::BoardCycle),
+                v if v == b'H' as u16 => handle_toolbar_click(ToolbarBtn::ToggleInkVisible),
                 v if v == b'S' as u16 => handle_toolbar_click(ToolbarBtn::Spotlight),
                 v if v == b'C' as u16 => handle_toolbar_click(ToolbarBtn::Clear),
                 _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -790,14 +1106,14 @@ unsafe extern "system" fn toolbar_wnd_proc(
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_SETCURSOR => {
-            let grip = ACTIVE_SESSION.with(|slot| {
+            let state = ACTIVE_SESSION.with(|slot| {
                 slot.borrow()
                     .as_ref()
-                    .map(|s| (s.hovering_grip, s.hovered_btn.is_some()))
+                    .map(|s| (s.dragging_header && s.drag_moved, s.hovered_btn.is_some()))
             });
-            let kind = match grip {
+            let kind = match state {
                 Some((true, _)) => CursorKind::Move,
-                Some((false, true)) => CursorKind::Hand,
+                Some((_, true)) => CursorKind::Hand,
                 _ => CursorKind::Arrow,
             };
             if apply_cursor(kind) {
@@ -816,7 +1132,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                         st.bar_layout.height,
                         &st.bar_bgra,
                         &st.bar_fonts,
-                        &[],
+                        &st.bar_texts,
                     );
                 }
             });
@@ -825,36 +1141,65 @@ unsafe extern "system" fn toolbar_wnd_proc(
         }
         WM_MOUSEMOVE => {
             let pt = mouse_point(lparam);
-            ACTIVE_SESSION.with(|slot| {
-                if let Some(st) = slot.borrow_mut().as_mut() {
-                    if !st.tracking_bar {
-                        track_mouse_leave(hwnd);
-                        st.tracking_bar = true;
-                    }
-                    let next_btn = st.bar_layout.hit_test(pt);
-                    let next_grip = st.bar_layout.grip_rect.contains(pt);
-                    if next_btn != st.hovered_btn || next_grip != st.hovering_grip {
-                        st.hovered_btn = next_btn;
-                        st.hovering_grip = next_grip;
-                        st.redraw_toolbar();
-                    }
-                    if let Some(btn) = next_btn {
-                        if let Some(rect) = st.bar_layout.rect_of(btn) {
-                            let (label, keys) = toolbar::toolbar_tooltip_spec(btn, &st.state);
-                            st.tooltip.show_for_button(hwnd, rect, label, keys);
-                        }
-                    } else {
+            let drag_move = ACTIVE_SESSION.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let st = guard.as_mut()?;
+                if st.dragging_header {
+                    let mut cur = POINT::default();
+                    let _ = GetCursorPos(&mut cur);
+                    let dx = cur.x - st.drag_origin_screen.x;
+                    let dy = cur.y - st.drag_origin_screen.y;
+                    if !st.drag_moved
+                        && (dx.abs() > DRAG_THRESHOLD_PX || dy.abs() > DRAG_THRESHOLD_PX)
+                    {
+                        st.drag_moved = true;
                         st.tooltip.hide();
                     }
+                    if st.drag_moved {
+                        return Some((
+                            st.drag_win_origin.x + dx,
+                            st.drag_win_origin.y + dy,
+                        ));
+                    }
+                    return None;
                 }
+                if !st.tracking_bar {
+                    track_mouse_leave(hwnd);
+                    st.tracking_bar = true;
+                }
+                let next_btn = st.bar_layout.hit_test(pt);
+                if next_btn != st.hovered_btn {
+                    st.hovered_btn = next_btn;
+                    st.redraw_toolbar();
+                }
+                if let Some(btn) = next_btn {
+                    if let Some(rect) = st.bar_layout.rect_of(btn) {
+                        let (label, keys) =
+                            toolbar::toolbar_tooltip_spec(btn, &st.state, st.expanded);
+                        st.tooltip.show_for_button(hwnd, rect, label, keys);
+                    }
+                } else {
+                    st.tooltip.hide();
+                }
+                None
             });
+            if let Some((nx, ny)) = drag_move {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    nx,
+                    ny,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
             ACTIVE_SESSION.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     st.tracking_bar = false;
-                    st.hovering_grip = false;
                     if st.hovered_btn.is_some() {
                         st.hovered_btn = None;
                         st.redraw_toolbar();
@@ -866,30 +1211,75 @@ unsafe extern "system" fn toolbar_wnd_proc(
         }
         WM_LBUTTONDOWN => {
             let pt = mouse_point(lparam);
-            let clicked = ACTIVE_SESSION.with(|slot| {
-                slot.borrow().as_ref().map(|st| {
-                    (
-                        st.bar_layout.grip_rect.contains(pt),
-                        st.bar_layout.hit_test(pt),
-                    )
-                })
-            });
-            match clicked {
-                Some((true, _)) => {
-                    ACTIVE_SESSION.with(|slot| {
-                        if let Some(st) = slot.borrow_mut().as_mut() {
-                            st.tooltip.hide();
-                        }
-                    });
-                    begin_window_drag(hwnd);
+            let mut screen_pt = POINT::default();
+            let mut win_rc = RECT::default();
+            let _ = GetCursorPos(&mut screen_pt);
+            let _ = GetWindowRect(hwnd, &mut win_rc);
+            enum PressKind {
+                StartHeaderDrag,
+                ClickBtn(ToolbarBtn),
+                None,
+            }
+            let press = ACTIVE_SESSION.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(st) = guard.as_mut() else {
+                    return PressKind::None;
+                };
+                if !st.expanded || st.bar_layout.header_rect.contains(pt) {
+                    st.dragging_header = true;
+                    st.drag_moved = false;
+                    st.drag_origin_screen = screen_pt;
+                    st.drag_win_origin = POINT {
+                        x: win_rc.left,
+                        y: win_rc.top,
+                    };
+                    return PressKind::StartHeaderDrag;
                 }
-                Some((false, Some(btn))) => handle_toolbar_click(btn),
-                _ => {}
+                if let Some(btn) = st.bar_layout.hit_test(pt) {
+                    return PressKind::ClickBtn(btn);
+                }
+                PressKind::None
+            });
+            match press {
+                PressKind::StartHeaderDrag => {
+                    let _ = SetCapture(hwnd);
+                }
+                PressKind::ClickBtn(btn) => handle_toolbar_click(btn),
+                PressKind::None => {}
             }
             LRESULT(0)
         }
+        WM_LBUTTONUP => {
+            let was_click = ACTIVE_SESSION.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(st) = guard.as_mut() else {
+                    return false;
+                };
+                if !st.dragging_header {
+                    return false;
+                }
+                let click = !st.drag_moved;
+                st.dragging_header = false;
+                st.drag_moved = false;
+                click
+            });
+            let _ = ReleaseCapture();
+            if was_click {
+                handle_toolbar_click(ToolbarBtn::ToggleExpand);
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            ACTIVE_SESSION.with(|slot| {
+                if let Some(st) = slot.borrow_mut().as_mut() {
+                    st.tooltip.hide();
+                }
+            });
+            show_dock_context_menu(hwnd);
+            LRESULT(0)
+        }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
-            close_screen_draw();
+            collapse_dock();
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),

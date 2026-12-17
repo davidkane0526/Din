@@ -247,6 +247,7 @@ impl AppController {
             || self.config.hotkey_toggle_pins != next.hotkey_toggle_pins
             || self.config.hotkey_screen_draw != next.hotkey_screen_draw;
         let auto_check_changed = self.config.auto_check_update != next.auto_check_update;
+        let dock_changed = self.config.show_floating_dock != next.show_floating_dock;
         let expected_history_dir = AppConfig::app_data_dir().join("history");
         if self.history.root() != expected_history_dir {
             self.history = HistoryStore::open(expected_history_dir);
@@ -258,6 +259,9 @@ impl AppController {
             next.pin_default_topmost,
         );
         self.config = next;
+        if dock_changed {
+            screen_draw::set_dock_visible(self.config.show_floating_dock);
+        }
         if !self.config.auto_check_update {
             unsafe {
                 let _ = KillTimer(self.hwnd, TIMER_BG_UPDATE_CHECK);
@@ -667,6 +671,7 @@ fn run_app() -> Result<(), PlatformError> {
     info!(hotkey = %capture_label, "Din ready in system tray");
 
     let auto_check_update = config.auto_check_update;
+    let show_floating_dock = config.show_floating_dock;
     let controller = Box::new(RefCell::new(AppController {
         hwnd,
         tray,
@@ -699,6 +704,9 @@ fn run_app() -> Result<(), PlatformError> {
         .show_notification("Din 已启动", "Din 正在系统托盘运行。")
     {
         warn!("failed to send Din startup notification");
+    }
+    if show_floating_dock {
+        screen_draw::show_floating_dock();
     }
     // 启动完成后立即修剪初始工作集，压低常驻内存基线。
     din_platform::trim_working_set();
@@ -748,13 +756,7 @@ unsafe extern "system" fn controller_wnd_proc(
                 HOTKEY_TOGGLE_PINS_ID => {
                     let _ = crate::pin::toggle_all_pins_visibility();
                 }
-                HOTKEY_SCREEN_DRAW_ID => {
-                    if screen_draw::is_active() {
-                        screen_draw::toggle_click_through();
-                    } else {
-                        screen_draw::open_screen_draw();
-                    }
-                }
+                HOTKEY_SCREEN_DRAW_ID => screen_draw::toggle_from_hotkey(),
                 _ => {}
             }
             LRESULT(0)
@@ -895,7 +897,7 @@ unsafe extern "system" fn controller_wnd_proc(
                         &TrayMenuState {
                             capture_hotkey: &capture_summary,
                             screen_draw_hotkey: active.screen_draw.as_deref(),
-                            screen_draw_active: screen_draw::is_active(),
+                            screen_draw_active: screen_draw::is_dock_visible(),
                             pin_hotkey: active.pin.as_deref(),
                             toggle_pins_hotkey: active.toggle_pins.as_deref(),
                             pins_hidden: crate::pin::are_pins_hidden(),
@@ -912,13 +914,7 @@ unsafe extern "system" fn controller_wnd_proc(
             let cmd = wparam.0 & 0xFFFF;
             match cmd {
                 CMD_CAPTURE => controller.borrow_mut().start_capture(),
-                CMD_SCREEN_DRAW => {
-                    if screen_draw::is_active() {
-                        screen_draw::close_screen_draw();
-                    } else {
-                        screen_draw::open_screen_draw();
-                    }
-                }
+                CMD_SCREEN_DRAW => screen_draw::toggle_dock_from_tray(),
                 CMD_PIN_CLIPBOARD => {
                     if let Err(err) = crate::pin::pin_from_clipboard() {
                         error!("failed to pin clipboard: {err}");
@@ -1009,7 +1005,7 @@ unsafe extern "system" fn controller_wnd_proc(
                     );
                 }
                 CMD_EXIT => {
-                    screen_draw::close_screen_draw();
+                    screen_draw::hide_floating_dock();
                     PostQuitMessage(0);
                 }
                 _ => {}
