@@ -219,8 +219,9 @@ impl ScreenDrawState {
 
     pub fn cycle_size(&mut self) {
         self.size_idx = (self.size_idx + 1) % STROKE_WIDTHS.len();
+        let font_size = self.current_font_size();
         if let Some(td) = self.text_draft.as_mut() {
-            td.font_size = self.current_font_size();
+            td.font_size = font_size;
         }
     }
 

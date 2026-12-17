@@ -182,7 +182,7 @@ impl ScreenDrawSession {
                 None,
                 Some(&pt_dst),
                 Some(&sz),
-                Some(self.layer.mem_dc),
+                self.layer.mem_dc,
                 Some(&pt_src),
                 COLORREF(0),
                 Some(&blend),
@@ -796,7 +796,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                     .map(|s| (s.hovering_grip, s.hovered_btn.is_some()))
             });
             let kind = match grip {
-                Some((true, _)) => CursorKind::SizeAll,
+                Some((true, _)) => CursorKind::Move,
                 Some((false, true)) => CursorKind::Hand,
                 _ => CursorKind::Arrow,
             };

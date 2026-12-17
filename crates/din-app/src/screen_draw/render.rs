@@ -663,6 +663,7 @@ fn draw_spotlight(
 mod tests {
     use din_core::PhysicalRect;
 
+    use super::super::state::SPOTLIGHT_DIM_ALPHA;
     use super::*;
 
     #[test]

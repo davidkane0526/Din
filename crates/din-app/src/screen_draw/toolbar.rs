@@ -313,7 +313,7 @@ pub fn render_toolbar(
                     1 => 4.2 * t.scale,
                     _ => 6.0 * t.scale,
                 };
-                surface.fill_circle_aa(cx, cy, r, state.current_color());
+                surface.fill_circle(cx, cy, r, state.current_color());
             }
             ToolbarBtn::BoardCycle => draw_board_icon(&mut surface, cx, cy, box_px, color),
             ToolbarBtn::Spotlight => draw_spotlight_icon(&mut surface, cx, cy, box_px, color),
@@ -342,14 +342,14 @@ fn draw_color_swatch(
     let cy = rect.y as f32 + rect.height as f32 * 0.5;
     let outer_r = (rect.width as f32 * 0.44).max(7.5);
     if selected {
-        surface.stroke_circle_aa(cx, cy, outer_r, 1.8 * scale, ACCENT);
+        surface.stroke_circle(cx, cy, outer_r, 1.8 * scale, ACCENT);
     } else if hovered {
-        surface.stroke_circle_aa(cx, cy, outer_r, 1.2 * scale, TOOLBAR_ICON);
+        surface.stroke_circle(cx, cy, outer_r, 1.2 * scale, TOOLBAR_ICON);
     }
     let dot_r = outer_r - 2.6 * scale;
-    surface.fill_circle_aa(cx, cy, dot_r, color);
+    surface.fill_circle(cx, cy, dot_r, color);
     if color == WHITE {
-        surface.stroke_circle_aa(cx, cy, dot_r, 1.0, TOOLBAR_BORDER);
+        surface.stroke_circle(cx, cy, dot_r, 1.0, TOOLBAR_BORDER);
     }
 }
 
