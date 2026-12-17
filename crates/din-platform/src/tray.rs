@@ -36,6 +36,17 @@ pub const CMD_DISABLE_UPDATE_NOTIFY: usize = 1011;
 pub const CMD_SCREEN_DRAW: usize = 1012;
 pub const CMD_RECENT_COLOR_BASE: usize = 1100;
 
+pub struct TrayMenuState<'a> {
+    pub capture_hotkey: &'a str,
+    pub screen_draw_hotkey: Option<&'a str>,
+    pub screen_draw_active: bool,
+    pub pin_hotkey: Option<&'a str>,
+    pub toggle_pins_hotkey: Option<&'a str>,
+    pub pins_hidden: bool,
+    pub recent_colors: &'a [String],
+    pub available_update: Option<&'a str>,
+}
+
 pub struct TrayIcon {
     hwnd: HWND,
     id: u32,
@@ -113,17 +124,15 @@ impl TrayIcon {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool() }
     }
 
-    pub fn show_context_menu(
-        hwnd: HWND,
-        capture_hotkey: &str,
-        screen_draw_hotkey: Option<&str>,
-        screen_draw_active: bool,
-        pin_hotkey: Option<&str>,
-        toggle_pins_hotkey: Option<&str>,
-        pins_hidden: bool,
-        recent_colors: &[String],
-        available_update: Option<&str>,
-    ) {
+    pub fn show_context_menu(hwnd: HWND, state: &TrayMenuState<'_>) {
+        let capture_hotkey = state.capture_hotkey;
+        let screen_draw_hotkey = state.screen_draw_hotkey;
+        let screen_draw_active = state.screen_draw_active;
+        let pin_hotkey = state.pin_hotkey;
+        let toggle_pins_hotkey = state.toggle_pins_hotkey;
+        let pins_hidden = state.pins_hidden;
+        let recent_colors = state.recent_colors;
+        let available_update = state.available_update;
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return;

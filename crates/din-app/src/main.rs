@@ -37,10 +37,11 @@ use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{
     enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, is_capture_hotkey_id,
     save_png_with_dialog, write_image_to_clipboard, write_text_to_clipboard, HotKeyRegistration,
-    PlatformError, SingleInstance, TrayIcon, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT,
-    CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTORE_PIN,
-    CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID,
-    HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
+    PlatformError, SingleInstance, TrayIcon, TrayMenuState, CMD_CAPTURE,
+    CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD,
+    CMD_RECENT_COLOR_BASE, CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS,
+    CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID,
+    HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
 };
 use tracing::{error, info, warn};
 use windows::core::w;
@@ -891,14 +892,16 @@ unsafe extern "system" fn controller_wnd_proc(
                     };
                     TrayIcon::show_context_menu(
                         hwnd,
-                        &capture_summary,
-                        active.screen_draw.as_deref(),
-                        screen_draw::is_active(),
-                        active.pin.as_deref(),
-                        active.toggle_pins.as_deref(),
-                        crate::pin::are_pins_hidden(),
-                        &colors,
-                        available_tag.as_deref(),
+                        &TrayMenuState {
+                            capture_hotkey: &capture_summary,
+                            screen_draw_hotkey: active.screen_draw.as_deref(),
+                            screen_draw_active: screen_draw::is_active(),
+                            pin_hotkey: active.pin.as_deref(),
+                            toggle_pins_hotkey: active.toggle_pins.as_deref(),
+                            pins_hidden: crate::pin::are_pins_hidden(),
+                            recent_colors: &colors,
+                            available_update: available_tag.as_deref(),
+                        },
                     );
                 }
                 _ => {}
