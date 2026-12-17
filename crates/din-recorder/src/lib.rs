@@ -7,8 +7,8 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 pub use audio::AudioSource;
-pub use mp4::Mp4Recorder;
 use din_core::CapturedFrame;
+pub use mp4::Mp4Recorder;
 
 /// 录屏导出格式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

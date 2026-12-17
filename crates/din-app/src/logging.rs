@@ -289,9 +289,7 @@ mod tests {
             r"C:\Users\demo\AppData\Roaming\Din",
             Ok(&monitors),
             &cfg.to_toml_string_redacted(),
-            Ok(Some(
-                "[2026-12-14_15-20-00] [ERROR] din: sample error\n",
-            )),
+            Ok(Some("[2026-12-14_15-20-00] [ERROR] din: sample error\n")),
         );
 
         assert!(report.contains("软件版本: v0.4.0"));
