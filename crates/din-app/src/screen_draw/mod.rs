@@ -507,9 +507,7 @@ fn expand_dock() {
         if let Some(ch) = new_canvas {
             st.canvas = Some(ch);
         }
-        let Some(canvas_hwnd) = st.canvas.as_ref().map(|c| c.hwnd) else {
-            return None;
-        };
+        let canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd)?;
         st.expanded = true;
         st.hovered_btn = None;
         st.state.click_through = false;
