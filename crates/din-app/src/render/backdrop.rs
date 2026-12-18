@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(px(w - 1), 200);
         assert!(px(w / 2 - 1) > 0 && px(w / 2 - 1) < 200);
         assert!(px(w / 2) > 0 && px(w / 2) < 200);
-        assert!(buf.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(buf.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 
     #[test]

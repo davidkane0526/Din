@@ -437,8 +437,8 @@ fn fill_rect_gdi(hdc: HDC, rect: PhysicalRect, color: Rgba) {
         return;
     }
     let mut px = vec![0u8; (rect.width as usize) * (rect.height as usize) * 4];
-    for p in px.chunks_exact_mut(4) {
-        p.copy_from_slice(&[color.b, color.g, color.r, 0xFF]);
+    for p in px.as_chunks_mut::<4>().0 {
+        *p = [color.b, color.g, color.r, 0xFF];
     }
     blit_bgra(
         hdc,

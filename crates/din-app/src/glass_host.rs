@@ -210,7 +210,7 @@ fn force_opaque_alpha(hwnd: HWND) {
 
 /// 把 BGRA 缓冲的 Alpha 统一写成 255（颜色视为已完全不透明）。
 pub(crate) fn set_alpha_opaque(bgra: &mut [u8]) {
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
 }
