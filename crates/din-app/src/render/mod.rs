@@ -16,7 +16,6 @@ mod toolbar;
 pub(crate) use crate::icons::draw_toolbar_icon;
 pub(crate) use overlays::compute_region_pill_local_rect;
 pub(crate) use surface::Surface;
-pub(crate) use toolbar::draw_toolbar_grip;
 
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
 

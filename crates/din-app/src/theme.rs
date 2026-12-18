@@ -18,19 +18,12 @@ impl ThemeMode {
         }
     }
 
+    #[cfg(test)]
     pub const fn as_key(self) -> &'static str {
         match self {
             Self::Light => "light",
             Self::Dark => "dark",
             Self::System => "system",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Light => "浅色",
-            Self::Dark => "深色",
-            Self::System => "跟随系统",
         }
     }
 
@@ -47,7 +40,6 @@ impl ThemeMode {
 #[derive(Debug, Clone, Copy)]
 pub struct UiPalette {
     pub is_dark: bool,
-    pub translucent: bool,
     pub canvas_bg: Rgba,
     pub sidebar_bg: Rgba,
     pub header_bg: Rgba,
@@ -105,7 +97,6 @@ impl UiPalette {
                 let text_primary = TOOLBAR_ICON;
                 return Self {
                     is_dark: false,
-                    translucent: false,
                     canvas_bg: PANEL_CANVAS_BG,
                     sidebar_bg: WHITE,
                     header_bg: PANEL_CANVAS_BG,
@@ -146,7 +137,6 @@ impl UiPalette {
             let text_primary = Rgba::new(0xF1, 0xF5, 0xF9, 0xFF);
             return Self {
                 is_dark: true,
-                translucent: false,
                 canvas_bg: Rgba::new(0x18, 0x1B, 0x22, 0xFF),
                 sidebar_bg: Rgba::new(0x1E, 0x22, 0x2B, 0xFF),
                 header_bg: Rgba::new(0x18, 0x1B, 0x22, 0xFF),
@@ -194,7 +184,6 @@ impl UiPalette {
             let text_primary = TOOLBAR_ICON;
             Self {
                 is_dark: false,
-                translucent: true,
                 canvas_bg: Rgba::new(0xF5, 0xF7, 0xFA, canvas_a),
                 sidebar_bg: Rgba::new(0xFF, 0xFF, 0xFF, sidebar_a),
                 header_bg: Rgba::new(0xF5, 0xF7, 0xFA, header_a),
@@ -240,7 +229,6 @@ impl UiPalette {
             let text_primary = Rgba::new(0xF5, 0xF7, 0xFA, 0xFF);
             Self {
                 is_dark: true,
-                translucent: true,
                 canvas_bg: Rgba::new(0x14, 0x18, 0x21, canvas_a),
                 sidebar_bg: Rgba::new(0x1A, 0x1E, 0x28, sidebar_a),
                 header_bg: Rgba::new(0x16, 0x1A, 0x23, header_a),
@@ -457,7 +445,6 @@ mod tests {
 
         let dark_solid = UiPalette::resolve(true, false, 68);
         assert!(dark_solid.is_dark);
-        assert!(!dark_solid.translucent);
         assert_eq!(dark_solid.canvas_bg.a, 255);
         assert_eq!(dark_solid.text_primary.a, 255);
     }

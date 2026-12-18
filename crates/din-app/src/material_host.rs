@@ -376,11 +376,13 @@ mod tests {
 
     #[test]
     fn material_config_reads_app_config_and_clamps() {
-        let mut app = AppConfig::default();
-        app.material_kind = "liquid_glass".into();
-        app.theme_mode = "dark".into();
-        app.material_blur = 200;
-        app.material_opacity = 5;
+        let app = AppConfig {
+            material_kind: "liquid_glass".into(),
+            theme_mode: "dark".into(),
+            material_blur: 200,
+            material_opacity: 5,
+            ..AppConfig::default()
+        };
 
         let mc = MaterialConfig::from_app_config(&app);
         assert_eq!(mc.kind, MaterialKind::LiquidGlass);

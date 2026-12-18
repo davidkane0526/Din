@@ -540,7 +540,7 @@ mod tests {
             surf.replace_rect(0, 0, 4, 2, Rgba::new(120, 180, 240, 160));
         }
 
-        for px in buf.chunks_exact(4) {
+        for px in buf.as_chunks::<4>().0 {
             let a = px[3];
             assert!(px[0] <= a && px[1] <= a && px[2] <= a);
         }

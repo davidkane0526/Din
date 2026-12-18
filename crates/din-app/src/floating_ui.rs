@@ -39,12 +39,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::icons::{draw_checkmark_icon, draw_chevron_icon};
 use crate::material_host::{active_palette, WindowMaterial};
-use crate::render::{draw_toolbar_grip, Surface};
+use crate::render::Surface;
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::{
     PanelTheme, ToolbarTheme, UiPalette, ACCENT, ACCENT_HOVER, DANGER_BTN_BG, DANGER_BTN_HOVER,
-    TOOLBAR_ACTIVE, TOOLBAR_BG, TOOLBAR_BORDER, TOOLBAR_HOVER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED,
-    WHITE,
+    TOOLBAR_BORDER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED, WHITE,
 };
 
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -109,24 +108,6 @@ pub(crate) fn exclude_window_from_capture(hwnd: HWND) -> bool {
     unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok() }
 }
 
-/// 统一绘制白底圆角工具栏底板与左侧 6 点抓手。
-pub(crate) fn draw_toolbar_shell(
-    surface: &mut Surface<'_>,
-    width: i32,
-    height: i32,
-    grip_rect: PhysicalRect,
-    t: ToolbarTheme,
-) {
-    let full = PhysicalRect::new(0, 0, width as u32, height as u32);
-    surface.fill_rect(0, 0, width, height, WHITE);
-    surface.fill_rounded_rect(full, t.bar_radius, TOOLBAR_BG);
-    surface.stroke_rounded_rect(full, t.bar_radius, t.border_width, TOOLBAR_BORDER);
-
-    let grip_cx = grip_rect.x as f32 + grip_rect.width as f32 * 0.5;
-    let cy = height as f32 * 0.5;
-    draw_toolbar_grip(surface, grip_cx, cy, t.scale);
-}
-
 /// 按当前运行时调色板绘制支持半透明预乘合成的圆角工具栏底板与左侧 6 点抓手。
 pub(crate) fn draw_toolbar_shell_themed(
     surface: &mut Surface<'_>,
@@ -152,22 +133,6 @@ pub(crate) fn draw_toolbar_shell_themed(
                 palette.grip,
             );
         }
-    }
-}
-
-/// 统一绘制工具栏按钮激活/悬停圆角底色。
-pub(crate) fn draw_toolbar_button_bg(
-    surface: &mut Surface<'_>,
-    rect: PhysicalRect,
-    active: bool,
-    hovered: bool,
-    disabled: bool,
-    t: ToolbarTheme,
-) {
-    if active {
-        surface.fill_rounded_rect(rect, t.btn_radius, TOOLBAR_ACTIVE);
-    } else if hovered && !disabled {
-        surface.fill_rounded_rect(rect, t.btn_radius, TOOLBAR_HOVER);
     }
 }
 
@@ -206,13 +171,6 @@ pub(crate) fn toolbar_icon_color_themed(active: bool, disabled: bool, palette: &
     } else {
         palette.text_primary
     }
-}
-
-/// 统一绘制工具栏竖向分组分隔线。
-pub(crate) fn draw_toolbar_divider(surface: &mut Surface<'_>, x: i32, bar_h: i32, scale: f32) {
-    let div_y = (9.0 * scale).round() as i32;
-    let div_h = (bar_h - (18.0 * scale).round() as i32).max(4);
-    surface.fill_rect(x, div_y, 1, div_h, TOOLBAR_BORDER);
 }
 
 pub(crate) fn draw_toolbar_divider_themed(
@@ -450,12 +408,6 @@ pub(crate) fn apply_window_app_icon(hwnd: HWND) {
     }
 }
 
-/// 绘制统一风格的面板白色圆角卡片容器。
-pub(crate) fn draw_panel_card(surface: &mut Surface<'_>, rect: PhysicalRect, pt: PanelTheme) {
-    let light = UiPalette::resolve(false, false, 100);
-    draw_panel_card_themed(surface, rect, pt, &light);
-}
-
 pub(crate) fn draw_panel_card_themed(
     surface: &mut Surface<'_>,
     rect: PhysicalRect,
@@ -464,19 +416,6 @@ pub(crate) fn draw_panel_card_themed(
 ) {
     surface.fill_rounded_rect(rect, pt.card_radius, palette.card_bg);
     surface.stroke_rounded_rect(rect, pt.card_radius, 1.0, palette.border);
-}
-
-/// 绘制现代化蓝色圆角复选框（选中时填充强调蓝并绘制抗锯齿白色对勾）。
-pub(crate) fn draw_modern_checkbox(
-    surface: &mut Surface<'_>,
-    x: i32,
-    cy: i32,
-    checked: bool,
-    hovered: bool,
-    pt: PanelTheme,
-) {
-    let light = UiPalette::resolve(false, false, 100);
-    draw_modern_checkbox_themed(surface, x, cy, checked, hovered, pt, &light);
 }
 
 pub(crate) fn draw_modern_checkbox_themed(
@@ -509,20 +448,6 @@ pub(crate) fn draw_modern_checkbox_themed(
             },
         );
     }
-}
-
-/// 绘制现代化圆角下拉选择框。
-pub(crate) fn draw_modern_dropdown(
-    surface: &mut Surface<'_>,
-    rect: PhysicalRect,
-    label: &str,
-    open: bool,
-    hovered: bool,
-    pt: PanelTheme,
-    texts: &mut Vec<TextRun>,
-) {
-    let light = UiPalette::resolve(false, false, 100);
-    draw_modern_dropdown_themed(surface, rect, label, open, hovered, pt, &light, texts);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -576,19 +501,6 @@ pub(crate) struct ButtonStyle {
     pub variant: ButtonVariant,
     pub hovered: bool,
     pub disabled: bool,
-}
-
-/// 绘制现代化圆角按钮（主强调蓝 / 次级白底 / 危险珊瑚红）。
-pub(crate) fn draw_modern_button(
-    surface: &mut Surface<'_>,
-    rect: PhysicalRect,
-    label: &str,
-    style: ButtonStyle,
-    pt: PanelTheme,
-    texts: &mut Vec<TextRun>,
-) {
-    let light = UiPalette::resolve(false, false, 100);
-    draw_modern_button_themed(surface, rect, label, style, pt, &light, texts);
 }
 
 pub(crate) fn draw_modern_button_themed(
@@ -652,20 +564,6 @@ pub(crate) fn draw_modern_button_themed(
         align: TextAlign::Center,
         color: fg,
     });
-}
-
-/// 绘制现代化圆角单行输入框（支持聚焦蓝框与输入光标提示）。
-pub(crate) fn draw_modern_input(
-    surface: &mut Surface<'_>,
-    rect: PhysicalRect,
-    value: &str,
-    focused: bool,
-    hovered: bool,
-    pt: PanelTheme,
-    texts: &mut Vec<TextRun>,
-) {
-    let light = UiPalette::resolve(false, false, 100);
-    draw_modern_input_themed(surface, rect, value, focused, hovered, pt, &light, texts);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -739,30 +637,6 @@ pub(crate) fn blit_surface_with_texts_mode(
         texts,
         translucent,
         |_, _| {},
-    );
-}
-
-/// 两阶段合成双缓冲：先绘制底层像素与文本，再在顶层绘制悬浮下拉/弹层像素与文本，彻底杜绝底层文字透出遮挡。
-pub(crate) fn blit_surface_with_overlay<F>(
-    hdc: HDC,
-    width: i32,
-    height: i32,
-    bgra: &[u8],
-    fonts: &FontSet,
-    base_texts: &[TextRun],
-    draw_overlay: F,
-) where
-    F: FnOnce(&mut Surface<'_>, &mut Vec<TextRun>),
-{
-    blit_surface_with_overlay_mode(
-        hdc,
-        width,
-        height,
-        bgra,
-        fonts,
-        base_texts,
-        false,
-        draw_overlay,
     );
 }
 

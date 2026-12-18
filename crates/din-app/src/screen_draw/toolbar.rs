@@ -375,6 +375,7 @@ pub fn toolbar_tooltip_spec(
     }
 }
 
+#[cfg(test)]
 pub fn render_toolbar(
     layout: &ScreenDrawBarLayout,
     state: &ScreenDrawState,
