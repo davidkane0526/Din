@@ -28,6 +28,7 @@ mod text;
 mod theme;
 mod toast;
 mod translate_ui;
+mod tray_menu;
 mod updater;
 
 use std::cell::RefCell;
@@ -930,7 +931,7 @@ unsafe extern "system" fn controller_wnd_proc(
                             c.visible_available_update(),
                         )
                     };
-                    TrayIcon::show_context_menu(
+                    crate::tray_menu::show(
                         hwnd,
                         &TrayMenuState {
                             capture_hotkey: &capture_summary,

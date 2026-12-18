@@ -1,0 +1,705 @@
+//! 托盘右键菜单：自绘弹出窗口 + `DKMaterial` 伴生毛玻璃，取代系统原生的纯色菜单。
+//!
+//! 点击菜单项后向托盘宿主窗口投递与原生菜单相同的 `WM_COMMAND`，主窗口的命令分发保持不变；
+//! 创建失败时回退到原生菜单（[`TrayIcon::show_context_menu`]）。
+
+use std::cell::RefCell;
+use std::mem::size_of;
+
+use din_core::{PhysicalRect, Rgba};
+use din_platform::{
+    SurfaceRole, TrayIcon, TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT,
+    CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTORE_PIN,
+    CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
+};
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_ESCAPE, VK_LBUTTON,
+    VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetForegroundWindow,
+    GetWindowRect, KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, IDC_ARROW,
+    SWP_NOACTIVATE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+
+use crate::floating_ui::{
+    exclude_window_from_capture, present_layered_premultiplied, window_scale_factor, WM_MOUSELEAVE,
+};
+use crate::material_host::{active_palette, WindowMaterial};
+use crate::render::Surface;
+use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
+use crate::theme::{UiPalette, ACCENT};
+
+const MENU_CLASS: windows::core::PCWSTR = w!("Din.TrayMenuWindow");
+const CORNER_DIP: f32 = 10.0;
+/// 外部点击检测定时器：前台激活被系统拒绝时，WM_ACTIVATE 不会到来，靠它关闭菜单。
+const TIMER_OUTSIDE: usize = 1;
+
+#[derive(Debug, Clone)]
+enum Entry {
+    Item {
+        cmd: usize,
+        label: String,
+        shortcut: Option<String>,
+        accent: bool,
+    },
+    Separator,
+    /// 最近取色：一排色块，点击复制。
+    Swatches(Vec<(usize, Rgba, String)>),
+}
+
+struct Row {
+    entry: Entry,
+    rect: PhysicalRect,
+    /// 色块行里每个色块的命中区（窗口局部坐标）。
+    swatch_rects: Vec<PhysicalRect>,
+}
+
+struct MenuState {
+    hwnd: HWND,
+    owner: HWND,
+    scale: f32,
+    rows: Vec<Row>,
+    width: i32,
+    height: i32,
+    /// (行号, 色块序号)
+    hovered: Option<(usize, Option<usize>)>,
+    tracking: bool,
+    material: WindowMaterial,
+    fonts: FontSet,
+    bgra: Vec<u8>,
+    texts: Vec<TextRun>,
+    closing: bool,
+    /// 菜单曾经成为前台窗口（之后失去前台即关闭）。
+    was_foreground: bool,
+}
+
+thread_local! {
+    static MENU: RefCell<Option<MenuState>> = const { RefCell::new(None) };
+}
+
+fn parse_hex_color(text: &str) -> Option<Rgba> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() < 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(&hex[..6], 16).ok()?;
+    Some(Rgba::new((v >> 16) as u8, (v >> 8) as u8, v as u8, 0xFF))
+}
+
+fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
+    let item = |cmd: usize, label: &str, shortcut: Option<&str>| Entry::Item {
+        cmd,
+        label: label.to_string(),
+        shortcut: shortcut.map(str::to_string),
+        accent: false,
+    };
+    let mut out = Vec::with_capacity(20);
+    if let Some(tag) = state.available_update {
+        out.push(Entry::Item {
+            cmd: CMD_UPDATE,
+            label: format!("发现新版本 {tag}，前往更新"),
+            shortcut: None,
+            accent: true,
+        });
+        out.push(item(CMD_IGNORE_UPDATE, "暂不提醒此版本", None));
+        out.push(item(CMD_DISABLE_UPDATE_NOTIFY, "关闭自动更新提醒", None));
+        out.push(Entry::Separator);
+    }
+    out.push(item(CMD_CAPTURE, "截图", Some(state.capture_hotkey)));
+    out.push(item(
+        CMD_SCREEN_DRAW,
+        if state.screen_draw_active {
+            "隐藏桌面悬浮画笔"
+        } else {
+            "显示桌面悬浮画笔"
+        },
+        state.screen_draw_hotkey,
+    ));
+    out.push(item(CMD_PIN_CLIPBOARD, "剪贴板贴图", state.pin_hotkey));
+    out.push(item(
+        CMD_TOGGLE_PINS,
+        if state.pins_hidden {
+            "显示全部贴图"
+        } else {
+            "隐藏全部贴图"
+        },
+        state.toggle_pins_hotkey,
+    ));
+    out.push(item(CMD_RESTORE_PIN, "恢复上次关闭的贴图", None));
+    out.push(item(CMD_UNTHRU_PINS, "取消所有贴图鼠标穿透", None));
+    out.push(Entry::Separator);
+    let swatches: Vec<(usize, Rgba, String)> = state
+        .recent_colors
+        .iter()
+        .take(10)
+        .enumerate()
+        .filter_map(|(i, c)| {
+            parse_hex_color(c).map(|rgba| (CMD_RECENT_COLOR_BASE + i, rgba, c.clone()))
+        })
+        .collect();
+    if !swatches.is_empty() {
+        out.push(Entry::Swatches(swatches));
+        out.push(Entry::Separator);
+    }
+    out.push(item(CMD_HISTORY, "截图历史", None));
+    out.push(item(
+        CMD_SETTINGS,
+        if state.available_update.is_some() {
+            "设置中心（有新版本）"
+        } else {
+            "设置中心"
+        },
+        None,
+    ));
+    out.push(Entry::Separator);
+    out.push(item(CMD_EXIT, "退出 Din", None));
+    out
+}
+
+struct Metrics {
+    pad: i32,
+    row_h: i32,
+    sep_h: i32,
+    text_x: i32,
+    swatch: i32,
+    swatch_gap: i32,
+    swatch_label_h: i32,
+}
+
+impl Metrics {
+    fn new(s: f32) -> Self {
+        let px = |v: f32| (v * s).round() as i32;
+        Self {
+            pad: px(5.0),
+            row_h: px(32.0),
+            sep_h: px(9.0),
+            text_x: px(14.0),
+            swatch: px(18.0),
+            swatch_gap: px(6.0),
+            swatch_label_h: px(22.0),
+        }
+    }
+}
+
+fn layout_rows(entries: Vec<Entry>, s: f32) -> (Vec<Row>, i32, i32) {
+    let m = Metrics::new(s);
+    let gap = (28.0 * s).round() as i32;
+    let mut content_w = (196.0 * s).round() as i32;
+    for e in &entries {
+        match e {
+            Entry::Item {
+                label, shortcut, ..
+            } => {
+                let lw = measure_text_width(label, TextStyle::UiBody, s).ceil() as i32;
+                let kw = shortcut
+                    .as_deref()
+                    .map(|k| gap + measure_text_width(k, TextStyle::UiCaption, s).ceil() as i32)
+                    .unwrap_or(0);
+                content_w = content_w.max(m.text_x * 2 + lw + kw);
+            }
+            Entry::Swatches(list) => {
+                let n = list.len() as i32;
+                content_w = content_w.max(m.text_x * 2 + n * m.swatch + (n - 1) * m.swatch_gap);
+            }
+            Entry::Separator => {}
+        }
+    }
+    let width = content_w + m.pad * 2;
+    let mut y = m.pad;
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let h = match &entry {
+            Entry::Item { .. } => m.row_h,
+            Entry::Separator => m.sep_h,
+            Entry::Swatches(_) => m.swatch_label_h + m.swatch + (8.0 * s).round() as i32,
+        };
+        let rect = PhysicalRect::new(m.pad, y, content_w as u32, h as u32);
+        let mut swatch_rects = Vec::new();
+        if let Entry::Swatches(list) = &entry {
+            let sy = y + m.swatch_label_h;
+            let mut sx = m.pad + m.text_x;
+            for _ in list {
+                swatch_rects.push(PhysicalRect::new(sx, sy, m.swatch as u32, m.swatch as u32));
+                sx += m.swatch + m.swatch_gap;
+            }
+        }
+        rows.push(Row {
+            entry,
+            rect,
+            swatch_rects,
+        });
+        y += h;
+    }
+    (rows, width, y + m.pad)
+}
+
+/// 弹出托盘菜单；自绘窗口创建失败时回退到系统原生菜单。
+pub fn show(owner: HWND, state: &TrayMenuState<'_>) {
+    close();
+    if show_custom(owner, state).is_err() {
+        TrayIcon::show_context_menu(owner, state);
+    }
+}
+
+/// 关闭当前打开的托盘菜单（如有）。
+pub fn close() {
+    let hwnd = MENU.with(|slot| slot.borrow().as_ref().map(|m| m.hwnd));
+    if let Some(hwnd) = hwnd {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+}
+
+fn show_custom(owner: HWND, state: &TrayMenuState<'_>) -> windows::core::Result<()> {
+    let hinstance = unsafe { GetModuleHandleW(None)? };
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(menu_wnd_proc),
+        hInstance: hinstance.into(),
+        lpszClassName: MENU_CLASS,
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
+        ..Default::default()
+    };
+    unsafe {
+        RegisterClassW(&wc);
+    }
+    let mut pt = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+            MENU_CLASS,
+            w!("Din"),
+            WS_POPUP,
+            pt.x,
+            pt.y,
+            1,
+            1,
+            None,
+            None,
+            hinstance,
+            None,
+        )?
+    };
+    let _ = exclude_window_from_capture(hwnd);
+    let scale = window_scale_factor(hwnd);
+    let (rows, width, height) = layout_rows(build_entries(state), scale);
+
+    // 默认在光标左上方弹出（与原生 TPM_LEFTALIGN | TPM_BOTTOMALIGN 一致），贴边时翻转。
+    let work = unsafe {
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut info).as_bool() {
+            info.rcWork
+        } else {
+            RECT {
+                left: pt.x - 2000,
+                top: pt.y - 2000,
+                right: pt.x + 2000,
+                bottom: pt.y + 2000,
+            }
+        }
+    };
+    let mut x = pt.x;
+    if x + width > work.right {
+        x = pt.x - width;
+    }
+    let mut y = pt.y - height;
+    if y < work.top {
+        y = pt.y;
+    }
+    x = x.clamp(work.left, (work.right - width).max(work.left));
+    y = y.clamp(work.top, (work.bottom - height).max(work.top));
+
+    unsafe {
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
+    }
+    let material = WindowMaterial::new_floating(hwnd, SurfaceRole::Menu, CORNER_DIP, 22.0, true);
+    let mut menu = MenuState {
+        hwnd,
+        owner,
+        scale,
+        rows,
+        width,
+        height,
+        hovered: None,
+        tracking: false,
+        material,
+        fonts: FontSet::new(scale),
+        bgra: vec![0u8; width as usize * height as usize * 4],
+        texts: Vec::new(),
+        closing: false,
+        was_foreground: false,
+    };
+    menu.present(Some((x, y)));
+    menu.material
+        .on_resize(width as u32, height as u32, 96.0 * scale);
+    menu.material.set_visible(true);
+    MENU.with(|slot| *slot.borrow_mut() = Some(menu));
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        SetTimer(hwnd, TIMER_OUTSIDE, 40, None);
+    }
+    Ok(())
+}
+
+impl MenuState {
+    fn present(&mut self, pos: Option<(i32, i32)>) {
+        let palette = active_palette(self.material.is_translucent());
+        self.render(&palette);
+        present_layered_premultiplied(
+            self.hwnd,
+            pos,
+            self.width,
+            self.height,
+            &self.bgra,
+            &self.fonts,
+            &self.texts,
+        );
+    }
+
+    fn render(&mut self, palette: &UiPalette) {
+        let s = self.scale;
+        let m = Metrics::new(s);
+        let w = self.width as usize;
+        let h = self.height as usize;
+        self.texts.clear();
+        let mut surface = Surface::new_premultiplied(w, h, &mut self.bgra[..w * h * 4]);
+        surface.clear_transparent();
+        let full = PhysicalRect::new(0, 0, self.width as u32, self.height as u32);
+        let radius = CORNER_DIP * s;
+        surface.fill_rounded_rect(full, radius, palette.toolbar_bg);
+        surface.stroke_rounded_rect(full, radius, 1.0, palette.border);
+
+        let item_radius = 6.0 * s;
+        for (ri, row) in self.rows.iter().enumerate() {
+            let hovered_here = self.hovered.filter(|(r, _)| *r == ri);
+            match &row.entry {
+                Entry::Separator => {
+                    let ly = row.rect.y + row.rect.height as i32 / 2;
+                    surface.fill_rect(
+                        row.rect.x + m.text_x / 2,
+                        ly,
+                        row.rect.width as i32 - m.text_x,
+                        1,
+                        palette.divider,
+                    );
+                }
+                Entry::Item {
+                    label,
+                    shortcut,
+                    accent,
+                    ..
+                } => {
+                    if hovered_here.is_some() {
+                        surface.fill_rounded_rect(row.rect, item_radius, palette.hover);
+                    }
+                    let mut label_x = row.rect.x + m.text_x;
+                    if *accent {
+                        let dot_r = 3.5 * s;
+                        surface.fill_circle(
+                            (row.rect.x + m.text_x) as f32 + dot_r,
+                            row.rect.y as f32 + row.rect.height as f32 * 0.5,
+                            dot_r,
+                            ACCENT,
+                        );
+                        label_x += (dot_r * 2.0 + 7.0 * s).round() as i32;
+                    }
+                    let key_w = shortcut
+                        .as_deref()
+                        .map(|k| measure_text_width(k, TextStyle::UiCaption, s).ceil() as i32)
+                        .unwrap_or(0);
+                    let right = row.rect.right() - m.text_x;
+                    self.texts.push(TextRun {
+                        x: label_x,
+                        y: row.rect.y,
+                        width: (right - key_w - label_x).max(16),
+                        height: row.rect.height as i32,
+                        text: label.clone(),
+                        style: TextStyle::UiBody,
+                        align: TextAlign::LeftEllipsis,
+                        color: if *accent {
+                            ACCENT
+                        } else {
+                            palette.text_primary
+                        },
+                    });
+                    if let Some(k) = shortcut {
+                        self.texts.push(TextRun {
+                            x: right - key_w,
+                            y: row.rect.y,
+                            width: key_w + 2,
+                            height: row.rect.height as i32,
+                            text: k.clone(),
+                            style: TextStyle::UiCaption,
+                            align: TextAlign::Left,
+                            color: palette.text_hint,
+                        });
+                    }
+                }
+                Entry::Swatches(list) => {
+                    let hovered_swatch = hovered_here.and_then(|(_, si)| si);
+                    let caption = match hovered_swatch.and_then(|i| list.get(i)) {
+                        Some((_, _, text)) => format!("最近取色 · 点击复制 {text}"),
+                        None => "最近取色".to_string(),
+                    };
+                    self.texts.push(TextRun {
+                        x: row.rect.x + m.text_x,
+                        y: row.rect.y,
+                        width: row.rect.width as i32 - m.text_x * 2,
+                        height: m.swatch_label_h,
+                        text: caption,
+                        style: TextStyle::UiCaption,
+                        align: TextAlign::LeftEllipsis,
+                        color: palette.text_hint,
+                    });
+                    for (si, (rect, (_, color, _))) in
+                        row.swatch_rects.iter().zip(list.iter()).enumerate()
+                    {
+                        let r = 5.0 * s;
+                        surface.fill_rounded_rect(*rect, r, *color);
+                        surface.stroke_rounded_rect(*rect, r, 1.0, palette.border);
+                        if hovered_swatch == Some(si) {
+                            let ring = PhysicalRect::new(
+                                rect.x - 2,
+                                rect.y - 2,
+                                rect.width + 4,
+                                rect.height + 4,
+                            );
+                            surface.stroke_rounded_rect(ring, r + 2.0, 1.6 * s, ACCENT);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn hit(&self, x: i32, y: i32) -> Option<(usize, Option<usize>)> {
+        let pt = din_core::PhysicalPoint::new(x, y);
+        for (ri, row) in self.rows.iter().enumerate() {
+            match &row.entry {
+                Entry::Item { .. } if row.rect.contains(pt) => return Some((ri, None)),
+                Entry::Swatches(_) => {
+                    for (si, r) in row.swatch_rects.iter().enumerate() {
+                        let grow = PhysicalRect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6);
+                        if grow.contains(pt) {
+                            return Some((ri, Some(si)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn command_of(&self, hit: (usize, Option<usize>)) -> Option<usize> {
+        let row = self.rows.get(hit.0)?;
+        match (&row.entry, hit.1) {
+            (Entry::Item { cmd, .. }, None) => Some(*cmd),
+            (Entry::Swatches(list), Some(si)) => list.get(si).map(|(cmd, _, _)| *cmd),
+            _ => None,
+        }
+    }
+
+    fn selectable(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r.entry, Entry::Item { .. }))
+            .map(|(i, _)| i)
+            .collect()
+    }
+}
+
+fn invoke(hit: (usize, Option<usize>)) {
+    let target = MENU.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        let cmd = st.command_of(hit)?;
+        st.closing = true;
+        Some((st.hwnd, st.owner, cmd))
+    });
+    if let Some((hwnd, owner, cmd)) = target {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+            let _ = PostMessageW(owner, WM_COMMAND, WPARAM(cmd), LPARAM(0));
+        }
+    }
+}
+
+unsafe extern "system" fn menu_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_SETCURSOR => {
+            if let Ok(c) = LoadCursorW(None, IDC_ARROW) {
+                SetCursor(c);
+            }
+            LRESULT(1)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            MENU.with(|slot| {
+                if let Ok(mut guard) = slot.try_borrow_mut() {
+                    if let Some(st) = guard.as_mut() {
+                        if !st.tracking {
+                            let mut tme = TRACKMOUSEEVENT {
+                                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                                dwFlags: TME_LEAVE,
+                                hwndTrack: hwnd,
+                                dwHoverTime: 0,
+                            };
+                            let _ = TrackMouseEvent(&mut tme);
+                            st.tracking = true;
+                        }
+                        let next = st.hit(x, y);
+                        if next != st.hovered {
+                            st.hovered = next;
+                            st.present(None);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            MENU.with(|slot| {
+                if let Ok(mut guard) = slot.try_borrow_mut() {
+                    if let Some(st) = guard.as_mut() {
+                        st.tracking = false;
+                        if st.hovered.is_some() {
+                            st.hovered = None;
+                            st.present(None);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let hit = MENU.with(|slot| slot.borrow().as_ref().and_then(|st| st.hit(x, y)));
+            if let Some(h) = hit {
+                invoke(h);
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let vk = wparam.0 as u16;
+            if vk == VK_ESCAPE.0 {
+                let _ = DestroyWindow(hwnd);
+            } else if vk == VK_RETURN.0 {
+                let hit = MENU.with(|slot| slot.borrow().as_ref().and_then(|st| st.hovered));
+                if let Some(h) = hit {
+                    invoke(h);
+                }
+            } else if vk == VK_UP.0 || vk == VK_DOWN.0 {
+                MENU.with(|slot| {
+                    if let Ok(mut guard) = slot.try_borrow_mut() {
+                        if let Some(st) = guard.as_mut() {
+                            let list = st.selectable();
+                            if list.is_empty() {
+                                return;
+                            }
+                            let cur = st
+                                .hovered
+                                .and_then(|(r, _)| list.iter().position(|&i| i == r));
+                            let next = match (cur, vk == VK_DOWN.0) {
+                                (None, true) => 0,
+                                (None, false) => list.len() - 1,
+                                (Some(i), true) => (i + 1) % list.len(),
+                                (Some(i), false) => (i + list.len() - 1) % list.len(),
+                            };
+                            st.hovered = Some((list[next], None));
+                            st.present(None);
+                        }
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_OUTSIDE => {
+            let pressed = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+                .iter()
+                .any(|vk| (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0);
+            if pressed {
+                let mut pt = POINT::default();
+                let mut rc = RECT::default();
+                let _ = GetCursorPos(&mut pt);
+                let _ = GetWindowRect(hwnd, &mut rc);
+                let inside =
+                    pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom;
+                if !inside {
+                    let _ = DestroyWindow(hwnd);
+                }
+            } else if GetForegroundWindow() != hwnd {
+                // 前台被其他窗口拿走（如 Alt+Tab、Win 键）。
+                let started = MENU.with(|slot| {
+                    slot.try_borrow()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|st| st.was_foreground))
+                        .unwrap_or(false)
+                });
+                if started {
+                    let _ = DestroyWindow(hwnd);
+                }
+            } else {
+                MENU.with(|slot| {
+                    if let Ok(mut g) = slot.try_borrow_mut() {
+                        if let Some(st) = g.as_mut() {
+                            st.was_foreground = true;
+                        }
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            let _ = KillTimer(hwnd, TIMER_OUTSIDE);
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            // 窗口销毁后再释放状态（材质会话在 Drop 里解除挂载）。
+            let taken = MENU.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                if guard.as_ref().is_some_and(|st| st.hwnd == hwnd) {
+                    guard.take()
+                } else {
+                    None
+                }
+            });
+            drop(taken);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
