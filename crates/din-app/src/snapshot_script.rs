@@ -1,0 +1,346 @@
+//! 界面快照脚本：仅在设置了 `DIN_UI_SNAPSHOT_DIR` 时运行（CI 视觉核对用）。
+//!
+//! 主控窗口每隔 [`STEP_MS`] 执行一步：依次在浅色、深色主题下打开各个界面，
+//! 每个界面上屏的画面由 [`crate::ui_snapshot`] 自动存成 PNG，最后退出程序。
+
+use std::cell::Cell;
+use std::cell::RefCell;
+
+use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_platform::{TrayMenuState, CMD_SETTINGS};
+use windows::Win32::Foundation::BOOL;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, KillTimer, PostMessageW,
+    PostQuitMessage, SetCursorPos, SetTimer, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+};
+
+use crate::ui_snapshot::set_scene;
+use crate::AppController;
+
+pub const TIMER_UI_SNAPSHOT: usize = 0x41F0;
+const STEP_MS: u32 = 1_400;
+
+thread_local! {
+    static STEP: Cell<usize> = const { Cell::new(0) };
+}
+
+pub fn start(hwnd: HWND) {
+    unsafe {
+        SetTimer(hwnd, TIMER_UI_SNAPSHOT, 2_500, None);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Theme(&'static str),
+    OpenSettings,
+    SettingsTab(usize, i32),
+    SettingsDropdown(usize),
+    CloseSettings,
+    TrayMenu,
+    Toast,
+    Pill,
+    Countdown,
+    Dock,
+    DockExpanded,
+    HideDock,
+    History,
+    Translate,
+    RecordResult,
+    Editor,
+    Pin,
+    Capture,
+    CaptureDrag,
+    Escape,
+    CloseAll,
+    Quit,
+}
+
+fn steps() -> Vec<Step> {
+    let mut v = Vec::new();
+    for theme in ["light", "dark"] {
+        v.push(Step::Theme(theme));
+        v.push(Step::OpenSettings);
+        for tab in 0..crate::settings_ui::debug_tab_count() {
+            v.push(Step::SettingsTab(tab, 0));
+            v.push(Step::SettingsTab(tab, 640));
+        }
+        v.push(Step::SettingsTab(0, 0));
+        v.push(Step::SettingsDropdown(1));
+        v.push(Step::SettingsDropdown(2));
+        v.push(Step::CloseSettings);
+        v.push(Step::TrayMenu);
+        v.push(Step::CloseAll);
+        v.push(Step::Toast);
+        v.push(Step::Pill);
+        v.push(Step::Countdown);
+        v.push(Step::CloseAll);
+        v.push(Step::Dock);
+        v.push(Step::DockExpanded);
+        v.push(Step::HideDock);
+        v.push(Step::History);
+        v.push(Step::CloseAll);
+        v.push(Step::Translate);
+        v.push(Step::CloseAll);
+        v.push(Step::RecordResult);
+        v.push(Step::CloseAll);
+        v.push(Step::Editor);
+        v.push(Step::CloseAll);
+        v.push(Step::Pin);
+        v.push(Step::CloseAll);
+        v.push(Step::Capture);
+        v.push(Step::CaptureDrag);
+        v.push(Step::Escape);
+        v.push(Step::Escape);
+        v.push(Step::CloseAll);
+    }
+    v.push(Step::Quit);
+    v
+}
+
+/// 一张假的"截图"：浅色窗口 + 标题栏 + 几行色块，给翻译、贴图、编辑器等界面当内容。
+fn fake_frame(w: u32, h: u32) -> CapturedFrame {
+    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            let (mut r, mut g, mut b) = (246u8, 247u8, 250u8);
+            if y < 44 {
+                (r, g, b) = (226, 232, 240);
+            } else if x < 180 {
+                (r, g, b) = (236, 239, 244);
+            }
+            let row = (y as i32 - 80) / 36;
+            let in_row = (y as i32 - 80).rem_euclid(36) < 14;
+            if y > 80 && x > 210 && in_row && (x as i32) < 210 + 520 - row * 37 {
+                (r, g, b) = (90, 100, 118);
+            }
+            if x > 210 && x < 470 && y > h.saturating_sub(170) && y < h.saturating_sub(40) {
+                (r, g, b) = (70, 130, 230);
+            }
+            bgra[i] = b;
+            bgra[i + 1] = g;
+            bgra[i + 2] = r;
+            bgra[i + 3] = 255;
+        }
+    }
+    CapturedFrame {
+        bounds: PhysicalRect::new(200, 150, w, h),
+        bgra,
+    }
+}
+
+struct DinWindows(Vec<(HWND, String)>);
+
+unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let out = &mut *(lparam.0 as *mut DinWindows);
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == GetCurrentProcessId() {
+        let mut buf = [0u16; 128];
+        let n = GetClassNameW(hwnd, &mut buf);
+        out.0
+            .push((hwnd, String::from_utf16_lossy(&buf[..n.max(0) as usize])));
+    }
+    BOOL(1)
+}
+
+fn din_windows() -> Vec<(HWND, String)> {
+    let mut out = DinWindows(Vec::new());
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut out as *mut DinWindows as isize));
+    }
+    out.0
+}
+
+fn find_window(class: &str) -> Option<HWND> {
+    din_windows()
+        .into_iter()
+        .find(|(h, c)| c == class && unsafe { IsWindowVisible(*h) }.as_bool())
+        .map(|(h, _)| h)
+}
+
+fn lparam_xy(x: i32, y: i32) -> LPARAM {
+    LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
+}
+
+/// 主控窗口的定时器回调。
+pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
+    unsafe {
+        let _ = KillTimer(hwnd, TIMER_UI_SNAPSHOT);
+    }
+    let list = steps();
+    let idx = STEP.with(|s| s.get());
+    STEP.with(|s| s.set(idx + 1));
+    let Some(step) = list.get(idx).copied() else {
+        unsafe { PostQuitMessage(0) };
+        return;
+    };
+    let theme = controller.borrow().config.theme_mode.clone();
+    let t = theme.as_str();
+    tracing::info!(step = idx, "ui snapshot step");
+    match step {
+        Step::Theme(name) => {
+            set_scene("");
+            let mut next = controller.borrow().config.clone();
+            next.theme_mode = name.into();
+            next.show_floating_dock = false;
+            let _ = controller.borrow_mut().apply_config(next);
+        }
+        Step::OpenSettings => {
+            set_scene(&format!("{t}_settings_t0_a"));
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_COMMAND, WPARAM(CMD_SETTINGS), LPARAM(0));
+            }
+        }
+        Step::SettingsTab(tab, scroll) => {
+            let part = if scroll > 0 { "b" } else { "a" };
+            set_scene(&format!("{t}_settings_t{tab}_{part}"));
+            crate::settings_ui::debug_select_tab(tab, scroll);
+        }
+        Step::SettingsDropdown(n) => {
+            set_scene(&format!("{t}_settings_dropdown{n}"));
+            crate::settings_ui::debug_select_tab(0, 0);
+            crate::settings_ui::debug_open_dropdown(n);
+        }
+        Step::CloseSettings => {
+            set_scene("");
+            crate::settings_ui::debug_close();
+        }
+        Step::TrayMenu => {
+            set_scene(&format!("{t}_tray"));
+            unsafe {
+                let _ = SetCursorPos(900, 600);
+            }
+            let colors = vec![
+                "#3A6EE8".to_string(),
+                "#F08CB4".to_string(),
+                "#22C55E".into(),
+            ];
+            crate::tray_menu::show(
+                hwnd,
+                &TrayMenuState {
+                    capture_hotkey: "F1",
+                    screen_draw_hotkey: Some("Ctrl+Shift+D"),
+                    screen_draw_active: false,
+                    pin_hotkey: Some("F3"),
+                    toggle_pins_hotkey: None,
+                    pins_hidden: false,
+                    recent_colors: &colors,
+                    available_update: None,
+                },
+            );
+        }
+        Step::Toast => {
+            set_scene(&format!("{t}_toast"));
+            crate::toast::show_toast("截图已保存".into(), "Din_20261218_093012.png".into(), None);
+        }
+        Step::Pill => {
+            set_scene(&format!("{t}_pill"));
+            crate::toast::show_pill_toast_ms("已复制到剪贴板".into(), 3_000);
+        }
+        Step::Countdown => {
+            set_scene(&format!("{t}_countdown"));
+            crate::countdown::show(3, PhysicalPoint::new(640, 400));
+        }
+        Step::Dock => {
+            set_scene(&format!("{t}_dock"));
+            crate::screen_draw::show_floating_dock();
+        }
+        Step::DockExpanded => {
+            set_scene(&format!("{t}_dock_expanded"));
+            crate::screen_draw::toggle_from_hotkey();
+        }
+        Step::HideDock => {
+            set_scene("");
+            crate::screen_draw::hide_floating_dock();
+        }
+        Step::History => {
+            set_scene(&format!("{t}_history"));
+            let _ = crate::history_ui::open_history_window();
+        }
+        Step::Translate => {
+            set_scene(&format!("{t}_translate"));
+            let ocr = controller.borrow().config.to_ocr_config();
+            let _ = crate::translate_ui::spawn_translate_window(fake_frame(560, 320), ocr);
+        }
+        Step::RecordResult => {
+            set_scene(&format!("{t}_record_result"));
+            let f = fake_frame(320, 200);
+            crate::record_result::show(crate::record_result::RecordResult {
+                path: std::env::temp_dir().join("Din_record_demo.mp4"),
+                duration_ms: 12_480,
+                bytes: 3_420_000,
+                frames: 374,
+                dropped: 0,
+                thumbnail: Some((320, 200, f.bgra)),
+            });
+        }
+        Step::Editor => {
+            set_scene(&format!("{t}_editor"));
+            let _ = crate::image_editor::open_image_editor(fake_frame(760, 520));
+        }
+        Step::Pin => {
+            set_scene(&format!("{t}_pin"));
+            let _ = crate::pin::spawn_pin_window(fake_frame(420, 280));
+        }
+        Step::Capture => {
+            set_scene(&format!("{t}_capture_idle"));
+            unsafe {
+                let _ = SetCursorPos(500, 380);
+            }
+            controller.borrow_mut().start_capture();
+        }
+        Step::CaptureDrag => {
+            set_scene(&format!("{t}_capture_selected"));
+            if let Some(ov) = find_window("Din.OverlayWindow") {
+                unsafe {
+                    let _ = SetCursorPos(260, 180);
+                    let _ = PostMessageW(ov, WM_MOUSEMOVE, WPARAM(0), lparam_xy(260, 180));
+                    let _ = PostMessageW(ov, WM_LBUTTONDOWN, WPARAM(0x0001), lparam_xy(260, 180));
+                    for k in 1..=6 {
+                        let (x, y) = (260 + k * 110, 180 + k * 60);
+                        let _ = SetCursorPos(x, y);
+                        let _ = PostMessageW(ov, WM_MOUSEMOVE, WPARAM(0x0001), lparam_xy(x, y));
+                    }
+                    let _ = PostMessageW(ov, WM_LBUTTONUP, WPARAM(0), lparam_xy(920, 540));
+                }
+            }
+        }
+        Step::Escape => {
+            set_scene("");
+            if let Some(ov) = find_window("Din.OverlayWindow") {
+                unsafe {
+                    let _ = PostMessageW(ov, WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(1));
+                    let _ = PostMessageW(ov, WM_KEYUP, WPARAM(VK_ESCAPE.0 as usize), LPARAM(1));
+                }
+            }
+        }
+        Step::CloseAll => {
+            set_scene("");
+            crate::countdown::hide();
+            for (h, class) in din_windows() {
+                let keep = class == "Din.ControllerWindow"
+                    || class.starts_with("Din.ScreenDraw")
+                    || !unsafe { IsWindowVisible(h) }.as_bool();
+                if !keep {
+                    unsafe {
+                        let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        }
+        Step::Quit => {
+            set_scene("");
+            unsafe { PostQuitMessage(0) };
+            return;
+        }
+    }
+    unsafe {
+        SetTimer(hwnd, TIMER_UI_SNAPSHOT, STEP_MS, None);
+    }
+}

@@ -702,6 +702,16 @@ pub(crate) fn blit_surface_with_overlay_mode<F>(
                     fonts.draw_runs(mem_dc, &overlay_texts);
                 }
             }
+            if crate::ui_snapshot::enabled() && bgra.len() >= byte_len && !bits.is_null() {
+                let dst = std::slice::from_raw_parts(bits as *const u8, byte_len);
+                crate::ui_snapshot::dump(
+                    windows::Win32::Graphics::Gdi::WindowFromDC(hdc),
+                    width,
+                    height,
+                    dst,
+                    translucent,
+                );
+            }
             let _ = BitBlt(hdc, 0, 0, width, height, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, prev);
             let _ = DeleteObject(bitmap);
@@ -759,6 +769,7 @@ pub(crate) fn present_layered_premultiplied(
                     if !texts.is_empty() {
                         fonts.draw_runs_premultiplied(mem_dc, texts);
                     }
+                    crate::ui_snapshot::dump(hwnd, width, height, dst, true);
                 }
 
                 let pt_dst_val = pos.map(|(x, y)| POINT { x, y });
@@ -1470,6 +1481,7 @@ pub(crate) fn present_layered_surface_with_texts(
                     for (px, &a) in dst.as_chunks_mut::<4>().0.iter_mut().zip(alpha_plane) {
                         px[3] = a;
                     }
+                    crate::ui_snapshot::dump(hwnd, width, height, dst, true);
                 }
 
                 let pt_dst = POINT {

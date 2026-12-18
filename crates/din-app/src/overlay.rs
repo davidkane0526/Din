@@ -695,6 +695,10 @@ unsafe extern "system" fn overlay_wnd_proc(
                 }
             }
             let _ = EndPaint(hwnd, &ps);
+            if crate::ui_snapshot::enabled() {
+                let (bw, bh) = (ctx.backbuffer.width, ctx.backbuffer.height);
+                crate::ui_snapshot::dump(hwnd, bw, bh, ctx.backbuffer.pixels_mut(), false);
+            }
             ctx.presented_once = true;
             LRESULT(0)
         }

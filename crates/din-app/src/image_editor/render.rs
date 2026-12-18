@@ -535,6 +535,16 @@ impl EditorBackBuffer {
                 y0,
                 SRCCOPY,
             );
+            if crate::ui_snapshot::enabled() {
+                let px = std::slice::from_raw_parts(self.bits, self.byte_len);
+                crate::ui_snapshot::dump(
+                    windows::Win32::Graphics::Gdi::WindowFromDC(dst_hdc),
+                    self.width,
+                    self.height,
+                    px,
+                    false,
+                );
+            }
         }
     }
 }

@@ -192,6 +192,13 @@ impl ScreenDrawSession {
         let dst =
             unsafe { std::slice::from_raw_parts_mut(canvas.layer.bits, canvas.layer.byte_len) };
         composite_dynamic_frame(&self.state, &canvas.static_bgra, dst, now_ms, caret);
+        crate::ui_snapshot::dump(
+            canvas.hwnd,
+            self.state.bounds.width as i32,
+            self.state.bounds.height as i32,
+            dst,
+            true,
+        );
 
         let pt_dst = POINT {
             x: self.state.bounds.x,

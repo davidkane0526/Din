@@ -108,6 +108,32 @@ jobs:
           name: din-installer
           path: dist/Din-Setup-*.exe*
 
+      - name: Render UI snapshots (visual check)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dir = Join-Path $PWD 'ui-snapshots'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $env:DIN_UI_SNAPSHOT_DIR = $dir
+          $p = Start-Process -FilePath target/release/din.exe -PassThru
+          if (-not $p.WaitForExit(300000)) {
+            Write-Host 'snapshot script timed out'
+            Stop-Process -Id $p.Id -Force
+          }
+          $logDir = Join-Path $env:APPDATA 'Din'
+          if (Test-Path $logDir) {
+            Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | Copy-Item -Destination $dir
+          }
+          Write-Host ("snapshots: " + (Get-ChildItem $dir -Filter *.png).Count)
+
+      - name: Upload UI snapshots
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-snapshots
+          path: ui-snapshots
+          if-no-files-found: warn
+
       - name: Extract Release Notes from CHANGELOG
         if: env.RELEASE_TAG != ''
         shell: pwsh

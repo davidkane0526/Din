@@ -23,12 +23,14 @@ mod session;
 mod settings_ui;
 mod sha256;
 mod size_editor;
+mod snapshot_script;
 mod stitch_ui;
 mod text;
 mod theme;
 mod toast;
 mod translate_ui;
 mod tray_menu;
+mod ui_snapshot;
 mod updater;
 
 use std::cell::RefCell;
@@ -720,9 +722,12 @@ fn run_app() -> Result<(), PlatformError> {
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, controller_ptr as isize);
         SetTimer(hwnd, TIMER_IDLE_MAINTENANCE, IDLE_MAINTENANCE_MS, None);
-        if auto_check_update {
+        if auto_check_update && !ui_snapshot::enabled() {
             SetTimer(hwnd, TIMER_BG_UPDATE_CHECK, BG_UPDATE_CHECK_DELAY_MS, None);
         }
+    }
+    if ui_snapshot::enabled() {
+        snapshot_script::start(hwnd);
     }
     if !unsafe { &*controller_ptr }
         .borrow()
@@ -842,6 +847,10 @@ unsafe extern "system" fn controller_wnd_proc(
                 }
                 memory::reclaim_after_transient_close();
             }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == snapshot_script::TIMER_UI_SNAPSHOT => {
+            snapshot_script::on_timer(hwnd, controller);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_IDLE_MAINTENANCE => {

@@ -1007,6 +1007,7 @@ unsafe fn present_layered_pin(hwnd: HWND, state: &PinState, pos: Option<POINT>) 
         state.topmost,
         state.hovered,
     );
+    crate::ui_snapshot::dump(hwnd, win_w, win_h, &premul_bgra, true);
 
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {

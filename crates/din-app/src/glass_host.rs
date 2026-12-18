@@ -832,6 +832,7 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
         let fonts = cache.entry(font_key).or_insert_with(|| FontSet::new(scale));
         fonts.draw_runs_premultiplied(win.dc, std::slice::from_ref(&title_run));
     });
+    crate::ui_snapshot::dump(hwnd, ww, wh, win.pixels(), true);
 
     let size = SIZE { cx: ww, cy: wh };
     let pt_src = POINT { x: 0, y: 0 };

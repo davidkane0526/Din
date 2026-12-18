@@ -2646,3 +2646,61 @@ unsafe extern "system" fn inline_edit_proc(
     let orig_proc: WNDPROC = std::mem::transmute::<isize, WNDPROC>(orig_ptr);
     CallWindowProcW(orig_proc, hwnd, msg, wparam, lparam)
 }
+
+/// 界面快照脚本用：切到第 `index` 个标签页并滚动到 `scroll_y`。返回窗口是否存在。
+pub fn debug_select_tab(index: usize, scroll_y: i32) -> bool {
+    let hwnd = SETTINGS_WIN.with(|s| {
+        let mut guard = s.try_borrow_mut().ok()?;
+        let st = guard.as_mut()?;
+        st.tab = SettingsTab::ALL[index.min(SettingsTab::ALL.len() - 1)];
+        st.scroll_y = scroll_y.max(0);
+        st.open_dropdown = None;
+        Some(st.hwnd)
+    });
+    if let Some(hwnd) = hwnd {
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+        true
+    } else {
+        false
+    }
+}
+
+/// 界面快照脚本用：展开当前页上第 `nth` 个下拉框。
+pub fn debug_open_dropdown(nth: usize) {
+    let hwnd = SETTINGS_WIN.with(|s| {
+        let mut guard = s.try_borrow_mut().ok()?;
+        let st = guard.as_mut()?;
+        let found = st
+            .hits
+            .iter()
+            .filter_map(|h| match h.id {
+                ControlId::Dropdown(id) => Some((id, h.rect)),
+                _ => None,
+            })
+            .nth(nth)?;
+        st.open_dropdown = Some(found);
+        Some(st.hwnd)
+    });
+    if let Some(hwnd) = hwnd {
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
+}
+
+/// 界面快照脚本用：标签页数量。
+pub fn debug_tab_count() -> usize {
+    SettingsTab::ALL.len()
+}
+
+/// 界面快照脚本用：关闭设置窗口。
+pub fn debug_close() {
+    let hwnd = SETTINGS_WIN.with(|s| s.borrow().as_ref().map(|st| st.hwnd));
+    if let Some(hwnd) = hwnd {
+        unsafe {
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
