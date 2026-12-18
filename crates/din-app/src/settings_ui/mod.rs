@@ -1071,7 +1071,8 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             st.hits.truncate(content_hit_start);
             texts.clear();
             // 1. 整窗一层底色（无侧栏），分页条画在第二阶段的吸顶层里。
-            surface.fill_rect(0, 0, w, h, palette.canvas_bg);
+            //    用覆写而不是混合：第二遍重画时要彻底盖掉第一遍的内容。
+            surface.replace_rect(0, 0, w, h, palette.canvas_bg);
 
             // 2. 居中单列的可滚动内容
             let start_y = header_h + (18.0 * s).round() as i32 - st.scroll_y;
