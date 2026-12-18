@@ -176,7 +176,7 @@ fn present_at(st: &mut State, pos: Option<(i32, i32)>) {
         // 进度环：底环为淡色，剩余部分为强调色，从 12 点方向顺时针。
         let ring_r = r - 9.0 * s;
         let ring_w = (3.0 * s).max(2.0);
-        let track = mix(palette.pill_bg, palette.pill_text, 0.14);
+        let track = mix(palette.pill_bg, palette.pill_text, 0.22);
         let steps = 120;
         let left = 1.0 - frac;
         for i in 0..steps {

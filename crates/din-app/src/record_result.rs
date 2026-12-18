@@ -51,8 +51,6 @@ static REGISTER_CARD: Once = Once::new();
 const CARD_W: f32 = 960.0;
 const CARD_H: f32 = 620.0;
 const BAR_H: f32 = 64.0;
-/// 画面区背景。
-const STAGE_BG: Rgba = Rgba::new(0x14, 0x16, 0x1A, 0xFF);
 
 /// 录屏结果窗口的数据来源。
 pub struct RecordResult {
@@ -376,121 +374,119 @@ fn copy_file_to_clipboard(hwnd: HWND, path: &Path) -> bool {
     }
 }
 
-/// 双线性放大缩略图到目标区域；只在重绘时执行一次，开销可忽略。
+/// 圆角矩形在像素中心处的覆盖率（0..=1），用于给画面四角做抗锯齿裁切。
+fn rounded_coverage(px: f32, py: f32, rect: PhysicalRect, r: f32) -> f32 {
+    let x0 = rect.x as f32;
+    let y0 = rect.y as f32;
+    let x1 = x0 + rect.width as f32;
+    let y1 = y0 + rect.height as f32;
+    let dx = (x0 + r - px).max(px - (x1 - r)).max(0.0);
+    let dy = (y0 + r - py).max(py - (y1 - r)).max(0.0);
+    if dx <= 0.0 || dy <= 0.0 {
+        return 1.0;
+    }
+    (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)
+}
+
+/// 画面区：材质底上嵌一块圆角放映区，缩略图等比居中、四角随放映区圆角裁切。
 fn blit_stage(st: &mut CardState, hdc: HDC) {
     let stage = stage_rect(st);
-    let Some((tw, th, pixels)) = &st.thumbnail else {
-        fill_rect_gdi(hdc, stage, STAGE_BG);
-        return;
-    };
-    let (tw, th) = (*tw as usize, *th as usize);
-    if tw == 0 || th == 0 {
-        fill_rect_gdi(hdc, stage, STAGE_BG);
+    let (w, h) = (stage.width as i32, stage.height as i32);
+    if w <= 0 || h <= 0 {
         return;
     }
-
-    // 等比适配：保持 16:9，四周留黑边。
-    let box_w = stage.width as f32;
-    let box_h = stage.height as f32;
-    let scale = (box_w / tw as f32).min(box_h / th as f32);
-    let dst_w = (tw as f32 * scale).round().max(1.0) as i32;
-    let dst_h = (th as f32 * scale).round().max(1.0) as i32;
-    let dst_x = (stage.width as i32 - dst_w) / 2;
-    let dst_y = (stage.height as i32 - dst_h) / 2;
-
-    let mut scaled_px = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
-    for y in 0..dst_h as usize {
-        let sy = (y as f32 / scale).min((th - 1) as f32);
-        let y0 = sy.floor() as usize;
-        let y1 = (y0 + 1).min(th - 1);
-        let fy = sy - y0 as f32;
-        for x in 0..dst_w as usize {
-            let sx = (x as f32 / scale).min((tw - 1) as f32);
-            let x0 = sx.floor() as usize;
-            let x1 = (x0 + 1).min(tw - 1);
-            let fx = sx - x0 as f32;
-            let idx = |px: usize, py: usize| (py * tw + px) * 4;
-            let p00 = idx(x0, y0);
-            let p10 = idx(x1, y0);
-            let p01 = idx(x0, y1);
-            let p11 = idx(x1, y1);
-            let o = (y * dst_w as usize + x) * 4;
-            for c in 0..3 {
-                let top = pixels[p00 + c] as f32 * (1.0 - fx) + pixels[p10 + c] as f32 * fx;
-                let bottom = pixels[p01 + c] as f32 * (1.0 - fx) + pixels[p11 + c] as f32 * fx;
-                scaled_px[o + c] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
-            }
-            scaled_px[o + 3] = 255;
-        }
-    }
-
-    fill_rect_gdi(hdc, stage, STAGE_BG);
-    blit_bgra(hdc, dst_x, dst_y, dst_w, dst_h, &scaled_px);
-}
-
-/// 以不透明 32 位像素填充舞台底色。
-///
-/// 不能用 GDI `FillRect`：窗口接入伴生材质后是分层透明叠加层，GDI 会把 Alpha 写成 0，
-/// 黑边会被当作预乘颜色直接透出背后的材质。
-fn fill_rect_gdi(hdc: HDC, rect: PhysicalRect, color: Rgba) {
-    if rect.width == 0 || rect.height == 0 {
-        return;
-    }
-    let mut px = vec![0u8; (rect.width as usize) * (rect.height as usize) * 4];
-    for p in px.as_chunks_mut::<4>().0 {
-        *p = [color.b, color.g, color.r, 0xFF];
-    }
-    blit_bgra(
-        hdc,
-        rect.x,
-        rect.y,
-        rect.width as i32,
-        rect.height as i32,
-        &px,
+    let s = st.scale;
+    let translucent = st.material.is_translucent();
+    let palette = active_palette(translucent);
+    let m = scaled(16.0, s);
+    let inset = PhysicalRect::new(
+        m,
+        m,
+        (w - 2 * m).max(1) as u32,
+        (h - m - scaled(4.0, s)).max(1) as u32,
     );
-}
+    let radius = 10.0 * s;
+    let letterbox = if palette.is_dark {
+        Rgba::new(0x08, 0x0A, 0x0E, 0xB8)
+    } else {
+        Rgba::new(0x1C, 0x22, 0x30, 0x16)
+    };
 
-fn blit_bgra(hdc: HDC, x: i32, y: i32, w: i32, h: i32, bgra: &[u8]) {
-    use windows::Win32::Graphics::Gdi::{
-        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject,
-        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
-    };
-    if w <= 0 || h <= 0 || bgra.len() < (w as usize) * (h as usize) * 4 {
-        return;
+    let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
+    {
+        let mut surface = if translucent {
+            let mut surf = Surface::new_premultiplied(w as usize, h as usize, &mut buf);
+            surf.clear_transparent();
+            surf
+        } else {
+            let mut surf = Surface::new(w as usize, h as usize, &mut buf);
+            surf.replace_rect(0, 0, w, h, palette.canvas_bg);
+            surf
+        };
+        surface.fill_rounded_rect(inset, radius, letterbox);
     }
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    unsafe {
-        let mem = CreateCompatibleDC(hdc);
-        if mem.is_invalid() {
-            return;
-        }
-        let mut bits = std::ptr::null_mut();
-        if let Ok(bitmap) = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            if !bits.is_null() {
-                std::ptr::copy_nonoverlapping(
-                    bgra.as_ptr(),
-                    bits as *mut u8,
-                    (w as usize) * (h as usize) * 4,
-                );
+
+    if let Some((tw, th, pixels)) = &st.thumbnail {
+        let (tw, th) = (*tw as usize, *th as usize);
+        if tw > 0 && th > 0 {
+            let box_w = inset.width as f32;
+            let box_h = inset.height as f32;
+            let scale = (box_w / tw as f32).min(box_h / th as f32);
+            let dst_w = (tw as f32 * scale).round().max(1.0) as i32;
+            let dst_h = (th as f32 * scale).round().max(1.0) as i32;
+            let dst_x = inset.x + (inset.width as i32 - dst_w) / 2;
+            let dst_y = inset.y + (inset.height as i32 - dst_h) / 2;
+            for y in 0..dst_h {
+                let by = dst_y + y;
+                if by < 0 || by >= h {
+                    continue;
+                }
+                let sy = (y as f32 / scale).min((th - 1) as f32);
+                let y0 = sy.floor() as usize;
+                let y1 = (y0 + 1).min(th - 1);
+                let fy = sy - y0 as f32;
+                for x in 0..dst_w {
+                    let bx = dst_x + x;
+                    if bx < 0 || bx >= w {
+                        continue;
+                    }
+                    let cov = rounded_coverage(bx as f32 + 0.5, by as f32 + 0.5, inset, radius);
+                    if cov <= 0.0 {
+                        continue;
+                    }
+                    let sx = (x as f32 / scale).min((tw - 1) as f32);
+                    let x0 = sx.floor() as usize;
+                    let x1 = (x0 + 1).min(tw - 1);
+                    let fx = sx - x0 as f32;
+                    let idx = |px: usize, py: usize| (py * tw + px) * 4;
+                    let (p00, p10, p01, p11) = (idx(x0, y0), idx(x1, y0), idx(x0, y1), idx(x1, y1));
+                    let o = ((by * w + bx) as usize) * 4;
+                    for c in 0..3 {
+                        let top = pixels[p00 + c] as f32 * (1.0 - fx) + pixels[p10 + c] as f32 * fx;
+                        let bottom =
+                            pixels[p01 + c] as f32 * (1.0 - fx) + pixels[p11 + c] as f32 * fx;
+                        let v = top * (1.0 - fy) + bottom * fy;
+                        buf[o + c] = (v * cov + buf[o + c] as f32 * (1.0 - cov))
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                    }
+                    buf[o + 3] = (255.0 * cov + buf[o + 3] as f32 * (1.0 - cov))
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
             }
-            let prev = SelectObject(mem, bitmap);
-            let _ = BitBlt(hdc, x, y, w, h, mem, 0, 0, SRCCOPY);
-            SelectObject(mem, prev);
-            let _ = DeleteObject(bitmap);
         }
-        let _ = DeleteDC(mem);
     }
+
+    {
+        let mut surface = if translucent {
+            Surface::new_premultiplied(w as usize, h as usize, &mut buf)
+        } else {
+            Surface::new(w as usize, h as usize, &mut buf)
+        };
+        surface.stroke_rounded_rect(inset, radius, (1.0 * s).max(1.0), palette.border);
+    }
+    blit_surface_with_texts_mode(hdc, w, h, &buf, &st.fonts, &[], translucent);
 }
 
 fn render_bar(st: &mut CardState, hdc: HDC) {

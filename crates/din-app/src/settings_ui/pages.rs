@@ -658,7 +658,7 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
         .iter()
         .find(|(k, _)| *k == cfg.save_name_format)
         .map(|(_, l)| *l)
-        .unwrap_or("日期时间（2026-12-12_01-32-00）");
+        .unwrap_or("日期时间（推荐）");
     ctx.dropdown_row(
         ry,
         "文件命名格式",
@@ -1128,12 +1128,23 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
         y: cy,
         width: ctx.content_w,
         height: (28.0 * s).round() as i32,
-        text: "全局快捷键（点击按键框录制，支持 ~ / F1~F24 / PrintScreen / 小键盘，或搭配 Ctrl / Alt / Shift 组合）".into(),
+        text: "全局快捷键".into(),
         style: TextStyle::UiBodySemibold,
         align: TextAlign::Left,
         color: ctx.palette.text_primary,
     });
-    cy += (34.0 * s).round() as i32;
+    cy += (26.0 * s).round() as i32;
+    ctx.texts.push(TextRun {
+        x: ctx.content_x,
+        y: cy,
+        width: ctx.content_w,
+        height: (20.0 * s).round() as i32,
+        text: "点击按键框录制，支持 F1~F24、PrintScreen、小键盘，可搭配 Ctrl / Alt / Shift".into(),
+        style: TextStyle::UiCaption,
+        align: TextAlign::Left,
+        color: ctx.palette.text_muted,
+    });
+    cy += (28.0 * s).round() as i32;
 
     enum ShortcutRowKind {
         Hotkey {

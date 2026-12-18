@@ -1213,15 +1213,18 @@ fn draw_image_shadow_clipped(
     canvas_rc: PhysicalRect,
     opaque_img_vis: Option<PhysicalRect>,
 ) {
-    for (expand, alpha) in [(5, 10u8), (2, 16u8), (1, 22u8)] {
+    // 逐层外扩、每层很淡，叠出由内向外线性衰减的柔和投影（略向下偏移）。
+    let step_alpha: u8 = if ed().canvas_bg.r < 0x80 { 7 } else { 3 };
+    for expand in (1..=10).rev() {
+        let alpha = step_alpha;
         let sr = PhysicalRect::new(
             img_rc.x - expand,
-            img_rc.y + 2 - expand / 2,
+            img_rc.y + 3 - expand,
             img_rc.width.saturating_add((expand * 2) as u32),
             img_rc.height.saturating_add((expand * 2) as u32),
         );
         if let Some(vis) = sr.intersect(&canvas_rc) {
-            let color = Rgba::new(0x0F, 0x17, 0x2A, alpha);
+            let color = Rgba::new(0x0A, 0x0E, 0x18, alpha);
             if let Some(ov) = opaque_img_vis {
                 for strip in rect_difference(vis, ov).into_iter().flatten() {
                     surface.fill_rect(

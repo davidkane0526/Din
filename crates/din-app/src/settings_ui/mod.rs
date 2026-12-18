@@ -182,8 +182,8 @@ pub(super) const PIN_DBLCLK_OPTIONS: [(&str, &str); 3] = [
 ];
 
 pub(super) const SAVE_NAME_FORMAT_OPTIONS: [(&str, &str); 2] = [
-    ("datetime", "日期时间（2026-12-12_01-32-00）"),
-    ("timestamp", "Unix 时间戳（1733900000）"),
+    ("datetime", "日期时间（推荐）"),
+    ("timestamp", "Unix 时间戳"),
 ];
 
 pub(super) const ANNO_THICKNESS_OPTIONS: [(u32, &str); 5] = [

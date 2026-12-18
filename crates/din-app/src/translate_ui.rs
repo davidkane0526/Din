@@ -70,9 +70,29 @@ pub fn refresh_material_if_open() {
                 if !old.is_invalid() {
                     let _ = DeleteObject(old);
                 }
+                apply_edit_theme(st.source_edit, st.material.is_translucent());
+                apply_edit_theme(st.trans_edit, st.material.is_translucent());
+                let _ = InvalidateRect(st.source_edit, None, true);
+                let _ = InvalidateRect(st.trans_edit, None, true);
                 let _ = InvalidateRect(hwnd, None, false);
             }
         }
+    }
+}
+
+/// 让系统 EDIT 的滚动条跟随深浅主题（深色用 DarkMode_Explorer）。
+fn apply_edit_theme(edit: HWND, translucent: bool) {
+    let dark = active_palette(translucent).is_dark;
+    unsafe {
+        let _ = windows::Win32::UI::Controls::SetWindowTheme(
+            edit,
+            if dark {
+                w!("DarkMode_Explorer")
+            } else {
+                w!("Explorer")
+            },
+            None,
+        );
     }
 }
 
@@ -439,6 +459,8 @@ pub fn spawn_translate_window(
     let ocr_config_for_thread = ocr_config.clone();
     let material = WindowMaterial::new_panel(hwnd, SurfaceRole::MainPanel);
     let edit_bg_brush = create_edit_bg_brush(material.is_translucent());
+    apply_edit_theme(source_edit, material.is_translucent());
+    apply_edit_theme(trans_edit, material.is_translucent());
     let state = Box::new(TranslateWinState {
         material,
         edit_bg_brush,
