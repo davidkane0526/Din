@@ -51,6 +51,7 @@ const CORNER_DIP: f32 = 10.0;
 const TIMER_OUTSIDE: usize = 1;
 
 /// 通用弹出菜单项可选矢量图标。
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupIcon {
     ShapeLine,

@@ -1906,6 +1906,7 @@ mod tests {
                 arrow_group_polyline: true,
                 text_group_watermark: true,
             },
+            ..AppConfig::default()
         };
         let toml = cfg.to_toml_string();
         let parsed = AppConfig::from_toml_str(&toml);

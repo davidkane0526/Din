@@ -238,6 +238,7 @@ mod tests {
             blur,
             opacity,
             tint: crate::theme::MaterialTint::Auto,
+            ..MaterialConfig::default()
         }
     }
 

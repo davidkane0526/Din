@@ -727,6 +727,7 @@ pub fn render_toolbar_themed(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_color_swatch(
     surface: &mut Surface<'_>,
     rect: PhysicalRect,

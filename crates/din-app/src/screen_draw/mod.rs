@@ -1746,7 +1746,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
             let pt = mouse_point(lparam);
             enum RightAction {
                 ShapeMenu,
-                ToggleColorLayer(usize),
+                ToggleColorLayer,
                 DockMenu,
             }
             let action = ACTIVE_SESSION.with(|slot| {
@@ -1762,7 +1762,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
                             st.state.toggle_color_layer(idx);
                             st.present_canvas();
                             st.redraw_toolbar();
-                            return RightAction::ToggleColorLayer(idx);
+                            return RightAction::ToggleColorLayer;
                         }
                         _ => {}
                     }
@@ -1771,7 +1771,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
             });
             match action {
                 RightAction::ShapeMenu => show_shape_picker_menu(hwnd),
-                RightAction::ToggleColorLayer(_) => {}
+                RightAction::ToggleColorLayer => {}
                 RightAction::DockMenu => show_dock_context_menu(hwnd),
             }
             LRESULT(0)
