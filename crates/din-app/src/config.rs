@@ -204,11 +204,7 @@ const MATERIAL_KIND_KEYS: [&str; 9] = [
     "alpha",
 ];
 
-const MATERIAL_BLEND_POLICY_KEYS: [&str; 3] = [
-    "multi_layer",
-    "single_layer",
-    "calibrated_acrylic",
-];
+const MATERIAL_BLEND_POLICY_KEYS: [&str; 3] = ["multi_layer", "single_layer", "calibrated_acrylic"];
 
 /// 某一主题（浅色或深色）下的一整套材质参数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

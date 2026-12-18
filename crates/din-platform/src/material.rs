@@ -104,10 +104,7 @@ impl MaterialKind {
     pub const fn uses_companion_host(self) -> bool {
         matches!(
             self,
-            Self::DesktopAcrylic
-                | Self::GaussianBlur
-                | Self::LiquidGlass
-                | Self::PersistentAcrylic
+            Self::DesktopAcrylic | Self::GaussianBlur | Self::LiquidGlass | Self::PersistentAcrylic
         )
     }
 }

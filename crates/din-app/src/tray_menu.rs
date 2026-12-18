@@ -511,7 +511,9 @@ impl MenuState {
                         let icy = row.rect.y as f32 + row.rect.height as f32 * 0.5;
                         let box_px = 18.0 * s;
                         match ic {
-                            PopupIcon::ShapeLine => draw_line_icon(&mut surface, icx, icy, box_px, fg),
+                            PopupIcon::ShapeLine => {
+                                draw_line_icon(&mut surface, icx, icy, box_px, fg)
+                            }
                             PopupIcon::ShapeArrow => draw_toolbar_icon_sized(
                                 &mut surface,
                                 ToolbarAction::Tool(ToolKind::Arrow),

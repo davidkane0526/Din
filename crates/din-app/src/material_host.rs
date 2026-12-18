@@ -420,7 +420,11 @@ impl WindowMaterial {
                 let zoomed = !self.hwnd.0.is_null() && unsafe { IsZoomed(self.hwnd).as_bool() };
                 (
                     cfg.blend_policy,
-                    if zoomed { 0.0 } else { cfg.corner_radius as f32 },
+                    if zoomed {
+                        0.0
+                    } else {
+                        cfg.corner_radius as f32
+                    },
                     cfg.shadow as f32,
                 )
             }
