@@ -429,6 +429,9 @@ pub fn spawn_translate_window(
         )?;
         SendMessageW(e1, WM_SETFONT, WPARAM(edit_font.0 as usize), LPARAM(1));
         SendMessageW(e2, WM_SETFONT, WPARAM(edit_font.0 as usize), LPARAM(1));
+        // 宿主切到分层透明叠加层后，系统 EDIT 的 GDI 像素需回写 Alpha 才不会被材质"透穿"。
+        crate::glass_host::install_opaque_child(e1);
+        crate::glass_host::install_opaque_child(e2);
         (e1, e2)
     };
 

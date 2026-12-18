@@ -15,9 +15,7 @@ use std::sync::Once;
 use din_core::{PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::SurfaceRole;
 use windows::core::w;
-use windows::Win32::Foundation::{
-    COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
-};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, InvalidateRect, RestoreDC, SaveDC, SetViewportOrgEx, HDC, PAINTSTRUCT,
 };
@@ -430,21 +428,26 @@ fn blit_stage(st: &mut CardState, hdc: HDC) {
     blit_bgra(hdc, dst_x, dst_y, dst_w, dst_h, &scaled_px);
 }
 
+/// 以不透明 32 位像素填充舞台底色。
+///
+/// 不能用 GDI `FillRect`：窗口接入伴生材质后是分层透明叠加层，GDI 会把 Alpha 写成 0，
+/// 黑边会被当作预乘颜色直接透出背后的材质。
 fn fill_rect_gdi(hdc: HDC, rect: PhysicalRect, color: Rgba) {
-    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect};
-    let rc = RECT {
-        left: rect.x,
-        top: rect.y,
-        right: rect.x + rect.width as i32,
-        bottom: rect.y + rect.height as i32,
-    };
-    unsafe {
-        let brush = CreateSolidBrush(COLORREF(
-            (color.r as u32) | ((color.g as u32) << 8) | ((color.b as u32) << 16),
-        ));
-        FillRect(hdc, &rc, brush);
-        let _ = DeleteObject(brush);
+    if rect.width == 0 || rect.height == 0 {
+        return;
     }
+    let mut px = vec![0u8; (rect.width as usize) * (rect.height as usize) * 4];
+    for p in px.chunks_exact_mut(4) {
+        p.copy_from_slice(&[color.b, color.g, color.r, 0xFF]);
+    }
+    blit_bgra(
+        hdc,
+        rect.x,
+        rect.y,
+        rect.width as i32,
+        rect.height as i32,
+        &px,
+    );
 }
 
 fn blit_bgra(hdc: HDC, x: i32, y: i32, w: i32, h: i32, bgra: &[u8]) {

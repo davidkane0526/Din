@@ -76,7 +76,7 @@ pub struct UiPalette {
 }
 
 #[inline]
-fn scale_alpha(min_a: u8, max_a: u8, opacity_pct: u32) -> u8 {
+pub(crate) fn scale_alpha(min_a: u8, max_a: u8, opacity_pct: u32) -> u8 {
     let clamped = opacity_pct.clamp(15, 95);
     let t = (clamped - 15) as f32 / 80.0;
     (min_a as f32 + (max_a - min_a) as f32 * t)
@@ -174,11 +174,13 @@ impl UiPalette {
         }
 
         if !is_dark {
-            let canvas_a = scale_alpha(55, 195, opacity_pct);
-            let sidebar_a = scale_alpha(95, 225, opacity_pct);
-            let header_a = scale_alpha(120, 232, opacity_pct);
-            let card_a = scale_alpha(115, 230, opacity_pct);
-            let toolbar_a = scale_alpha(95, 224, opacity_pct);
+            // 卡片叠在画布上，两层 Alpha 会相乘叠加：卡片取值不能太高，否则默认透明度下
+            // 卡片区域几乎不透光，看起来仍是纯色面板。
+            let canvas_a = scale_alpha(40, 190, opacity_pct);
+            let sidebar_a = scale_alpha(70, 215, opacity_pct);
+            let header_a = scale_alpha(95, 225, opacity_pct);
+            let card_a = scale_alpha(50, 200, opacity_pct);
+            let toolbar_a = scale_alpha(70, 215, opacity_pct);
             let pill_a = scale_alpha(135, 232, opacity_pct);
             let input_bg = Rgba::new(0xFF, 0xFF, 0xFF, 0xEB);
             let text_primary = TOOLBAR_ICON;
@@ -219,11 +221,11 @@ impl UiPalette {
                 edit_fg_colorref: rgba_to_colorref(text_primary),
             }
         } else {
-            let canvas_a = scale_alpha(65, 200, opacity_pct);
-            let sidebar_a = scale_alpha(95, 225, opacity_pct);
-            let header_a = scale_alpha(125, 235, opacity_pct);
-            let card_a = scale_alpha(110, 220, opacity_pct);
-            let toolbar_a = scale_alpha(95, 224, opacity_pct);
+            let canvas_a = scale_alpha(50, 195, opacity_pct);
+            let sidebar_a = scale_alpha(70, 215, opacity_pct);
+            let header_a = scale_alpha(95, 225, opacity_pct);
+            let card_a = scale_alpha(50, 195, opacity_pct);
+            let toolbar_a = scale_alpha(70, 215, opacity_pct);
             let pill_a = scale_alpha(120, 228, opacity_pct);
             let input_bg = Rgba::new(0x1A, 0x1E, 0x27, 0xE6);
             let text_primary = Rgba::new(0xF5, 0xF7, 0xFA, 0xFF);

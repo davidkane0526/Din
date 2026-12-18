@@ -5,6 +5,7 @@ mod color_picker;
 mod config;
 mod countdown;
 mod floating_ui;
+mod glass_host;
 mod history;
 mod history_ui;
 mod icons;

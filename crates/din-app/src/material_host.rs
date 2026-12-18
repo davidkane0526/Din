@@ -6,12 +6,12 @@
 //! - 同步 DWM 深浅标题栏属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`）、透明客户区扩展（`DwmExtendFrameIntoClientArea`）
 //!   以及屏蔽截屏属性（`WDA_EXCLUDEFROMCAPTURE` 透传至 `DKMaterial.BackdropHost`）。
 
-use std::cell::Cell;
 use std::mem::size_of;
+use std::sync::Mutex;
 
 use din_platform::{
-    find_backdrop_host_hwnd, BlendPolicy, GlassFlags, GlassParams, MaterialFallbackReason,
-    MaterialKind, MaterialResult, MaterialSession, SurfaceRole,
+    find_backdrop_host_hwnd, BlendPolicy, GlassFlags, GlassParams, MaterialBackend,
+    MaterialFallbackReason, MaterialKind, MaterialResult, MaterialSession, SurfaceRole,
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
@@ -21,6 +21,7 @@ use windows::Win32::UI::Controls::MARGINS;
 
 use crate::config::AppConfig;
 use crate::floating_ui::exclude_window_from_capture;
+use crate::glass_host::set_layered_host;
 use crate::theme::{ThemeMode, UiPalette};
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -60,18 +61,26 @@ impl MaterialConfig {
     }
 }
 
-thread_local! {
-    static ACTIVE_MATERIAL_CONFIG: Cell<MaterialConfig> = Cell::new(MaterialConfig::default());
-}
+/// 进程级材质配置。
+///
+/// 之前用 `thread_local!` 存放，截图遮罩、翻译窗口等在其他线程创建的窗口读到的永远是默认值，
+/// 用户在设置里选的模式/主题/透明度对它们不生效，这里改为全进程共享。
+static ACTIVE_MATERIAL_CONFIG: Mutex<Option<MaterialConfig>> = Mutex::new(None);
 
 /// 更新全局生效的材质配置（通常在启动加载配置或用户修改设置后调用）。
 pub fn set_active_config(cfg: MaterialConfig) {
-    ACTIVE_MATERIAL_CONFIG.with(|slot| slot.set(cfg));
+    let mut slot = ACTIVE_MATERIAL_CONFIG
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    *slot = Some(cfg);
 }
 
 /// 读取当前全局生效的材质配置。
 pub fn active_config() -> MaterialConfig {
-    ACTIVE_MATERIAL_CONFIG.with(|slot| slot.get())
+    ACTIVE_MATERIAL_CONFIG
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .unwrap_or_default()
 }
 
 /// 根据当前全局主题设置与窗口透明激活状态计算运行时调色板。
@@ -159,6 +168,7 @@ impl WindowMaterial {
         if !cfg.kind.is_enabled() {
             self.session.detach();
             if self.surface_kind == WindowSurfaceKind::Panel {
+                set_layered_host(self.hwnd, false);
                 extend_dwm_frame(self.hwnd, false);
             }
             self.translucent = false;
@@ -171,6 +181,17 @@ impl WindowMaterial {
 
         // 先解除旧会话避免切模式时残留上一后端状态。
         self.session.detach();
+
+        // DKMaterial 的伴生毛玻璃（DesktopAcrylic / PersistentAcrylic）与光学玻璃（LiquidGlass）
+        // 把材质画在一个 Z 序紧贴在宿主窗口**后面**的伴生窗口里。宿主必须是
+        // `WS_EX_LAYERED` 透明叠加层，客户区的逐像素 Alpha 才会被 DWM 采用；
+        // 否则宿主整块不透明地盖在材质上，用户只能看到纯色面板（见集成指南 1.3）。
+        // 必须在 attach 之前切换样式，伴生窗口才会按正确的 Z 序与透明属性建立。
+        if self.surface_kind == WindowSurfaceKind::Panel {
+            extend_dwm_frame(self.hwnd, false);
+            set_layered_host(self.hwnd, uses_companion_host(effective_kind));
+        }
+
         let attach_ok = self
             .session
             .attach(self.hwnd, self.role, effective_kind, &params)
@@ -191,7 +212,21 @@ impl WindowMaterial {
 
         match self.surface_kind {
             WindowSurfaceKind::Panel => {
-                extend_dwm_frame(self.hwnd, active);
+                // 以引擎实际落地的后端为准：降级到 DWM 系统背景（Mica）或 Accent 时，
+                // 由 DKMaterial 自己扩展/清理客户区 DWM 边框，宿主不能再是分层窗口；
+                // 只有伴生窗口后端才需要分层透明叠加。
+                let actual = res.map(|r| r.actual);
+                let companion = active
+                    && (effective_kind == MaterialKind::AlphaTransparency
+                        || matches!(
+                            actual,
+                            Some(
+                                MaterialBackend::CompositionGlass
+                                    | MaterialBackend::OpticalGlass
+                                    | MaterialBackend::AlphaSurface
+                            )
+                        ));
+                set_layered_host(self.hwnd, companion);
             }
             WindowSurfaceKind::FloatingPopup => {
                 if active && self.exclude_capture {
@@ -343,6 +378,17 @@ impl WindowMaterial {
             blend_policy,
         }
     }
+}
+
+/// 该材质模式是否走 DKMaterial 的伴生窗口（宿主需透明叠加在其上方）。
+fn uses_companion_host(kind: MaterialKind) -> bool {
+    matches!(
+        kind,
+        MaterialKind::DesktopAcrylic
+            | MaterialKind::PersistentAcrylic
+            | MaterialKind::LiquidGlass
+            | MaterialKind::AlphaTransparency
+    )
 }
 
 fn set_immersive_dark_mode(hwnd: HWND, dark: bool) {

@@ -83,8 +83,7 @@ pub(super) fn draw_color_picker(
     let btn_r = 6.0 * s;
 
     // 1. 主窗口投影、白底与浅灰标题栏
-    surface.draw_soft_shadow(panel, radius, (4.0 * s).round() as i32);
-    surface.fill_rounded_rect(panel, radius, WHITE);
+    surface.draw_material_panel(panel, radius, (4.0 * s).round() as i32, WHITE, s);
     draw_top_rounded_header(surface, header, radius, PANEL_CANVAS_BG);
     surface.stroke_rounded_rect(panel, radius, 1.0, TOOLBAR_BORDER);
 
@@ -335,8 +334,7 @@ pub(super) fn draw_color_picker(
     if let Some(menu_g) = layout.format_menu_rect {
         let menu = to_local(menu_g, mb);
         let menu_r = 8.0 * s;
-        surface.draw_soft_shadow(menu, menu_r, (3.0 * s).round() as i32);
-        surface.fill_rounded_rect(menu, menu_r, WHITE);
+        surface.draw_material_panel(menu, menu_r, (3.0 * s).round() as i32, WHITE, s);
         surface.stroke_rounded_rect(menu, menu_r, 1.0, TOOLBAR_BORDER);
         for (fmt, item_g) in layout.format_menu_items {
             let item = to_local(item_g, mb);

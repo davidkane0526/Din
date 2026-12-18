@@ -244,8 +244,13 @@ pub(super) fn draw_region_frame(
     if show_pill {
         if let Some(pill_rect) = compute_region_pill_local_rect(sel, mb, scale, label) {
             let radius = 6.0 * scale;
-            surface.draw_soft_shadow(pill_rect, radius, (2.0 * scale).round() as i32);
-            surface.fill_rounded_rect(pill_rect, radius, GLASS_BG);
+            surface.draw_material_panel(
+                pill_rect,
+                radius,
+                (2.0 * scale).round() as i32,
+                GLASS_BG,
+                scale,
+            );
             surface.stroke_rounded_rect(
                 pill_rect,
                 radius,
@@ -464,8 +469,13 @@ pub(super) fn draw_shortcut_guide_with_layout(
     let card_bg = Rgba::new(0x0E, 0x10, 0x14, 0xE6);
     let keycap_bg = Rgba::new(0xF6, 0xF7, 0xF9, 0xFF);
 
-    surface.draw_soft_shadow(panel_rect, radius, (4.0 * scale).round() as i32);
-    surface.fill_rounded_rect(panel_rect, radius, card_bg);
+    surface.draw_material_panel(
+        panel_rect,
+        radius,
+        (4.0 * scale).round() as i32,
+        card_bg,
+        scale,
+    );
     surface.stroke_rounded_rect(panel_rect, radius, 1.0, GLASS_BORDER);
 
     let key_col_right = panel_rect.x + gl.pad_x + gl.key_col_w;
@@ -555,8 +565,13 @@ pub(super) fn draw_magnifier(
     let py = panel_rect.y;
     let radius = 10.0 * scale;
 
-    surface.draw_soft_shadow(panel_rect, radius, (4.0 * scale).round() as i32);
-    surface.fill_rounded_rect(panel_rect, radius, GLASS_BG);
+    surface.draw_material_panel(
+        panel_rect,
+        radius,
+        (4.0 * scale).round() as i32,
+        GLASS_BG,
+        scale,
+    );
 
     let loupe_x = px + (panel_w - loupe_size) / 2;
     let loupe_y = py + pad;
@@ -868,8 +883,7 @@ pub(super) fn draw_size_editor(
     let panel = to_local(layout.panel_rect);
     let radius = 9.0 * s;
 
-    surface.draw_soft_shadow(panel, radius, (4.0 * s).round() as i32);
-    surface.fill_rounded_rect(panel, radius, TOOLBAR_BG);
+    surface.draw_material_panel(panel, radius, (4.0 * s).round() as i32, TOOLBAR_BG, s);
     surface.stroke_rounded_rect(panel, radius, 1.0, TOOLBAR_BORDER);
 
     // W × H 中间的乘号

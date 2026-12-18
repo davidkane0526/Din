@@ -433,8 +433,13 @@ pub(super) fn draw_toolbar(
     let radius = theme.bar_radius;
     let btn_radius = theme.btn_radius;
 
-    surface.draw_soft_shadow(bar_local, radius, (3.0 * scale).round() as i32);
-    surface.fill_rounded_rect(bar_local, radius, TOOLBAR_BG);
+    surface.draw_material_panel(
+        bar_local,
+        radius,
+        (3.0 * scale).round() as i32,
+        TOOLBAR_BG,
+        scale,
+    );
     surface.stroke_rounded_rect(bar_local, radius, theme.border_width, TOOLBAR_BORDER);
 
     // 左侧 6 点抓手装饰。
@@ -566,8 +571,13 @@ pub(super) fn draw_toolbar(
             menu.rect.height,
         );
         let menu_radius = 12.0 * scale;
-        surface.draw_soft_shadow(menu_local, menu_radius, (3.5 * scale).round() as i32);
-        surface.fill_rounded_rect(menu_local, menu_radius, TOOLBAR_BG);
+        surface.draw_material_panel(
+            menu_local,
+            menu_radius,
+            (3.5 * scale).round() as i32,
+            TOOLBAR_BG,
+            scale,
+        );
         surface.stroke_rounded_rect(menu_local, menu_radius, theme.border_width, TOOLBAR_BORDER);
 
         let group_tool = match menu.kind {
@@ -639,8 +649,13 @@ pub(super) fn draw_toolbar(
                 |r: PhysicalRect| PhysicalRect::new(r.x - mb.x, r.y - mb.y, r.width, r.height);
             let menu_local = to_local(qr_menu.rect);
             let menu_radius = 11.0 * scale;
-            surface.draw_soft_shadow(menu_local, menu_radius, (3.5 * scale).round() as i32);
-            surface.fill_rounded_rect(menu_local, menu_radius, TOOLBAR_BG);
+            surface.draw_material_panel(
+                menu_local,
+                menu_radius,
+                (3.5 * scale).round() as i32,
+                TOOLBAR_BG,
+                scale,
+            );
             surface.stroke_rounded_rect(
                 menu_local,
                 menu_radius,
@@ -865,8 +880,13 @@ pub(super) fn draw_style_bar(
     let radius = 10.0 * scale;
     let swatch_r = 7.0 * scale;
 
-    surface.draw_soft_shadow(bar_local, radius, (2.5 * scale).round() as i32);
-    surface.fill_rounded_rect(bar_local, radius, TOOLBAR_BG);
+    surface.draw_material_panel(
+        bar_local,
+        radius,
+        (2.5 * scale).round() as i32,
+        TOOLBAR_BG,
+        scale,
+    );
     surface.stroke_rounded_rect(bar_local, radius, 1.0, TOOLBAR_BORDER);
 
     let div_y = bar_local.y + (8.0 * scale).round() as i32;
@@ -1624,8 +1644,13 @@ fn draw_style_popup(
         PopupLayout::LineStyles { rect, items } => {
             let local_pop =
                 PhysicalRect::new(rect.x - mb.x, rect.y - mb.y, rect.width, rect.height);
-            surface.draw_soft_shadow(local_pop, radius, (3.0 * scale).round() as i32);
-            surface.fill_rounded_rect(local_pop, radius, TOOLBAR_BG);
+            surface.draw_material_panel(
+                local_pop,
+                radius,
+                (3.0 * scale).round() as i32,
+                TOOLBAR_BG,
+                scale,
+            );
             surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
             for (style, gr) in items {
                 let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
@@ -1650,8 +1675,13 @@ fn draw_style_popup(
         PopupLayout::ArrowStyles { rect, items } => {
             let local_pop =
                 PhysicalRect::new(rect.x - mb.x, rect.y - mb.y, rect.width, rect.height);
-            surface.draw_soft_shadow(local_pop, radius, (3.0 * scale).round() as i32);
-            surface.fill_rounded_rect(local_pop, radius, TOOLBAR_BG);
+            surface.draw_material_panel(
+                local_pop,
+                radius,
+                (3.0 * scale).round() as i32,
+                TOOLBAR_BG,
+                scale,
+            );
             surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
             for (style, gr) in items {
                 let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
@@ -1676,8 +1706,13 @@ fn draw_style_popup(
         PopupLayout::StepFormats { rect, items } => {
             let local_pop =
                 PhysicalRect::new(rect.x - mb.x, rect.y - mb.y, rect.width, rect.height);
-            surface.draw_soft_shadow(local_pop, radius, (3.0 * scale).round() as i32);
-            surface.fill_rounded_rect(local_pop, radius, TOOLBAR_BG);
+            surface.draw_material_panel(
+                local_pop,
+                radius,
+                (3.0 * scale).round() as i32,
+                TOOLBAR_BG,
+                scale,
+            );
             surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
             for (fmt, gr) in items {
                 let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
@@ -1703,8 +1738,13 @@ fn draw_style_popup(
         PopupLayout::MosaicEffects { rect, items } => {
             let local_pop =
                 PhysicalRect::new(rect.x - mb.x, rect.y - mb.y, rect.width, rect.height);
-            surface.draw_soft_shadow(local_pop, radius, (3.0 * scale).round() as i32);
-            surface.fill_rounded_rect(local_pop, radius, TOOLBAR_BG);
+            surface.draw_material_panel(
+                local_pop,
+                radius,
+                (3.0 * scale).round() as i32,
+                TOOLBAR_BG,
+                scale,
+            );
             surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
             for (ef, gr) in items {
                 let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
@@ -1744,8 +1784,13 @@ fn draw_style_popup(
         } => {
             let local_pop =
                 PhysicalRect::new(rect.x - mb.x, rect.y - mb.y, rect.width, rect.height);
-            surface.draw_soft_shadow(local_pop, radius, (3.0 * scale).round() as i32);
-            surface.fill_rounded_rect(local_pop, radius, TOOLBAR_BG);
+            surface.draw_material_panel(
+                local_pop,
+                radius,
+                (3.0 * scale).round() as i32,
+                TOOLBAR_BG,
+                scale,
+            );
             surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
             draw_popover_caret(
                 surface,
@@ -2029,8 +2074,13 @@ pub(super) fn draw_active_shape_handles(
                 let bx = (lx.round() as i32 - bw / 2).clamp(8, (mb.width as i32 - bw - 8).max(8));
                 let by = (ly.round() as i32 - bh - (12.0 * scale).round() as i32).max(8);
                 let br = PhysicalRect::new(bx, by, bw as u32, bh as u32);
-                surface.draw_soft_shadow(br, 6.0 * scale, (2.0 * scale).round() as i32);
-                surface.fill_rounded_rect(br, 6.0 * scale, GLASS_BG);
+                surface.draw_material_panel(
+                    br,
+                    6.0 * scale,
+                    (2.0 * scale).round() as i32,
+                    GLASS_BG,
+                    scale,
+                );
                 surface.stroke_rounded_rect(br, 6.0 * scale, 1.0, GLASS_BORDER);
                 texts.push(TextRun {
                     x: br.x,

@@ -8,6 +8,7 @@
 //! - [`color_picker`]：PixPin 风格标注调色板浮窗（SV 方格、色相/透明度滑轨、吸管与格式输入）；
 //! - [`overlays`]：选区边框/手柄/尺寸胶囊、自动避让快捷键提示卡、像素放大镜与屏幕像素标尺。
 
+mod backdrop;
 mod color_picker;
 mod overlays;
 mod surface;

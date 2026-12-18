@@ -730,6 +730,8 @@ fn open_settings_window_inner(
         );
         let orig_proc = SetWindowLongPtrW(ed, GWLP_WNDPROC, inline_edit_proc as *const () as isize);
         SetWindowLongPtrW(ed, GWLP_USERDATA, orig_proc);
+        // 宿主切到分层透明叠加层后，系统 EDIT 的 GDI 像素需回写 Alpha 才不会被材质"透穿"。
+        crate::glass_host::install_opaque_child(ed);
         ed
     };
 
