@@ -7,7 +7,6 @@
 //!   以及屏蔽截屏属性（`WDA_EXCLUDEFROMCAPTURE` 透传至 `DKMaterial.BackdropHost`）。
 
 use std::mem::size_of;
-use std::sync::Mutex;
 
 use din_platform::{
     find_backdrop_host_hwnd, BlendPolicy, GlassFlags, GlassParams, MaterialBackend,
@@ -65,22 +64,43 @@ impl MaterialConfig {
 ///
 /// 之前用 `thread_local!` 存放，截图遮罩、翻译窗口等在其他线程创建的窗口读到的永远是默认值，
 /// 用户在设置里选的模式/主题/透明度对它们不生效，这里改为全进程共享。
-static ACTIVE_MATERIAL_CONFIG: Mutex<Option<MaterialConfig>> = Mutex::new(None);
+#[cfg(not(test))]
+static ACTIVE_MATERIAL_CONFIG: std::sync::Mutex<Option<MaterialConfig>> =
+    std::sync::Mutex::new(None);
+
+// 单元测试并行运行在多个线程里，测试内临时改配置不能串到别的测试，因此测试下仍按线程隔离。
+#[cfg(test)]
+thread_local! {
+    static TEST_MATERIAL_CONFIG: std::cell::Cell<MaterialConfig> =
+        std::cell::Cell::new(MaterialConfig::default());
+}
 
 /// 更新全局生效的材质配置（通常在启动加载配置或用户修改设置后调用）。
 pub fn set_active_config(cfg: MaterialConfig) {
-    let mut slot = ACTIVE_MATERIAL_CONFIG
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    *slot = Some(cfg);
+    #[cfg(not(test))]
+    {
+        let mut slot = ACTIVE_MATERIAL_CONFIG
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        *slot = Some(cfg);
+    }
+    #[cfg(test)]
+    TEST_MATERIAL_CONFIG.with(|slot| slot.set(cfg));
 }
 
 /// 读取当前全局生效的材质配置。
 pub fn active_config() -> MaterialConfig {
-    ACTIVE_MATERIAL_CONFIG
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .unwrap_or_default()
+    #[cfg(not(test))]
+    {
+        ACTIVE_MATERIAL_CONFIG
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .unwrap_or_default()
+    }
+    #[cfg(test)]
+    {
+        TEST_MATERIAL_CONFIG.with(|slot| slot.get())
+    }
 }
 
 /// 根据当前全局主题设置与窗口透明激活状态计算运行时调色板。
