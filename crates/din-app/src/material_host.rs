@@ -17,10 +17,11 @@ use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
 use crate::config::AppConfig;
 use crate::floating_ui::exclude_window_from_capture;
-use crate::glass_host::set_layered_host;
+use crate::glass_host::{set_glass_panel, PANEL_CORNER_DIP};
 use crate::theme::{ThemeMode, UiPalette};
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -139,7 +140,7 @@ impl WindowMaterial {
             hwnd,
             surface_kind: WindowSurfaceKind::Panel,
             role,
-            corner_radius_dip: 8.0,
+            corner_radius_dip: PANEL_CORNER_DIP,
             shadow_strength: 0.0,
             exclude_capture: false,
             translucent: false,
@@ -188,7 +189,7 @@ impl WindowMaterial {
         if !cfg.kind.is_enabled() {
             self.session.detach();
             if self.surface_kind == WindowSurfaceKind::Panel {
-                set_layered_host(self.hwnd, false);
+                set_glass_panel(self.hwnd, false);
                 extend_dwm_frame(self.hwnd, false);
             }
             self.translucent = false;
@@ -202,14 +203,8 @@ impl WindowMaterial {
         // 先解除旧会话避免切模式时残留上一后端状态。
         self.session.detach();
 
-        // DKMaterial 的伴生毛玻璃（DesktopAcrylic / PersistentAcrylic）与光学玻璃（LiquidGlass）
-        // 把材质画在一个 Z 序紧贴在宿主窗口**后面**的伴生窗口里。宿主必须是
-        // `WS_EX_LAYERED` 透明叠加层，客户区的逐像素 Alpha 才会被 DWM 采用；
-        // 否则宿主整块不透明地盖在材质上，用户只能看到纯色面板（见集成指南 1.3）。
-        // 必须在 attach 之前切换样式，伴生窗口才会按正确的 Z 序与透明属性建立。
         if self.surface_kind == WindowSurfaceKind::Panel {
             extend_dwm_frame(self.hwnd, false);
-            set_layered_host(self.hwnd, uses_companion_host(effective_kind));
         }
 
         let attach_ok = self
@@ -232,9 +227,11 @@ impl WindowMaterial {
 
         match self.surface_kind {
             WindowSurfaceKind::Panel => {
-                // 以引擎实际落地的后端为准：降级到 DWM 系统背景（Mica）或 Accent 时，
-                // 由 DKMaterial 自己扩展/清理客户区 DWM 边框，宿主不能再是分层窗口；
-                // 只有伴生窗口后端才需要分层透明叠加。
+                // DKMaterial 的伴生毛玻璃 / 光学玻璃画在 Z 序紧贴宿主**后面**的伴生窗口里，
+                // 并按宿主整个窗口矩形铺设。宿主必须变成"窗口矩形即可见区域"的逐像素透明
+                // 叠加层（自绘标题栏，`UpdateLayeredWindow` 提交），材质才会从面板背后透出来。
+                // 以引擎实际落地的后端为准：降级到 DWM 系统背景（Mica）或 Accent 时由
+                // DKMaterial 自己处理 DWM 边框，宿主保持标准窗口。
                 let actual = res.map(|r| r.actual);
                 let companion = active
                     && (effective_kind == MaterialKind::AlphaTransparency
@@ -246,7 +243,7 @@ impl WindowMaterial {
                                     | MaterialBackend::AlphaSurface
                             )
                         ));
-                set_layered_host(self.hwnd, companion);
+                set_glass_panel(self.hwnd, companion);
             }
             WindowSurfaceKind::FloatingPopup => {
                 if active && self.exclude_capture {
@@ -261,6 +258,11 @@ impl WindowMaterial {
 
     /// 响应宿主窗口尺寸或 DPI 变更，同步伴生玻璃几何与位置。
     pub fn on_resize(&mut self, width_px: u32, height_px: u32, dpi: f32) {
+        if self.surface_kind == WindowSurfaceKind::Panel {
+            // 最大化后面板贴边显示，玻璃也不留圆角。
+            let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
+            self.set_corner_radius_dip(if zoomed { 0.0 } else { PANEL_CORNER_DIP });
+        }
         if self.session.is_attached() && width_px > 0 && height_px > 0 {
             self.session.resize(width_px, height_px, dpi);
             self.session.sync();
@@ -398,17 +400,6 @@ impl WindowMaterial {
             blend_policy,
         }
     }
-}
-
-/// 该材质模式是否走 DKMaterial 的伴生窗口（宿主需透明叠加在其上方）。
-fn uses_companion_host(kind: MaterialKind) -> bool {
-    matches!(
-        kind,
-        MaterialKind::DesktopAcrylic
-            | MaterialKind::PersistentAcrylic
-            | MaterialKind::LiquidGlass
-            | MaterialKind::AlphaTransparency
-    )
 }
 
 fn set_immersive_dark_mode(hwnd: HWND, dark: bool) {

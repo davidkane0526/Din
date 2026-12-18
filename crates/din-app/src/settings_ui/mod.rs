@@ -45,9 +45,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, HTCLIENT, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN,
     SW_HIDE, SW_SHOW, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_TIMER, WM_USER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT, WM_SIZE, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use crate::canvas::COLOR_PALETTE;
@@ -1314,6 +1314,21 @@ unsafe extern "system" fn settings_wnd_proc(
                 }
             });
             let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_PRINTCLIENT => {
+            // 透明材质模式下面板由 glass_host 合成上屏，这里把内容画进它给的离屏 DC。
+            let hdc = HDC(wparam.0 as _);
+            SETTINGS_WIN.with(|slot| match slot.try_borrow_mut() {
+                Ok(mut st) => {
+                    if let Some(st) = st.as_mut() {
+                        render_settings(st, hdc);
+                    }
+                }
+                Err(_) => {
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            });
             LRESULT(0)
         }
         WM_MOUSEMOVE => {

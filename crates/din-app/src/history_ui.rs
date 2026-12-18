@@ -11,8 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetSystemMetrics, RegisterClassW,
     SetForegroundWindow, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, MINMAXINFO, SM_CXSCREEN,
     SM_CYSCREEN, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SIZE,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use crate::floating_ui::{
@@ -754,6 +754,21 @@ unsafe extern "system" fn history_wnd_proc(
                 }
             });
             let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_PRINTCLIENT => {
+            // 透明材质模式下面板由 glass_host 合成上屏，这里把内容画进它给的离屏 DC。
+            let hdc = HDC(wparam.0 as _);
+            HISTORY_WIN.with(|slot| match slot.try_borrow_mut() {
+                Ok(mut st) => {
+                    if let Some(st) = st.as_mut() {
+                        render_history(st, hdc);
+                    }
+                }
+                Err(_) => {
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            });
             LRESULT(0)
         }
         WM_MOUSEMOVE => {

@@ -31,8 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, RegisterClassW,
     SetForegroundWindow, ShowWindow, SystemParametersInfoW, CS_HREDRAW, CS_VREDRAW, SM_CXSCREEN,
     SM_CYSCREEN, SPI_GETWORKAREA, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CLOSE,
-    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
-    WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_PRINTCLIENT,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::floating_ui::{
@@ -625,6 +625,22 @@ unsafe extern "system" fn card_wnd_proc(
                 }
             });
             let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_PRINTCLIENT => {
+            // 透明材质模式下窗口由 glass_host 合成上屏，这里把内容画进它给的离屏 DC。
+            let hdc = HDC(wparam.0 as _);
+            ACTIVE_CARD.with(|slot| match slot.try_borrow_mut() {
+                Ok(mut slot) => {
+                    if let Some(st) = slot.as_mut() {
+                        blit_stage(st, hdc);
+                        render_bar(st, hdc);
+                    }
+                }
+                Err(_) => {
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            });
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
