@@ -544,6 +544,25 @@ fn invoke(hit: (usize, Option<usize>)) {
     }
 }
 
+/// 界面快照脚本用：像用户点了某一项那样关闭菜单并执行命令（走和真实点击一样的路径）。
+pub fn debug_invoke_command(cmd: usize) -> bool {
+    let target = MENU.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        st.closing = true;
+        Some((st.hwnd, st.owner))
+    });
+    if let Some((hwnd, owner)) = target {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+            let _ = PostMessageW(owner, WM_COMMAND, WPARAM(cmd), LPARAM(0));
+        }
+        true
+    } else {
+        false
+    }
+}
+
 unsafe extern "system" fn menu_wnd_proc(
     hwnd: HWND,
     msg: u32,

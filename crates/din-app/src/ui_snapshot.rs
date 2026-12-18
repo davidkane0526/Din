@@ -130,3 +130,65 @@ pub fn dump(hwnd: HWND, width: i32, height: i32, bgra: &[u8], premultiplied: boo
         let _ = writer.write_image_data(&rgb);
     }
 }
+
+/// 抓一张真实屏幕（含分层窗口），用来核对窗口是不是真的出现在屏幕上、在不在最前面。
+pub fn dump_screen(name: &str) {
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+        SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    let Some(dir) = dir() else {
+        return;
+    };
+    unsafe {
+        let w = GetSystemMetrics(SM_CXSCREEN);
+        let h = GetSystemMetrics(SM_CYSCREEN);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(screen);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let Ok(bmp) = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(mem);
+            ReleaseDC(None, screen);
+            return;
+        };
+        let old = SelectObject(mem, bmp);
+        let _ = BitBlt(mem, 0, 0, w, h, screen, 0, 0, SRCCOPY | CAPTUREBLT);
+        let len = (w * h * 4) as usize;
+        let data = std::slice::from_raw_parts(bits as *const u8, len);
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        for i in 0..(w * h) as usize {
+            rgb[i * 3] = data[i * 4 + 2];
+            rgb[i * 3 + 1] = data[i * 4 + 1];
+            rgb[i * 3 + 2] = data[i * 4];
+        }
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        let path = dir.join(format!("{name}__screen.png"));
+        if let Ok(file) = std::fs::File::create(&path) {
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            if let Ok(mut writer) = enc.write_header() {
+                let _ = writer.write_image_data(&rgb);
+            }
+        }
+    }
+}

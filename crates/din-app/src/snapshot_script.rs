@@ -38,6 +38,9 @@ pub fn start(hwnd: HWND) {
 enum Step {
     Theme(&'static str),
     OpenSettings,
+    TrayMenuQuiet,
+    TrayInvokeSettings,
+    ScreenGrab(&'static str),
     SettingsTab(usize, i32),
     SettingsDropdown(usize),
     CloseSettings,
@@ -64,7 +67,14 @@ fn steps() -> Vec<Step> {
     let mut v = Vec::new();
     for theme in ["light", "dark"] {
         v.push(Step::Theme(theme));
-        v.push(Step::OpenSettings);
+        if theme == "light" {
+            // 第一次打开走真实路径：托盘菜单 → 点「设置」，再抓真实屏幕核对窗口确实出现在最前面。
+            v.push(Step::TrayMenuQuiet);
+            v.push(Step::TrayInvokeSettings);
+            v.push(Step::ScreenGrab("light_first_open"));
+        } else {
+            v.push(Step::OpenSettings);
+        }
         for tab in 0..crate::settings_ui::debug_tab_count() {
             v.push(Step::SettingsTab(tab, 0));
             v.push(Step::SettingsTab(tab, 640));
@@ -211,29 +221,23 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             set_scene("");
             crate::settings_ui::debug_close();
         }
+        Step::TrayMenuQuiet => {
+            set_scene("");
+            show_demo_tray(hwnd);
+        }
+        Step::TrayInvokeSettings => {
+            set_scene(&format!("{t}_settings_t0_a"));
+            let ok = crate::tray_menu::debug_invoke_command(CMD_SETTINGS);
+            tracing::info!(ok, "snapshot: invoked settings from tray menu");
+        }
+        Step::ScreenGrab(name) => {
+            set_scene("");
+            log_settings_window_state(name);
+            crate::ui_snapshot::dump_screen(name);
+        }
         Step::TrayMenu => {
             set_scene(&format!("{t}_tray"));
-            unsafe {
-                let _ = SetCursorPos(900, 600);
-            }
-            let colors = vec![
-                "#3A6EE8".to_string(),
-                "#F08CB4".to_string(),
-                "#22C55E".into(),
-            ];
-            crate::tray_menu::show(
-                hwnd,
-                &TrayMenuState {
-                    capture_hotkey: "F1",
-                    screen_draw_hotkey: Some("Ctrl+Shift+D"),
-                    screen_draw_active: false,
-                    pin_hotkey: Some("F3"),
-                    toggle_pins_hotkey: None,
-                    pins_hidden: false,
-                    recent_colors: &colors,
-                    available_update: None,
-                },
-            );
+            show_demo_tray(hwnd);
         }
         Step::Toast => {
             set_scene(&format!("{t}_toast"));
@@ -343,4 +347,65 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
     unsafe {
         SetTimer(hwnd, TIMER_UI_SNAPSHOT, STEP_MS, None);
     }
+}
+
+fn show_demo_tray(hwnd: HWND) {
+    unsafe {
+        let _ = SetCursorPos(900, 600);
+    }
+    let colors = vec![
+        "#3A6EE8".to_string(),
+        "#F08CB4".to_string(),
+        "#22C55E".into(),
+    ];
+    crate::tray_menu::show(
+        hwnd,
+        &TrayMenuState {
+            capture_hotkey: "F1",
+            screen_draw_hotkey: Some("Ctrl+Shift+D"),
+            screen_draw_active: false,
+            pin_hotkey: Some("F3"),
+            toggle_pins_hotkey: None,
+            pins_hidden: false,
+            recent_colors: &colors,
+            available_update: None,
+        },
+    );
+}
+
+/// 记下设置窗口此刻的真实状态：是否可见、是否前台、分层样式、位置。
+fn log_settings_window_state(name: &str) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, GWL_EXSTYLE,
+    };
+    let all = din_windows();
+    for (h, class) in &all {
+        unsafe {
+            let mut rc = RECT::default();
+            let _ = GetWindowRect(*h, &mut rc);
+            tracing::info!(
+                scene = name,
+                class = class.as_str(),
+                visible = IsWindowVisible(*h).as_bool(),
+                iconic = IsIconic(*h).as_bool(),
+                foreground = GetForegroundWindow() == *h,
+                exstyle = format!("{:#x}", GetWindowLongPtrW(*h, GWL_EXSTYLE)),
+                rect = format!(
+                    "{},{} {}x{}",
+                    rc.left,
+                    rc.top,
+                    rc.right - rc.left,
+                    rc.bottom - rc.top
+                ),
+                "snapshot: window state"
+            );
+        }
+    }
+    let fg = unsafe { GetForegroundWindow() };
+    tracing::info!(
+        scene = name,
+        fg = format!("{:?}", fg.0),
+        "snapshot: foreground window"
+    );
 }
