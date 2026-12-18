@@ -1,4 +1,4 @@
-﻿﻿# 同步 Release 与构建产物至 CNB (https://cnb.cool/din.cnb/Din)
+﻿# 同步 Release 与构建产物至 CNB (https://cnb.cool/din.cnb/Din)
 # 依赖环境变量：CNB_TOKEN（需具备仓库代码与 Release 读写权限）
 param(
     [Parameter(Mandatory = $true)]
