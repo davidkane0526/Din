@@ -154,6 +154,93 @@ pub struct AppConfig {
     pub material_blur: u32,
     /// 前景蒙版不透明度百分比（15..=95）。
     pub material_opacity: u32,
+    /// 浅色主题下的材质色调（`auto` / `slate` / `graphite` / `indigo` / `teal` / `amber` / `rose`）。
+    pub material_tint: String,
+    /// 深色主题下的材质模式；以上 `material_*` 是浅色主题的那一套。
+    pub dark_material_kind: String,
+    pub dark_material_blur: u32,
+    pub dark_material_opacity: u32,
+    pub dark_material_tint: String,
+}
+
+/// 材质色调预设的合法取值。
+pub const MATERIAL_TINT_KEYS: [&str; 7] = [
+    "auto", "slate", "graphite", "indigo", "teal", "amber", "rose",
+];
+
+const MATERIAL_KIND_KEYS: [&str; 8] = [
+    "solid",
+    "mica",
+    "mica_alt",
+    "desktop_acrylic",
+    "persistent_acrylic",
+    "liquid_glass",
+    "aero",
+    "alpha",
+];
+
+/// 某一主题（浅色或深色）下的一整套材质参数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaterialSet<'a> {
+    pub kind: &'a str,
+    pub blur: u32,
+    pub opacity: u32,
+    pub tint: &'a str,
+}
+
+impl AppConfig {
+    /// 取浅色（`dark = false`）或深色主题的材质参数。
+    pub fn material_set(&self, dark: bool) -> MaterialSet<'_> {
+        if dark {
+            MaterialSet {
+                kind: &self.dark_material_kind,
+                blur: self.dark_material_blur,
+                opacity: self.dark_material_opacity,
+                tint: &self.dark_material_tint,
+            }
+        } else {
+            MaterialSet {
+                kind: &self.material_kind,
+                blur: self.material_blur,
+                opacity: self.material_opacity,
+                tint: &self.material_tint,
+            }
+        }
+    }
+
+    pub fn set_material_kind(&mut self, dark: bool, kind: &str) {
+        if dark {
+            self.dark_material_kind = kind.to_string();
+        } else {
+            self.material_kind = kind.to_string();
+        }
+    }
+
+    pub fn set_material_blur(&mut self, dark: bool, blur: u32) {
+        let v = blur.clamp(0, 100);
+        if dark {
+            self.dark_material_blur = v;
+        } else {
+            self.material_blur = v;
+        }
+    }
+
+    pub fn set_material_opacity(&mut self, dark: bool, opacity: u32) {
+        let v = opacity.clamp(15, 95);
+        if dark {
+            self.dark_material_opacity = v;
+        } else {
+            self.material_opacity = v;
+        }
+    }
+
+    pub fn set_material_tint(&mut self, dark: bool, tint: &str) {
+        if dark {
+            self.dark_material_tint = tint.to_string();
+        } else {
+            self.material_tint = tint.to_string();
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -172,6 +259,11 @@ impl Default for AppConfig {
             theme_mode: "light".into(),
             material_blur: 28,
             material_opacity: 68,
+            material_tint: "auto".into(),
+            dark_material_kind: "desktop_acrylic".into(),
+            dark_material_blur: 28,
+            dark_material_opacity: 68,
+            dark_material_tint: "auto".into(),
             ocr_engine: "local".into(),
             ocr_fallback_windows: true,
             local_ocr_bridge: String::new(),
@@ -502,6 +594,26 @@ impl AppConfig {
         out.push_str(&format!("material_blur = {}\n", self.material_blur));
         out.push_str(&format!("material_opacity = {}\n", self.material_opacity));
         out.push_str(&format!(
+            "material_tint = \"{}\"\n",
+            escape_toml(&self.material_tint)
+        ));
+        out.push_str(&format!(
+            "dark_material_kind = \"{}\"\n",
+            escape_toml(&self.dark_material_kind)
+        ));
+        out.push_str(&format!(
+            "dark_material_blur = {}\n",
+            self.dark_material_blur
+        ));
+        out.push_str(&format!(
+            "dark_material_opacity = {}\n",
+            self.dark_material_opacity
+        ));
+        out.push_str(&format!(
+            "dark_material_tint = \"{}\"\n",
+            escape_toml(&self.dark_material_tint)
+        ));
+        out.push_str(&format!(
             "hotkey_capture = \"{}\"\n",
             escape_toml(&self.hotkey_capture)
         ));
@@ -624,6 +736,8 @@ impl AppConfig {
 
     pub fn from_toml_str(src: &str) -> Self {
         let mut cfg = Self::default();
+        // 旧版配置只有一套材质参数：没写深色那套时沿用浅色的设置。
+        let mut dark_seen = [false; 4];
         for raw in src.lines() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -686,18 +800,40 @@ impl AppConfig {
                 }
                 "material_kind" => {
                     let s = unescape_toml(val);
-                    if matches!(
-                        s.as_str(),
-                        "solid"
-                            | "mica"
-                            | "mica_alt"
-                            | "desktop_acrylic"
-                            | "persistent_acrylic"
-                            | "liquid_glass"
-                            | "aero"
-                            | "alpha"
-                    ) {
+                    if MATERIAL_KIND_KEYS.contains(&s.as_str()) {
                         cfg.material_kind = s;
+                    }
+                }
+                "dark_material_kind" => {
+                    let s = unescape_toml(val);
+                    if MATERIAL_KIND_KEYS.contains(&s.as_str()) {
+                        cfg.dark_material_kind = s;
+                        dark_seen[0] = true;
+                    }
+                }
+                "material_tint" => {
+                    let s = unescape_toml(val);
+                    if MATERIAL_TINT_KEYS.contains(&s.as_str()) {
+                        cfg.material_tint = s;
+                    }
+                }
+                "dark_material_tint" => {
+                    let s = unescape_toml(val);
+                    if MATERIAL_TINT_KEYS.contains(&s.as_str()) {
+                        cfg.dark_material_tint = s;
+                        dark_seen[3] = true;
+                    }
+                }
+                "dark_material_blur" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_blur = n.clamp(0, 100);
+                        dark_seen[1] = true;
+                    }
+                }
+                "dark_material_opacity" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_opacity = n.clamp(15, 95);
+                        dark_seen[2] = true;
                     }
                 }
                 "theme_mode" => {
@@ -961,6 +1097,18 @@ impl AppConfig {
         }
         cfg.hotkey_capture_extra =
             normalize_extra_capture_hotkeys(&cfg.hotkey_capture, cfg.hotkey_capture_extra);
+        if !dark_seen[0] {
+            cfg.dark_material_kind = cfg.material_kind.clone();
+        }
+        if !dark_seen[1] {
+            cfg.dark_material_blur = cfg.material_blur;
+        }
+        if !dark_seen[2] {
+            cfg.dark_material_opacity = cfg.material_opacity;
+        }
+        if !dark_seen[3] {
+            cfg.dark_material_tint = cfg.material_tint.clone();
+        }
         cfg
     }
 }
@@ -1406,6 +1554,11 @@ mod tests {
             theme_mode: "dark".into(),
             material_blur: 48,
             material_opacity: 55,
+            material_tint: "teal".into(),
+            dark_material_kind: "liquid_glass".into(),
+            dark_material_blur: 72,
+            dark_material_opacity: 82,
+            dark_material_tint: "indigo".into(),
             ocr_engine: "ai".into(),
             ocr_fallback_windows: false,
             local_ocr_bridge: r"C:\Tools\ocr_bridge.exe".into(),
@@ -1568,5 +1721,25 @@ mod tests {
         assert_eq!(parsed.theme_mode, "light");
         assert_eq!(parsed.material_blur, 100);
         assert_eq!(parsed.material_opacity, 15);
+    }
+
+    #[test]
+    fn legacy_material_config_copies_light_set_to_dark() {
+        let parsed = AppConfig::from_toml_str(
+            "material_kind = \"mica\"\nmaterial_blur = 48\nmaterial_opacity = 55\nmaterial_tint = \"rose\"\n",
+        );
+        assert_eq!(parsed.dark_material_kind, "mica");
+        assert_eq!(parsed.dark_material_blur, 48);
+        assert_eq!(parsed.dark_material_opacity, 55);
+        assert_eq!(parsed.dark_material_tint, "rose");
+
+        let split = AppConfig::from_toml_str(
+            "material_kind = \"mica\"\ndark_material_kind = \"aero\"\ndark_material_tint = \"bogus\"\n",
+        );
+        assert_eq!(split.material_kind, "mica");
+        assert_eq!(split.dark_material_kind, "aero");
+        assert_eq!(split.dark_material_tint, "auto");
+        assert_eq!(split.material_set(true).kind, "aero");
+        assert_eq!(split.material_set(false).kind, "mica");
     }
 }

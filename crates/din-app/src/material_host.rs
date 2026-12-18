@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 use crate::config::AppConfig;
 use crate::floating_ui::exclude_window_from_capture;
 use crate::glass_host::{set_glass_panel, PANEL_CORNER_DIP};
-use crate::theme::{ThemeMode, UiPalette};
+use crate::theme::{MaterialTint, ThemeMode, UiPalette};
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
 
@@ -33,6 +33,7 @@ pub struct MaterialConfig {
     pub theme_mode: ThemeMode,
     pub blur: u32,
     pub opacity: u32,
+    pub tint: MaterialTint,
 }
 
 impl Default for MaterialConfig {
@@ -42,17 +43,22 @@ impl Default for MaterialConfig {
             theme_mode: ThemeMode::Light,
             blur: 28,
             opacity: 68,
+            tint: MaterialTint::Auto,
         }
     }
 }
 
 impl MaterialConfig {
+    /// 按当前（解析后的）深浅主题，从配置里取对应那一套材质参数。
     pub fn from_app_config(cfg: &AppConfig) -> Self {
+        let theme_mode = ThemeMode::from_key(&cfg.theme_mode);
+        let set = cfg.material_set(theme_mode.resolve_dark());
         Self {
-            kind: MaterialKind::from_key(&cfg.material_kind),
-            theme_mode: ThemeMode::from_key(&cfg.theme_mode),
-            blur: cfg.material_blur.clamp(0, 100),
-            opacity: cfg.material_opacity.clamp(15, 95),
+            kind: MaterialKind::from_key(set.kind),
+            theme_mode,
+            blur: set.blur.clamp(0, 100),
+            opacity: set.opacity.clamp(15, 95),
+            tint: MaterialTint::from_key(set.tint),
         }
     }
 
@@ -108,7 +114,12 @@ pub fn active_config() -> MaterialConfig {
 /// 根据当前全局主题设置与窗口透明激活状态计算运行时调色板。
 pub fn active_palette(translucent: bool) -> UiPalette {
     let cfg = active_config();
-    UiPalette::resolve(cfg.is_dark(), translucent, cfg.opacity)
+    let dark = cfg.is_dark();
+    let palette = UiPalette::resolve(dark, translucent, cfg.opacity);
+    match cfg.tint.panel_tint(dark) {
+        Some(tint) if translucent => palette.with_tint(tint),
+        _ => palette,
+    }
 }
 
 /// 宿主窗口材质接入形态。
@@ -362,16 +373,22 @@ impl WindowMaterial {
         effective_kind: MaterialKind,
         is_dark: bool,
     ) -> GlassParams {
-        let rgb = if is_dark { 0x001C_2029 } else { 0x00F4_F7FA };
+        let rgb = cfg.tint.glass_rgb(is_dark);
         let op = cfg.opacity as f32;
+        // 选了色调时稍微加重染色，否则在高模糊下几乎看不出来。
+        let tint_boost = if cfg.tint == MaterialTint::Auto {
+            0.0
+        } else {
+            6.0
+        };
         let (tint, overlay, blend_policy) = match self.surface_kind {
             WindowSurfaceKind::Panel => (
-                (op * 0.22).clamp(6.0, 28.0),
+                (op * 0.22).clamp(6.0, 28.0) + tint_boost,
                 (op * 0.40).clamp(10.0, 50.0),
                 BlendPolicy::MultiLayerHost,
             ),
             WindowSurfaceKind::FloatingPopup => (
-                (op * 0.16).clamp(4.0, 20.0),
+                (op * 0.16).clamp(4.0, 20.0) + tint_boost,
                 (op * 0.20).clamp(6.0, 28.0),
                 BlendPolicy::SingleLayerHost,
             ),
@@ -435,10 +452,12 @@ mod tests {
     #[test]
     fn material_config_reads_app_config_and_clamps() {
         let app = AppConfig {
-            material_kind: "liquid_glass".into(),
+            material_kind: "mica".into(),
             theme_mode: "dark".into(),
-            material_blur: 200,
-            material_opacity: 5,
+            dark_material_kind: "liquid_glass".into(),
+            dark_material_blur: 200,
+            dark_material_opacity: 5,
+            dark_material_tint: "teal".into(),
             ..AppConfig::default()
         };
 
@@ -447,7 +466,15 @@ mod tests {
         assert_eq!(mc.theme_mode, ThemeMode::Dark);
         assert_eq!(mc.blur, 100);
         assert_eq!(mc.opacity, 15);
+        assert_eq!(mc.tint, MaterialTint::Teal);
         assert!(mc.is_dark());
+
+        let light = MaterialConfig::from_app_config(&AppConfig {
+            theme_mode: "light".into(),
+            ..app
+        });
+        assert_eq!(light.kind, MaterialKind::Mica);
+        assert_eq!(light.tint, MaterialTint::Auto);
     }
 
     #[test]

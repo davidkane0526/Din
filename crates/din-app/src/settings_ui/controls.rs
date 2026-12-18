@@ -22,9 +22,9 @@ use super::{
     ControlId, DropdownId, HitItem, InputId, NoticeKind, AI_PROTOCOL_OPTIONS,
     ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS,
     FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, MATERIAL_BLUR_OPTIONS,
-    MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS,
-    PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS,
-    UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_TINT_OPTIONS, OCR_OPTIONS,
+    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS,
+    THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 输入框行右侧可选附属控件（目前仅用于 API Key 明文显示/隐藏切换）。
@@ -614,13 +614,26 @@ pub(super) fn draw_overlay_layer(
     };
     let cfg = snap.config;
     let (labels, selected_idx): (Vec<&str>, usize) = match dd_id {
-        DropdownId::MaterialKind => (
-            MATERIAL_KIND_OPTIONS.iter().map(|(_, l)| *l).collect(),
-            MATERIAL_KIND_OPTIONS
-                .iter()
-                .position(|(k, _)| *k == cfg.material_kind)
-                .unwrap_or(0),
-        ),
+        DropdownId::MaterialKind(dark) => {
+            let cur = cfg.material_set(dark).kind;
+            (
+                MATERIAL_KIND_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_KIND_OPTIONS
+                    .iter()
+                    .position(|(k, _)| *k == cur)
+                    .unwrap_or(0),
+            )
+        }
+        DropdownId::MaterialTint(dark) => {
+            let cur = cfg.material_set(dark).tint;
+            (
+                MATERIAL_TINT_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_TINT_OPTIONS
+                    .iter()
+                    .position(|(k, _)| *k == cur)
+                    .unwrap_or(0),
+            )
+        }
         DropdownId::ThemeMode => (
             THEME_MODE_OPTIONS.iter().map(|(_, l)| *l).collect(),
             THEME_MODE_OPTIONS
@@ -628,20 +641,26 @@ pub(super) fn draw_overlay_layer(
                 .position(|(k, _)| *k == cfg.theme_mode)
                 .unwrap_or(0),
         ),
-        DropdownId::MaterialBlur => (
-            MATERIAL_BLUR_OPTIONS.iter().map(|(_, l)| *l).collect(),
-            MATERIAL_BLUR_OPTIONS
-                .iter()
-                .position(|(v, _)| *v == cfg.material_blur)
-                .unwrap_or(1),
-        ),
-        DropdownId::MaterialOpacity => (
-            MATERIAL_OPACITY_OPTIONS.iter().map(|(_, l)| *l).collect(),
-            MATERIAL_OPACITY_OPTIONS
-                .iter()
-                .position(|(v, _)| *v == cfg.material_opacity)
-                .unwrap_or(2),
-        ),
+        DropdownId::MaterialBlur(dark) => {
+            let cur = cfg.material_set(dark).blur;
+            (
+                MATERIAL_BLUR_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_BLUR_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(3),
+            )
+        }
+        DropdownId::MaterialOpacity(dark) => {
+            let cur = cfg.material_set(dark).opacity;
+            (
+                MATERIAL_OPACITY_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_OPACITY_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(4),
+            )
+        }
         DropdownId::FloatingDockLayout => (
             FLOATING_DOCK_LAYOUT_OPTIONS
                 .iter()
@@ -746,7 +765,7 @@ pub(super) fn draw_overlay_layer(
     };
 
     let pad = (6.0 * s).round() as i32;
-    let row_h = (34.0 * s).round() as i32;
+    let row_h = (30.0 * s).round() as i32;
     let pop_h = pad * 2 + row_h * labels.len() as i32;
     let pop_y = if anchor.bottom() + 4 + pop_h <= snap.height - 8 {
         anchor.bottom() + 4
@@ -773,10 +792,25 @@ pub(super) fn draw_overlay_layer(
         } else if is_hov {
             overlay_surface.fill_rounded_rect(opt_rect, 6.0 * s, p.hover);
         }
+        // 色调选项前画一个色点，方便直观挑选。
+        let mut text_x = opt_rect.x + (10.0 * s).round() as i32;
+        if let DropdownId::MaterialTint(dark) = dd_id {
+            if let Some((key, _)) = MATERIAL_TINT_OPTIONS.get(i) {
+                let rgb = crate::theme::MaterialTint::from_key(key).glass_rgb(dark);
+                let c = Rgba::new((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 0xFF);
+                let r = 5.5 * s;
+                let cx = text_x as f32 + r;
+                let cy = opt_rect.y as f32 + row_h as f32 * 0.5;
+                let ring = if is_sel { WHITE } else { p.control_border };
+                overlay_surface.fill_circle(cx, cy, r + 1.0, ring);
+                overlay_surface.fill_circle(cx, cy, r, c);
+                text_x += (r * 2.0 + 8.0 * s).round() as i32;
+            }
+        }
         overlay_texts.push(TextRun {
-            x: opt_rect.x + (10.0 * s).round() as i32,
+            x: text_x,
             y: opt_rect.y,
-            width: (opt_rect.width as i32 - (20.0 * s).round() as i32).max(20),
+            width: (opt_rect.right() - text_x - (10.0 * s).round() as i32).max(20),
             height: row_h,
             text: (*label).into(),
             style: if is_sel {

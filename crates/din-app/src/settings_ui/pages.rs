@@ -22,7 +22,7 @@ use crate::floating_ui::{
 };
 use crate::icons::draw_app_icon;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
-use crate::theme::{ACCENT, DANGER};
+use crate::theme::{MaterialTint, ACCENT, DANGER};
 use crate::updater::CURRENT_VERSION;
 
 use super::controls::{draw_mini_checkerboard, InputAccessory, PageCtx, PathAction, PathKind};
@@ -30,9 +30,10 @@ use super::{
     ActiveHotkeys, ControlId, DropdownId, HitItem, HotkeyTarget, InputId, PathField, SettingsTab,
     AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
     ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
-    MATERIAL_BLUR_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, OCR_OPTIONS,
-    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS,
-    THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    MATERIAL_BLUR_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_TINT_OPTIONS,
+    OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
+    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
+    WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -170,11 +171,11 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
 
     cy += card_h + (24.0 * s).round() as i32;
 
-    // 卡片 2：外观与材质（DKMaterial）
-    ctx.draw_section_title(cy, "外观与材质 (DKMaterial)");
+    // 卡片 2：外观（主题 + 材质引擎状态）
+    ctx.draw_section_title(cy, "外观");
     cy += (42.0 * s).round() as i32;
 
-    let card2_h = pt.card_pad_y * 2 + pt.row_h * 5;
+    let card2_h = pt.card_pad_y * 2 + pt.row_h * 2;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card2_h as u32),
@@ -182,63 +183,12 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         &ctx.palette,
     );
     let mut ry2 = cy + pt.card_pad_y;
-
-    let mat_label = MATERIAL_KIND_OPTIONS
-        .iter()
-        .find(|(k, _)| *k == cfg.material_kind)
-        .map(|(_, l)| *l)
-        .unwrap_or(MATERIAL_KIND_OPTIONS[0].1);
-    ctx.dropdown_row(
-        ry2,
-        "窗口与浮层背景材质",
-        mat_label,
-        DropdownId::MaterialKind,
-        true,
-    );
-    ry2 += pt.row_h;
-
     let theme_label = THEME_MODE_OPTIONS
         .iter()
         .find(|(k, _)| *k == cfg.theme_mode)
         .map(|(_, l)| *l)
         .unwrap_or(THEME_MODE_OPTIONS[0].1);
-    ctx.dropdown_row(
-        ry2,
-        "深浅主题外观",
-        theme_label,
-        DropdownId::ThemeMode,
-        true,
-    );
-    ry2 += pt.row_h;
-
-    let blur_custom = format!("自定义 ({})", cfg.material_blur);
-    let blur_label = MATERIAL_BLUR_OPTIONS
-        .iter()
-        .find(|(v, _)| *v == cfg.material_blur)
-        .map(|(_, l)| *l)
-        .unwrap_or(blur_custom.as_str());
-    ctx.dropdown_row(
-        ry2,
-        "毛玻璃模糊半径",
-        blur_label,
-        DropdownId::MaterialBlur,
-        true,
-    );
-    ry2 += pt.row_h;
-
-    let op_custom = format!("{}%", cfg.material_opacity);
-    let op_label = MATERIAL_OPACITY_OPTIONS
-        .iter()
-        .find(|(v, _)| *v == cfg.material_opacity)
-        .map(|(_, l)| *l)
-        .unwrap_or(op_custom.as_str());
-    ctx.dropdown_row(
-        ry2,
-        "前景蒙版浓度",
-        op_label,
-        DropdownId::MaterialOpacity,
-        true,
-    );
+    ctx.dropdown_row(ry2, "主题", theme_label, DropdownId::ThemeMode, true);
     ry2 += pt.row_h;
 
     let ix = ctx.inner_x();
@@ -264,8 +214,108 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         align: TextAlign::LeftEllipsis,
         color: ctx.palette.text_muted,
     });
+    cy += card2_h + (24.0 * s).round() as i32;
 
-    cy + card2_h
+    // 卡片 3 / 4：浅色、深色主题各一套材质
+    let active_dark = crate::material_host::active_config().is_dark();
+    cy = render_material_set_card(ctx, cfg, false, active_dark, cy);
+    cy += (24.0 * s).round() as i32;
+    render_material_set_card(ctx, cfg, true, active_dark, cy)
+}
+
+/// 某一主题的材质卡片：背景材质、色调、模糊强度、蒙版浓度。返回卡片底边。
+fn render_material_set_card(
+    ctx: &mut PageCtx<'_, '_>,
+    cfg: &AppConfig,
+    dark: bool,
+    active_dark: bool,
+    mut cy: i32,
+) -> i32 {
+    let pt = ctx.pt;
+    let s = ctx.scale();
+    let set = cfg.material_set(dark);
+    let title = match (dark, dark == active_dark) {
+        (false, true) => "浅色主题材质 · 正在使用",
+        (false, false) => "浅色主题材质",
+        (true, true) => "深色主题材质 · 正在使用",
+        (true, false) => "深色主题材质",
+    };
+    ctx.draw_section_title(cy, title);
+    cy += (42.0 * s).round() as i32;
+
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 4;
+    draw_panel_card_themed(
+        ctx.surface,
+        PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
+        pt,
+        &ctx.palette,
+    );
+    let mut ry = cy + pt.card_pad_y;
+
+    let kind_label = MATERIAL_KIND_OPTIONS
+        .iter()
+        .find(|(k, _)| *k == set.kind)
+        .map(|(_, l)| *l)
+        .unwrap_or(MATERIAL_KIND_OPTIONS[0].1);
+    ctx.dropdown_row(
+        ry,
+        "背景材质",
+        kind_label,
+        DropdownId::MaterialKind(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let tint_label = MATERIAL_TINT_OPTIONS
+        .iter()
+        .find(|(k, _)| *k == set.tint)
+        .map(|(_, l)| *l)
+        .unwrap_or(MATERIAL_TINT_OPTIONS[0].1);
+    ctx.dropdown_row(ry, "色调", tint_label, DropdownId::MaterialTint(dark), true);
+    // 在"色调"文字后画一个当前色调的小色点。
+    {
+        let rgb = MaterialTint::from_key(set.tint).glass_rgb(dark);
+        let color = din_core::Rgba::new((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 0xFF);
+        let lw = measure_text_width("色调", TextStyle::UiBody, s);
+        let r = 6.0 * s;
+        let cx = ctx.inner_x() as f32 + lw + 10.0 * s + r;
+        let cyc = ry as f32 + pt.row_h as f32 * 0.5;
+        ctx.surface
+            .fill_circle(cx, cyc, r + 1.0, ctx.palette.control_border);
+        ctx.surface.fill_circle(cx, cyc, r, color);
+    }
+    ry += pt.row_h;
+
+    let blur_custom = format!("自定义 ({})", set.blur);
+    let blur_label = MATERIAL_BLUR_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.blur)
+        .map(|(_, l)| *l)
+        .unwrap_or(blur_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "模糊强度",
+        blur_label,
+        DropdownId::MaterialBlur(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let op_custom = format!("{}%", set.opacity);
+    let op_label = MATERIAL_OPACITY_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.opacity)
+        .map(|(_, l)| *l)
+        .unwrap_or(op_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "蒙版浓度",
+        op_label,
+        DropdownId::MaterialOpacity(dark),
+        false,
+    );
+
+    cy + card_h
 }
 
 fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) -> i32 {

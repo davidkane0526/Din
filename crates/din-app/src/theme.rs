@@ -36,6 +36,62 @@ impl ThemeMode {
     }
 }
 
+/// 材质色调预设：决定毛玻璃底色，并给半透明面板的背景混入同一色相。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MaterialTint {
+    #[default]
+    Auto,
+    Slate,
+    Graphite,
+    Indigo,
+    Teal,
+    Amber,
+    Rose,
+}
+
+impl MaterialTint {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "slate" => Self::Slate,
+            "graphite" => Self::Graphite,
+            "indigo" => Self::Indigo,
+            "teal" => Self::Teal,
+            "amber" => Self::Amber,
+            "rose" => Self::Rose,
+            _ => Self::Auto,
+        }
+    }
+
+    /// 传给 `DKMaterial` 的玻璃底色（`0x00RRGGBB`）。
+    pub const fn glass_rgb(self, dark: bool) -> u32 {
+        match (self, dark) {
+            (Self::Auto, false) => 0x00F4_F7FA,
+            (Self::Auto, true) => 0x001C_2029,
+            (Self::Slate, false) => 0x00EA_EFF5,
+            (Self::Slate, true) => 0x001E_293B,
+            (Self::Graphite, false) => 0x00E6_E7EA,
+            (Self::Graphite, true) => 0x0012_1418,
+            (Self::Indigo, false) => 0x00E7_EBFB,
+            (Self::Indigo, true) => 0x0022_2A52,
+            (Self::Teal, false) => 0x00E3_F3F1,
+            (Self::Teal, true) => 0x0013_3A3E,
+            (Self::Amber, false) => 0x00FB_F1DF,
+            (Self::Amber, true) => 0x0045_331A,
+            (Self::Rose, false) => 0x00FA_E8EE,
+            (Self::Rose, true) => 0x0044_202E,
+        }
+    }
+
+    /// 面板背景要混入的色调；`Auto` 不混色。
+    pub fn panel_tint(self, dark: bool) -> Option<Rgba> {
+        if self == Self::Auto {
+            return None;
+        }
+        let v = self.glass_rgb(dark);
+        Some(Rgba::new((v >> 16) as u8, (v >> 8) as u8, v as u8, 0xFF))
+    }
+}
+
 /// 窗口与悬浮栏共享的运行时动态调色板（兼顾浅色/深色与纯色/毛玻璃透明合成）。
 #[derive(Debug, Clone, Copy)]
 pub struct UiPalette {
@@ -90,6 +146,23 @@ const fn rgba_to_colorref(c: Rgba) -> u32 {
 }
 
 impl UiPalette {
+    /// 给半透明面板的各层背景混入材质色调（保持原有透明度）。
+    pub fn with_tint(mut self, tint: Rgba) -> Self {
+        let t = if self.is_dark { 0.55 } else { 0.45 };
+        let mix = |c: Rgba| {
+            let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+            Rgba::new(m(c.r, tint.r), m(c.g, tint.g), m(c.b, tint.b), c.a)
+        };
+        self.canvas_bg = mix(self.canvas_bg);
+        self.sidebar_bg = mix(self.sidebar_bg);
+        self.header_bg = mix(self.header_bg);
+        self.card_bg = mix(self.card_bg);
+        self.card_elevated_bg = mix(self.card_elevated_bg);
+        self.toolbar_bg = mix(self.toolbar_bg);
+        self.dropdown_bg = mix(self.dropdown_bg);
+        self
+    }
+
     pub fn resolve(is_dark: bool, translucent: bool, opacity_pct: u32) -> Self {
         if !translucent {
             if !is_dark {

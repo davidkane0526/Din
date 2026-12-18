@@ -54,7 +54,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
     SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA, MSG, WM_COMMAND, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_USER, WNDCLASSW,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const TIMER_IDLE_MAINTENANCE: usize = 0x4101;
@@ -255,7 +256,12 @@ impl AppController {
         let material_changed = self.config.material_kind != next.material_kind
             || self.config.theme_mode != next.theme_mode
             || self.config.material_blur != next.material_blur
-            || self.config.material_opacity != next.material_opacity;
+            || self.config.material_opacity != next.material_opacity
+            || self.config.material_tint != next.material_tint
+            || self.config.dark_material_kind != next.dark_material_kind
+            || self.config.dark_material_blur != next.dark_material_blur
+            || self.config.dark_material_opacity != next.dark_material_opacity
+            || self.config.dark_material_tint != next.dark_material_tint;
         let expected_history_dir = AppConfig::app_data_dir().join("history");
         if self.history.root() != expected_history_dir {
             self.history = HistoryStore::open(expected_history_dir);
@@ -271,14 +277,7 @@ impl AppController {
             material_host::set_active_config(material_host::MaterialConfig::from_app_config(
                 &self.config,
             ));
-            settings_ui::refresh_material_if_open();
-            history_ui::refresh_material_if_open();
-            translate_ui::refresh_material_if_open();
-            record_result::refresh_material_if_open();
-            screen_draw::refresh_material_if_open();
-            stitch_ui::refresh_material_if_open();
-            record_ui::refresh_material_if_open();
-            toast::refresh_material_if_open();
+            refresh_all_materials();
         }
         if dock_layout_changed {
             screen_draw::set_dock_orientation_str(&self.config.floating_dock_layout);
@@ -756,6 +755,18 @@ fn run_app() -> Result<(), PlatformError> {
     Ok(())
 }
 
+/// 材质或深浅主题变化后，让所有已打开的窗口重新挂载材质并重绘。
+fn refresh_all_materials() {
+    settings_ui::refresh_material_if_open();
+    history_ui::refresh_material_if_open();
+    translate_ui::refresh_material_if_open();
+    record_result::refresh_material_if_open();
+    screen_draw::refresh_material_if_open();
+    stitch_ui::refresh_material_if_open();
+    record_ui::refresh_material_if_open();
+    toast::refresh_material_if_open();
+}
+
 unsafe extern "system" fn controller_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -792,6 +803,18 @@ unsafe extern "system" fn controller_wnd_proc(
         WM_CAPTURE_DONE => {
             controller.borrow_mut().complete_capture();
             LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            // 主题设为"跟随系统"时，系统切换深浅色后换用对应那一套材质。
+            let next = controller
+                .try_borrow()
+                .ok()
+                .map(|c| material_host::MaterialConfig::from_app_config(&c.config));
+            if let Some(next) = next.filter(|n| *n != material_host::active_config()) {
+                material_host::set_active_config(next);
+                refresh_all_materials();
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         pin::WM_PIN_ANNOTATE => {
             if lparam.0 != 0 {

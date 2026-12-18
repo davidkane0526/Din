@@ -237,6 +237,7 @@ mod tests {
             theme_mode: ThemeMode::Light,
             blur,
             opacity,
+            tint: crate::theme::MaterialTint::Auto,
         }
     }
 

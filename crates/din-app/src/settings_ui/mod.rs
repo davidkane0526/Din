@@ -116,14 +116,25 @@ pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] = [
     ("horizontal", "横向工具栏（单排紧凑）"),
 ];
 
-pub(super) const MATERIAL_KIND_OPTIONS: [(&str, &str); 7] = [
+pub(super) const MATERIAL_KIND_OPTIONS: [(&str, &str); 8] = [
     ("desktop_acrylic", "桌面亚克力（推荐）"),
     ("mica", "Mica 云母 (Win11)"),
     ("mica_alt", "Mica Alt 深层云母 (Win11)"),
-    ("persistent_acrylic", "持久亚克力"),
+    ("persistent_acrylic", "持久亚克力（失焦不变灰）"),
     ("liquid_glass", "光学液态玻璃"),
     ("aero", "Aero 毛玻璃"),
+    ("alpha", "透明混合（不模糊）"),
     ("solid", "纯色（关闭材质）"),
+];
+
+pub(super) const MATERIAL_TINT_OPTIONS: [(&str, &str); 7] = [
+    ("auto", "中性（默认）"),
+    ("slate", "冷灰"),
+    ("graphite", "石墨"),
+    ("indigo", "靛蓝"),
+    ("teal", "青绿"),
+    ("amber", "琥珀"),
+    ("rose", "玫瑰"),
 ];
 
 pub(super) const THEME_MODE_OPTIONS: [(&str, &str); 3] = [
@@ -132,18 +143,26 @@ pub(super) const THEME_MODE_OPTIONS: [(&str, &str); 3] = [
     ("system", "跟随系统"),
 ];
 
-pub(super) const MATERIAL_BLUR_OPTIONS: [(u32, &str); 4] = [
+pub(super) const MATERIAL_BLUR_OPTIONS: [(u32, &str); 8] = [
+    (6, "极轻 (6)"),
     (12, "柔和 (12)"),
+    (20, "适中 (20)"),
     (28, "标准 (28 · 推荐)"),
-    (48, "浓郁 (48)"),
+    (40, "较强 (40)"),
+    (56, "浓郁 (56)"),
     (72, "极致 (72)"),
+    (96, "最大 (96)"),
 ];
 
-pub(super) const MATERIAL_OPACITY_OPTIONS: [(u32, &str); 4] = [
+pub(super) const MATERIAL_OPACITY_OPTIONS: [(u32, &str); 8] = [
+    (25, "25%（几乎全透）"),
     (35, "35%（通透）"),
+    (45, "45%（清透）"),
     (55, "55%（轻雾）"),
     (68, "68%（均衡 · 推荐）"),
+    (75, "75%（稳重）"),
     (82, "82%（高对比）"),
+    (90, "90%（接近纯色）"),
 ];
 
 pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] = [
@@ -257,10 +276,12 @@ impl SettingsTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DropdownId {
-    MaterialKind,
     ThemeMode,
-    MaterialBlur,
-    MaterialOpacity,
+    /// 背景材质；`true` 为深色主题那一套。
+    MaterialKind(bool),
+    MaterialTint(bool),
+    MaterialBlur(bool),
+    MaterialOpacity(bool),
     FloatingDockLayout,
     UpdateSource,
     HistoryLimit,
@@ -2167,13 +2188,32 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
     LRESULT(0)
 }
 
+/// 改了当前没在用的那套主题材质时，提示什么时候生效。
+fn material_toast(dark: bool) -> &'static str {
+    let active_dark = crate::material_host::active_config().is_dark();
+    if dark == active_dark {
+        "外观已实时更新"
+    } else if dark {
+        "已保存，切换到深色主题时生效"
+    } else {
+        "已保存，切换到浅色主题时生效"
+    }
+}
+
 fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) {
     match dd_id {
-        DropdownId::MaterialKind => {
+        DropdownId::MaterialKind(dark) => {
             if let Some(&(k, _)) = MATERIAL_KIND_OPTIONS.get(idx) {
-                st.config.material_kind = k.to_string();
+                st.config.set_material_kind(dark, k);
                 sync_settings_material(st);
-                persist_config(st, "窗口材质已实时更新", false);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialTint(dark) => {
+            if let Some(&(k, _)) = MATERIAL_TINT_OPTIONS.get(idx) {
+                st.config.set_material_tint(dark, k);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
             }
         }
         DropdownId::ThemeMode => {
@@ -2183,18 +2223,18 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
                 persist_config(st, "深浅外观已实时更新", false);
             }
         }
-        DropdownId::MaterialBlur => {
+        DropdownId::MaterialBlur(dark) => {
             if let Some(&(v, _)) = MATERIAL_BLUR_OPTIONS.get(idx) {
-                st.config.material_blur = v;
+                st.config.set_material_blur(dark, v);
                 sync_settings_material(st);
-                persist_config(st, "毛玻璃模糊半径已实时更新", false);
+                persist_config(st, material_toast(dark), false);
             }
         }
-        DropdownId::MaterialOpacity => {
+        DropdownId::MaterialOpacity(dark) => {
             if let Some(&(v, _)) = MATERIAL_OPACITY_OPTIONS.get(idx) {
-                st.config.material_opacity = v;
+                st.config.set_material_opacity(dark, v);
                 sync_settings_material(st);
-                persist_config(st, "蒙版浓度已实时更新", false);
+                persist_config(st, material_toast(dark), false);
             }
         }
         DropdownId::FloatingDockLayout => {
