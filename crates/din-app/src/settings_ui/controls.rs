@@ -560,7 +560,8 @@ pub(super) fn draw_overlay_layer(
     let p = &snap.palette;
 
     // 1. 吸顶分页条：整条盖住下方滚动内容，居中一组分段式标签。
-    overlay_surface.replace_rect(0, 0, snap.width.max(0), snap.header_h, p.header_bg);
+    // 与内容区同一底色，分页条区域和下面的内容看起来是一整块，滚动后才出现分隔线。
+    overlay_surface.replace_rect(0, 0, snap.width.max(0), snap.header_h, p.canvas_bg);
     if snap.scroll_y > 0 {
         overlay_surface.fill_rect(0, snap.header_h - 1, snap.width.max(0), 1, p.border);
     }

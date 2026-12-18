@@ -1011,7 +1011,7 @@ pub(super) fn settings_theme(scale: f32) -> PanelTheme {
     pt.row_h = (52.0 * s).round() as i32;
     pt.ctrl_radius = 6.0 * s;
     pt.btn_h = (32.0 * s).round() as i32;
-    pt.dropdown_w = (224.0 * s).round() as i32;
+    pt.dropdown_w = (256.0 * s).round() as i32;
     pt.dropdown_h = (32.0 * s).round() as i32;
     pt
 }

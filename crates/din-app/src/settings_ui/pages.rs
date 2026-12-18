@@ -788,58 +788,21 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
         && din_ocr::LocalOcrEngine::new(ocr_cfg.local.clone())
             .native_launch_spec()
             .is_some();
-    let pill_text = if is_native_direct {
-        "● 已就绪（内置直连模式）"
+    let status_text = if is_native_direct {
+        "已就绪 · 内置直连"
     } else if engine_ready {
-        "● 已就绪"
+        "已就绪"
     } else if cfg.ocr_fallback_windows {
-        "○ 待配置（回退 Windows OCR）"
+        "待配置 · 先用 Windows OCR"
     } else {
-        "○ 待配置"
+        "待配置"
     };
-    let pill_text_w = measure_text_width(pill_text, TextStyle::UiCaption, s).ceil() as i32;
-    let pill_w = (pill_text_w + (24.0 * s).round() as i32).max((96.0 * s).round() as i32);
-    let pill_h = (28.0 * s).round() as i32;
-    let pill_x = ctx.content_x + ctx.content_w - pt.card_pad_x - pill_w;
-    let pill_rc = PhysicalRect::new(
-        pill_x,
-        ry + (pt.row_h - pill_h) / 2,
-        pill_w as u32,
-        pill_h as u32,
+    ctx.status_row(
+        ry,
+        "当前引擎状态",
+        status_text,
+        engine_ready || is_native_direct,
     );
-    ctx.texts.push(TextRun {
-        x: ix,
-        y: ry,
-        width: (pill_x - ix - (12.0 * s).round() as i32).max(80),
-        height: pt.row_h,
-        text: "当前引擎状态".into(),
-        style: TextStyle::UiBody,
-        align: TextAlign::Left,
-        color: ctx.palette.text_primary,
-    });
-    ctx.surface.fill_rounded_rect(
-        pill_rc,
-        pill_h as f32 * 0.5,
-        if engine_ready {
-            ctx.palette.success_soft
-        } else {
-            ctx.palette.hover
-        },
-    );
-    ctx.texts.push(TextRun {
-        x: pill_rc.x,
-        y: pill_rc.y,
-        width: pill_w,
-        height: pill_h,
-        text: pill_text.into(),
-        style: TextStyle::UiCaption,
-        align: TextAlign::Center,
-        color: if engine_ready {
-            ctx.palette.success_text
-        } else {
-            ctx.palette.text_hint
-        },
-    });
     cy += card1_h;
 
     if !matches!(cfg.ocr_engine.as_str(), "local" | "pp_ocr" | "ai") {
@@ -1119,28 +1082,8 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
     let ix = ctx.inner_x();
 
     // 1. 全局快捷键自定义录制卡片
-    ctx.texts.push(TextRun {
-        x: ctx.content_x,
-        y: cy,
-        width: ctx.content_w,
-        height: (28.0 * s).round() as i32,
-        text: "全局快捷键".into(),
-        style: TextStyle::UiBodySemibold,
-        align: TextAlign::Left,
-        color: ctx.palette.text_primary,
-    });
-    cy += (26.0 * s).round() as i32;
-    ctx.texts.push(TextRun {
-        x: ctx.content_x,
-        y: cy,
-        width: ctx.content_w,
-        height: (20.0 * s).round() as i32,
-        text: "点击按键框录制，支持 F1~F24、PrintScreen、小键盘，可搭配 Ctrl / Alt / Shift".into(),
-        style: TextStyle::UiCaption,
-        align: TextAlign::Left,
-        color: ctx.palette.text_muted,
-    });
-    cy += (28.0 * s).round() as i32;
+    ctx.draw_section_title(cy, "全局快捷键");
+    cy += (42.0 * s).round() as i32;
 
     enum ShortcutRowKind {
         Hotkey {
@@ -1416,20 +1359,22 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
         }
         hky += pt.row_h;
     }
-    cy += hk_card_h + (22.0 * s).round() as i32;
-
-    // 2. 内置快捷键参考表
+    cy += hk_card_h + (6.0 * s).round() as i32;
     ctx.texts.push(TextRun {
-        x: ctx.content_x,
+        x: ctx.content_x + (4.0 * s).round() as i32,
         y: cy,
         width: ctx.content_w,
-        height: (28.0 * s).round() as i32,
-        text: "截图蒙层、矢量标注与贴图内置快捷键".into(),
-        style: TextStyle::UiBodySemibold,
+        height: (22.0 * s).round() as i32,
+        text: "点击按键框录制，支持 F1~F24、PrintScreen、小键盘，可搭配 Ctrl / Alt / Shift".into(),
+        style: TextStyle::UiCaption,
         align: TextAlign::Left,
-        color: ctx.palette.text_primary,
+        color: ctx.palette.text_muted,
     });
-    cy += (34.0 * s).round() as i32;
+    cy += (22.0 * s).round() as i32 + (12.0 * s).round() as i32;
+
+    // 2. 内置快捷键参考表
+    ctx.draw_section_title(cy, "截图、标注与贴图内置快捷键");
+    cy += (42.0 * s).round() as i32;
 
     let items: [(&str, &str); 14] = [
         (
