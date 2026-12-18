@@ -30,14 +30,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetCursorPos, GetWindowLongW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
-    RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongW, SetWindowPos,
-    TrackPopupMenu, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOPMOST,
-    IDC_ARROW, IDC_CROSS, IDC_IBEAM, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, ULW_ALPHA, WM_CHAR, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongW, GetWindowRect,
+    KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SetCursor, SetTimer, SetWindowLongW,
+    SetWindowPos, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOPMOST,
+    IDC_ARROW, IDC_CROSS, IDC_IBEAM, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    ULW_ALPHA, WM_CHAR, WM_COMMAND, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP,
     WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
@@ -48,6 +46,7 @@ use crate::floating_ui::{
 };
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::{FontSet, TextRun};
+use crate::tray_menu::PopupEntry;
 
 use self::render::{composite_dynamic_frame, render_static_layer};
 use self::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState};
@@ -63,6 +62,12 @@ static CONTROLLER_HWND: AtomicIsize = AtomicIsize::new(0);
 const TIMER_ANIM: usize = 0x5201;
 /// 工具栏提示气泡的悬停延迟（与 Windows 原生工具提示接近）。
 const TIMER_TIP: usize = 0x5202;
+/// 悬浮图标闲置变淡：鼠标移开后先等一会儿，再用短动画淡到半透明。
+const TIMER_FADE: usize = 0x5203;
+const FADE_DELAY_MS: u32 = 1_500;
+const FADE_STEP_MS: u32 = 16;
+const FADE_IDLE_ALPHA: f32 = 0.45;
+const FADE_STEP: f32 = 0.06;
 const TIP_DELAY_MS: u32 = 420;
 const ANIM_INTERVAL_MS: u32 = 16;
 const DRAG_THRESHOLD_PX: i32 = 5;
@@ -70,6 +75,8 @@ const DRAG_THRESHOLD_PX: i32 = 5;
 const DOCK_CMD_TOGGLE_EXPAND: usize = 1;
 const DOCK_CMD_TOGGLE_ORIENTATION: usize = 2;
 const DOCK_CMD_HIDE_DOCK: usize = 3;
+/// 形状菜单的命令号：基数 + 形状序号。
+const SHAPE_CMD_BASE: usize = 0x5100;
 
 struct CanvasLayerBuffer {
     mem_dc: HDC,
@@ -165,6 +172,10 @@ struct ScreenDrawSession {
     drag_win_origin: POINT,
     started_at: Instant,
     last_caret_visible: bool,
+    /// 收起图标的整体不透明度（1.0 = 正常，闲置时淡到 [`FADE_IDLE_ALPHA`]）。
+    fade: f32,
+    /// 正在逐帧变淡（而不是还在等闲置计时）。
+    fading: bool,
 }
 
 impl ScreenDrawSession {
@@ -270,6 +281,16 @@ impl ScreenDrawSession {
             &mut self.bar_bgra,
             &mut self.bar_texts,
         );
+        if self.expanded {
+            self.fade = 1.0;
+            self.fading = false;
+        } else if self.fade < 0.999 {
+            // 预乘 Alpha：四个通道一起乘，整个图标均匀变淡。
+            let k = (self.fade.clamp(0.0, 1.0) * 256.0) as u32;
+            for b in self.bar_bgra.iter_mut() {
+                *b = ((*b as u32 * k) >> 8) as u8;
+            }
+        }
         present_layered_premultiplied(
             self.toolbar_hwnd,
             pos,
@@ -435,11 +456,14 @@ pub fn show_floating_dock() {
         drag_win_origin: POINT::default(),
         started_at: Instant::now(),
         last_caret_visible: false,
+        fade: 1.0,
+        fading: false,
     };
 
     ACTIVE_SESSION.with(|slot| {
         *slot.borrow_mut() = Some(session);
     });
+    schedule_dock_fade(toolbar_hwnd);
     info!("floating screen draw dock shown");
 }
 
@@ -792,6 +816,74 @@ fn collapse_dock() {
             }
         });
         sync_anim_timer();
+        schedule_dock_fade(bar_hwnd);
+    }
+}
+
+/// 鼠标离开收起图标后，过 [`FADE_DELAY_MS`] 开始变淡。
+fn schedule_dock_fade(hwnd: HWND) {
+    ACTIVE_SESSION.with(|slot| {
+        if let Some(st) = slot.borrow_mut().as_mut() {
+            st.fading = false;
+        }
+    });
+    unsafe {
+        SetTimer(hwnd, TIMER_FADE, FADE_DELAY_MS, None);
+    }
+}
+
+/// 鼠标回到图标上：立即恢复不透明。
+fn wake_dock_from_fade(hwnd: HWND) {
+    let redraw = ACTIVE_SESSION.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        st.fading = false;
+        (st.fade < 0.999).then(|| {
+            st.fade = 1.0;
+            st.redraw_toolbar();
+        })
+    });
+    unsafe {
+        let _ = KillTimer(hwnd, TIMER_FADE);
+    }
+    let _ = redraw;
+}
+
+fn on_fade_timer(hwnd: HWND) {
+    let mut cur = POINT::default();
+    let mut rc = RECT::default();
+    let over = unsafe {
+        let _ = GetCursorPos(&mut cur);
+        let _ = GetWindowRect(hwnd, &mut rc);
+        cur.x >= rc.left && cur.x < rc.right && cur.y >= rc.top && cur.y < rc.bottom
+    };
+    let keep_running = ACTIVE_SESSION.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return false;
+        };
+        if st.expanded || st.dragging_header || over {
+            st.fading = false;
+            if st.fade < 0.999 {
+                st.fade = 1.0;
+                st.redraw_toolbar();
+            }
+            return false;
+        }
+        if !st.fading {
+            st.fading = true;
+            unsafe {
+                SetTimer(hwnd, TIMER_FADE, FADE_STEP_MS, None);
+            }
+        }
+        st.fade = (st.fade - FADE_STEP).max(FADE_IDLE_ALPHA);
+        st.redraw_toolbar();
+        st.fade > FADE_IDLE_ALPHA
+    });
+    if !keep_running {
+        unsafe {
+            let _ = KillTimer(hwnd, TIMER_FADE);
+        }
     }
 }
 
@@ -1086,61 +1178,54 @@ fn show_shape_picker_menu(hwnd: HWND) {
             .map(|s| s.state.shape_kind)
             .unwrap_or(DrawShapeKind::Line)
     });
-    let cmd = unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        for (idx, &kind) in DrawShapeKind::ALL.iter().enumerate() {
-            let text: Vec<u16> = format!("{}\0", kind.label()).encode_utf16().collect();
-            let flags = if kind == current_kind {
-                MF_STRING | MF_CHECKED
-            } else {
-                MF_STRING | MF_UNCHECKED
-            };
-            let _ = AppendMenuW(menu, flags, idx + 1, PCWSTR(text.as_ptr()));
-        }
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(hwnd);
-        let picked = TrackPopupMenu(
-            menu,
-            TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
-            pt.x,
-            pt.y,
-            0,
-            hwnd,
-            None,
-        );
-        let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        picked.0 as usize
-    };
+    let entries = DrawShapeKind::ALL
+        .iter()
+        .enumerate()
+        .map(|(idx, &kind)| PopupEntry::Item {
+            cmd: SHAPE_CMD_BASE + idx,
+            label: kind.label().to_string(),
+            checked: kind == current_kind,
+        })
+        .collect();
+    let _ = crate::tray_menu::show_popup(hwnd, entries);
+}
 
-    if let Some(&kind) = cmd.checked_sub(1).and_then(|i| DrawShapeKind::ALL.get(i)) {
-        let sync = ACTIVE_SESSION.with(|slot| {
-            let mut guard = slot.borrow_mut();
-            let st = guard.as_mut()?;
-            let prev_ct = st.state.click_through;
-            st.state.select_shape_kind(kind);
-            st.present_canvas();
-            st.redraw_toolbar();
-            let ct_changed = prev_ct != st.state.click_through;
-            let canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd)?;
-            Some((
-                canvas_hwnd,
-                st.toolbar_hwnd,
-                st.state.click_through,
-                ct_changed,
-            ))
-        });
-        if let Some((canvas_hwnd, toolbar_hwnd, click_through, ct_changed)) = sync {
-            if ct_changed {
-                sync_canvas_click_through(canvas_hwnd, toolbar_hwnd, click_through);
-            } else {
-                ensure_topmost_order(canvas_hwnd, toolbar_hwnd);
-            }
-            sync_anim_timer();
+fn apply_shape_pick(kind: DrawShapeKind) {
+    let sync = ACTIVE_SESSION.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        let prev_ct = st.state.click_through;
+        st.state.select_shape_kind(kind);
+        st.present_canvas();
+        st.redraw_toolbar();
+        let ct_changed = prev_ct != st.state.click_through;
+        let canvas_hwnd = st.canvas.as_ref().map(|c| c.hwnd)?;
+        Some((
+            canvas_hwnd,
+            st.toolbar_hwnd,
+            st.state.click_through,
+            ct_changed,
+        ))
+    });
+    if let Some((canvas_hwnd, toolbar_hwnd, click_through, ct_changed)) = sync {
+        if ct_changed {
+            sync_canvas_click_through(canvas_hwnd, toolbar_hwnd, click_through);
+        } else {
+            ensure_topmost_order(canvas_hwnd, toolbar_hwnd);
         }
+        sync_anim_timer();
+    }
+}
+
+/// 界面快照脚本用：在悬浮画笔图标上弹出右键菜单。
+pub fn debug_show_dock_menu() -> bool {
+    let hwnd = ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().map(|s| s.toolbar_hwnd));
+    match hwnd {
+        Some(h) => {
+            show_dock_context_menu(h);
+            true
+        }
+        None => false,
     }
 }
 
@@ -1151,62 +1236,39 @@ fn show_dock_context_menu(hwnd: HWND) {
             .map(|s| (s.expanded, s.orientation))
             .unwrap_or((false, DockOrientation::Vertical))
     });
-    let cmd = unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        let toggle_text: Vec<u16> = if expanded {
-            "收起为悬浮图标\0"
-        } else {
-            "展开画笔面板\0"
-        }
-        .encode_utf16()
-        .collect();
-        let orient_text: Vec<u16> = match orientation {
-            DockOrientation::Vertical => "切换为横向工具栏\0",
-            DockOrientation::Horizontal => "切换为竖向工具坞\0",
-        }
-        .encode_utf16()
-        .collect();
-        let hide_text: Vec<u16> = "隐藏桌面悬浮图标\0".encode_utf16().collect();
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            DOCK_CMD_TOGGLE_EXPAND,
-            PCWSTR(toggle_text.as_ptr()),
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            DOCK_CMD_TOGGLE_ORIENTATION,
-            PCWSTR(orient_text.as_ptr()),
-        );
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            DOCK_CMD_HIDE_DOCK,
-            PCWSTR(hide_text.as_ptr()),
-        );
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(hwnd);
-        let picked = TrackPopupMenu(
-            menu,
-            TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
-            pt.x,
-            pt.y,
-            0,
-            hwnd,
-            None,
-        );
-        let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        picked.0 as usize
+    let item = |cmd: usize, label: &str| PopupEntry::Item {
+        cmd,
+        label: label.to_string(),
+        checked: false,
     };
+    let entries = vec![
+        item(
+            DOCK_CMD_TOGGLE_EXPAND,
+            if expanded {
+                "收起为悬浮图标"
+            } else {
+                "展开画笔面板"
+            },
+        ),
+        item(
+            DOCK_CMD_TOGGLE_ORIENTATION,
+            match orientation {
+                DockOrientation::Vertical => "切换为横向工具栏",
+                DockOrientation::Horizontal => "切换为竖向工具坞",
+            },
+        ),
+        PopupEntry::Separator,
+        item(DOCK_CMD_HIDE_DOCK, "隐藏桌面悬浮图标"),
+    ];
+    let _ = crate::tray_menu::show_popup(hwnd, entries);
+}
 
+/// 右键菜单选中某项后经 `WM_COMMAND` 回到工具栏窗口，在这里执行。
+fn handle_menu_command(cmd: usize) {
     match cmd {
         DOCK_CMD_TOGGLE_EXPAND => {
+            let expanded = ACTIVE_SESSION
+                .with(|slot| slot.borrow().as_ref().map(|s| s.expanded).unwrap_or(false));
             if expanded {
                 collapse_dock();
             } else {
@@ -1215,6 +1277,11 @@ fn show_dock_context_menu(hwnd: HWND) {
         }
         DOCK_CMD_TOGGLE_ORIENTATION => toggle_orientation(true),
         DOCK_CMD_HIDE_DOCK => hide_floating_dock(),
+        c if c >= SHAPE_CMD_BASE => {
+            if let Some(&kind) = DrawShapeKind::ALL.get(c - SHAPE_CMD_BASE) {
+                apply_shape_pick(kind);
+            }
+        }
         _ => {}
     }
 }
@@ -1492,6 +1559,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            wake_dock_from_fade(hwnd);
             let pt = mouse_point(lparam);
             let drag_move = ACTIVE_SESSION.with(|slot| {
                 let mut guard = slot.borrow_mut();
@@ -1554,6 +1622,11 @@ unsafe extern "system" fn toolbar_wnd_proc(
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
+            let collapsed =
+                ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|st| !st.expanded));
+            if collapsed {
+                schedule_dock_fade(hwnd);
+            }
             ACTIVE_SESSION.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     st.tracking_bar = false;
@@ -1648,8 +1721,16 @@ unsafe extern "system" fn toolbar_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_COMMAND => {
+            handle_menu_command(wparam.0 & 0xFFFF);
+            LRESULT(0)
+        }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
             enter_cursor_mode();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_FADE => {
+            on_fade_timer(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_TIP => {

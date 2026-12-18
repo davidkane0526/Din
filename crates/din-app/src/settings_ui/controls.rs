@@ -535,6 +535,8 @@ pub(super) struct OverlaySnapshot<'a> {
     pub width: i32,
     pub height: i32,
     pub header_h: i32,
+    pub content_x: i32,
+    pub content_w: i32,
     pub scale: f32,
     pub palette: UiPalette,
     pub tab: SettingsTab,
@@ -888,12 +890,16 @@ fn draw_tab_strip(
 ) {
     let s = snap.scale;
     let p = &snap.palette;
-    let tab_h = (32.0 * s).round() as i32;
+    let strip_h = super::settings_strip_h(s);
     let pad = (3.0 * s).round() as i32;
-    let gap = (2.0 * s).round() as i32;
+    let tab_h = strip_h - pad * 2;
+    // 标签之间留出空隙：选中项的描边和悬停项的底色不会贴在一起。
+    let gap = (6.0 * s).round() as i32;
     let icon = 16.0 * s;
     let icon_gap = (6.0 * s).round() as i32;
-    let max_w = snap.width - (24.0 * s).round() as i32;
+    // 分页条和下面的卡片同宽、左右对齐。
+    let strip_w = snap.content_w.max(1);
+    let inner_w = strip_w - pad * 2 - gap * (SettingsTab::ALL.len() as i32 - 1);
 
     let measure = |with_icons: bool, pad_x: i32| -> Vec<i32> {
         SettingsTab::ALL
@@ -909,28 +915,37 @@ fn draw_tab_strip(
             })
             .collect()
     };
-    let total = |ws: &[i32]| ws.iter().sum::<i32>() + gap * (ws.len() as i32 - 1) + pad * 2;
+    let min_pad = (8.0 * s).round() as i32;
     let mut with_icons = true;
-    let mut pad_x = (14.0 * s).round() as i32;
-    let mut widths = measure(true, pad_x);
-    if total(&widths) > max_w {
+    let mut widths = measure(true, min_pad);
+    if widths.iter().sum::<i32>() > inner_w {
         with_icons = false;
-        widths = measure(false, pad_x);
+        widths = measure(false, min_pad);
     }
-    if total(&widths) > max_w {
-        pad_x = (8.0 * s).round() as i32;
-        widths = measure(false, pad_x);
+    // 多出来的宽度平均分给每个标签，整条铺满内容列。
+    let natural: i32 = widths.iter().sum();
+    let n = widths.len() as i32;
+    let extra = (inner_w - natural).max(0);
+    for (i, w) in widths.iter_mut().enumerate() {
+        *w += extra / n + i32::from((i as i32) < extra % n);
     }
-    let strip_w = total(&widths);
-    let strip_h = tab_h + pad * 2;
+
     let strip = PhysicalRect::new(
-        (snap.width - strip_w) / 2,
-        (snap.header_h - strip_h) / 2,
-        strip_w.max(1) as u32,
+        snap.content_x,
+        super::settings_strip_gap(s),
+        strip_w as u32,
         strip_h as u32,
     );
     surface.fill_rounded_rect(strip, strip_h as f32 * 0.5, p.hover);
 
+    // 未选中的标签：深色下用接近正文的亮白，浅色下保持次要灰。
+    let idle = if p.is_dark {
+        let (a, b) = (p.text_muted, p.text_primary);
+        let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * 0.7).round() as u8;
+        Rgba::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), 0xFF)
+    } else {
+        p.text_muted
+    };
     let mut x = strip.x + pad;
     for (tab, tw) in SettingsTab::ALL.iter().copied().zip(widths) {
         let rect = PhysicalRect::new(x, strip.y + pad, tw as u32, tab_h as u32);
@@ -942,10 +957,27 @@ fn draw_tab_strip(
         } else if hovered {
             surface.fill_rounded_rect(rect, tab_h as f32 * 0.5, p.hover);
         }
-        let fg = if active { p.text_primary } else { p.text_muted };
-        let mut tx = rect.x + pad_x;
+        let fg = if active { p.text_primary } else { idle };
+        // 图标 + 文字作为一组在标签里居中。
+        let label_w = measure_text_width(
+            tab.label(),
+            if active {
+                TextStyle::UiBodySemibold
+            } else {
+                TextStyle::UiBody
+            },
+            s,
+        )
+        .ceil() as i32;
+        let group_w = label_w
+            + if with_icons {
+                icon.round() as i32 + icon_gap
+            } else {
+                0
+            };
+        let mut tx = rect.x + (tw - group_w) / 2;
         if with_icons {
-            let ic = if active { ACCENT } else { p.text_muted };
+            let ic = if active { ACCENT } else { idle };
             draw_tab_icon(
                 surface,
                 tab,
@@ -959,7 +991,9 @@ fn draw_tab_strip(
         texts.push(TextRun {
             x: tx,
             y: rect.y,
-            width: (rect.right() - tx - pad_x + (4.0 * s).round() as i32).max(10),
+            width: (label_w + (4.0 * s).round() as i32)
+                .min(rect.right() - tx)
+                .max(10),
             height: tab_h,
             text: tab.label().into(),
             style: if active {
@@ -972,7 +1006,7 @@ fn draw_tab_strip(
         });
         if tab == SettingsTab::About && snap.has_update_badge {
             let r = 3.5 * s;
-            let dcx = rect.right() as f32 - pad_x as f32 * 0.5;
+            let dcx = (tx + label_w) as f32 + 5.0 * s;
             let dcy = rect.y as f32 + 9.0 * s;
             surface.fill_circle(dcx, dcy, r, Rgba::new(0xEF, 0x44, 0x44, 0xFF));
         }

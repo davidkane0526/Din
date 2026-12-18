@@ -640,6 +640,27 @@ fn main() {
     }
 }
 
+/// 换版本后让资源管理器重新读一次图标：任务栏和固定的快捷方式会缓存旧的 exe 图标，
+/// 不刷新就会一直显示上一版的图标。每个版本只做一次。
+fn refresh_shell_icon_cache_once() {
+    let marker = AppConfig::app_data_dir().join("icon_cache_version");
+    let current = env!("CARGO_PKG_VERSION");
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(current) {
+        return;
+    }
+    std::thread::spawn(move || {
+        unsafe {
+            windows::Win32::UI::Shell::SHChangeNotify(
+                windows::Win32::UI::Shell::SHCNE_ASSOCCHANGED,
+                windows::Win32::UI::Shell::SHCNF_IDLIST,
+                None,
+                None,
+            );
+        }
+        let _ = std::fs::write(&marker, current);
+    });
+}
+
 fn run_app() -> Result<(), PlatformError> {
     let hinstance = unsafe { GetModuleHandleW(None)? };
     let class_name = w!("Din.ControllerWindow");
@@ -671,6 +692,7 @@ fn run_app() -> Result<(), PlatformError> {
     };
 
     let config = AppConfig::load();
+    refresh_shell_icon_cache_once();
     material_host::set_active_config(material_host::MaterialConfig::from_app_config(&config));
     pin::apply_pin_preferences(
         &config.pin_card_style,

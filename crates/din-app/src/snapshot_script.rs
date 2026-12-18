@@ -49,6 +49,8 @@ enum Step {
     Pill,
     Countdown,
     Dock,
+    DockMenu,
+    CloseMenu,
     DockExpanded,
     HideDock,
     History,
@@ -90,6 +92,8 @@ fn steps() -> Vec<Step> {
         v.push(Step::Countdown);
         v.push(Step::CloseAll);
         v.push(Step::Dock);
+        v.push(Step::DockMenu);
+        v.push(Step::CloseMenu);
         v.push(Step::DockExpanded);
         v.push(Step::HideDock);
         v.push(Step::History);
@@ -254,6 +258,15 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         Step::Dock => {
             set_scene(&format!("{t}_dock"));
             crate::screen_draw::show_floating_dock();
+        }
+        Step::DockMenu => {
+            set_scene(&format!("{t}_dock_menu"));
+            let ok = crate::screen_draw::debug_show_dock_menu();
+            tracing::info!(ok, "snapshot: dock context menu");
+        }
+        Step::CloseMenu => {
+            set_scene("");
+            crate::tray_menu::close();
         }
         Step::DockExpanded => {
             set_scene(&format!("{t}_dock_expanded"));

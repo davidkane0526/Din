@@ -212,11 +212,9 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     ctx.status_row(ry2, "材质引擎状态", &status_text, status_ok);
     cy += card2_h + (24.0 * s).round() as i32;
 
-    // 卡片 3 / 4：浅色、深色主题各一套材质
+    // 卡片 3：只显示当前主题那一套材质；切换主题后这里跟着换成另一套。
     let active_dark = crate::material_host::active_config().is_dark();
-    cy = render_material_set_card(ctx, cfg, false, active_dark, cy);
-    cy += (24.0 * s).round() as i32;
-    render_material_set_card(ctx, cfg, true, active_dark, cy)
+    render_material_set_card(ctx, cfg, active_dark, cy)
 }
 
 /// 某一主题的材质卡片：背景材质、色调、模糊强度、蒙版浓度。返回卡片底边。
@@ -224,17 +222,15 @@ fn render_material_set_card(
     ctx: &mut PageCtx<'_, '_>,
     cfg: &AppConfig,
     dark: bool,
-    active_dark: bool,
     mut cy: i32,
 ) -> i32 {
     let pt = ctx.pt;
     let s = ctx.scale();
     let set = cfg.material_set(dark);
-    let title = match (dark, dark == active_dark) {
-        (false, true) => "浅色主题材质 · 正在使用",
-        (false, false) => "浅色主题材质",
-        (true, true) => "深色主题材质 · 正在使用",
-        (true, false) => "深色主题材质",
+    let title = if dark {
+        "深色主题材质"
+    } else {
+        "浅色主题材质"
     };
     ctx.draw_section_title(cy, title);
     cy += (42.0 * s).round() as i32;

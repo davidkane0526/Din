@@ -1,5 +1,5 @@
 ﻿#ifndef AppVersion
-  #define AppVersion "0.6.9"
+  #define AppVersion "0.6.10"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\dist\din.exe"
@@ -33,6 +33,7 @@ WizardStyle=modern
 ShowLanguageDialog=auto
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\din.exe
+ChangesAssociations=yes
 UninstallDisplayName=Din {#AppVersion}
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}

@@ -823,7 +823,20 @@ fn bring_settings_to_front(hwnd: HWND) {
             // 前台锁定时（例如由全局热键唤起）先短暂置顶再取消，保证窗口至少出现在最上层。
             let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-            let _ = SetForegroundWindow(hwnd);
+            if !SetForegroundWindow(hwnd).as_bool() {
+                // 仍被拒绝：临时挂到当前前台线程的输入队列上再切，避免窗口出现在别的程序后面。
+                let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+                let fg_tid =
+                    windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, None);
+                let my_tid = windows::Win32::System::Threading::GetCurrentThreadId();
+                if fg_tid != 0 && fg_tid != my_tid {
+                    use windows::Win32::System::Threading::AttachThreadInput;
+                    let _ = AttachThreadInput(my_tid, fg_tid, true);
+                    let _ = BringWindowToTop(hwnd);
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = AttachThreadInput(my_tid, fg_tid, false);
+                }
+            }
         }
         let _ = InvalidateRect(hwnd, None, false);
         let _ = UpdateWindow(hwnd);
@@ -1018,7 +1031,17 @@ pub(super) fn settings_theme(scale: f32) -> PanelTheme {
 
 /// 顶部分页条的高度（DIP 换算后）。
 pub(super) fn settings_header_h(scale: f32) -> i32 {
-    (60.0 * scale).round() as i32
+    settings_strip_gap(scale) + settings_strip_h(scale)
+}
+
+/// 分页条上方、下方（到第一张卡片）的同一间距。
+pub(super) fn settings_strip_gap(scale: f32) -> i32 {
+    (14.0 * scale).round() as i32
+}
+
+/// 分页条整体高度（含内边距）。
+pub(super) fn settings_strip_h(scale: f32) -> i32 {
+    (38.0 * scale).round() as i32
 }
 
 /// 内容列：居中、最宽 680 DIP。
@@ -1075,7 +1098,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             surface.replace_rect(0, 0, w, h, palette.canvas_bg);
 
             // 2. 居中单列的可滚动内容
-            let start_y = header_h + (18.0 * s).round() as i32 - st.scroll_y;
+            let start_y = header_h + settings_strip_gap(s) - st.scroll_y;
             let view = TabView {
                 config: &st.config,
                 active_hotkeys: &st.active_hotkeys,
@@ -1168,6 +1191,8 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         width: w,
         height: h,
         header_h,
+        content_x,
+        content_w,
         scale: s,
         palette,
         tab: st.tab,

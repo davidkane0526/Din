@@ -246,9 +246,45 @@ fn layout_rows(entries: Vec<Entry>, s: f32) -> (Vec<Row>, i32, i32) {
 /// 弹出托盘菜单；自绘窗口创建失败时回退到系统原生菜单。
 pub fn show(owner: HWND, state: &TrayMenuState<'_>) {
     close();
-    if show_custom(owner, state).is_err() {
+    if show_custom(owner, build_entries(state), false).is_err() {
         TrayIcon::show_context_menu(owner, state);
     }
+}
+
+/// 通用右键菜单的一项。
+pub enum PopupEntry {
+    /// `checked` 为 true 时用强调色显示（表示当前选中）。
+    Item {
+        cmd: usize,
+        label: String,
+        checked: bool,
+    },
+    Separator,
+}
+
+/// 用托盘菜单同一套材质样式，在光标处弹出一个右键菜单。
+///
+/// 选中某项后向 `owner` 投递 `WM_COMMAND(cmd)`；点到外面或按 Esc 直接关闭。
+/// 返回 false 表示自绘菜单没能创建，调用方可以自行回退。
+pub fn show_popup(owner: HWND, entries: Vec<PopupEntry>) -> bool {
+    close();
+    let entries = entries
+        .into_iter()
+        .map(|e| match e {
+            PopupEntry::Item {
+                cmd,
+                label,
+                checked,
+            } => Entry::Item {
+                cmd,
+                label,
+                shortcut: None,
+                accent: checked,
+            },
+            PopupEntry::Separator => Entry::Separator,
+        })
+        .collect();
+    show_custom(owner, entries, true).is_ok()
 }
 
 /// 关闭当前打开的托盘菜单（如有）。
@@ -261,7 +297,7 @@ pub fn close() {
     }
 }
 
-fn show_custom(owner: HWND, state: &TrayMenuState<'_>) -> windows::core::Result<()> {
+fn show_custom(owner: HWND, entries: Vec<Entry>, below_cursor: bool) -> windows::core::Result<()> {
     let hinstance = unsafe { GetModuleHandleW(None)? };
     let wc = WNDCLASSW {
         lpfnWndProc: Some(menu_wnd_proc),
@@ -295,7 +331,7 @@ fn show_custom(owner: HWND, state: &TrayMenuState<'_>) -> windows::core::Result<
     };
     let _ = exclude_window_from_capture(hwnd);
     let scale = window_scale_factor(hwnd);
-    let (rows, width, height) = layout_rows(build_entries(state), scale);
+    let (rows, width, height) = layout_rows(entries, scale);
 
     // 默认在光标左上方弹出（与原生 TPM_LEFTALIGN | TPM_BOTTOMALIGN 一致），贴边时翻转。
     let work = unsafe {
@@ -319,8 +355,11 @@ fn show_custom(owner: HWND, state: &TrayMenuState<'_>) -> windows::core::Result<
     if x + width > work.right {
         x = pt.x - width;
     }
-    let mut y = pt.y - height;
-    if y < work.top {
+    // 托盘菜单在光标上方弹出；普通右键菜单在光标下方，放不下再翻上去。
+    let mut y = if below_cursor { pt.y } else { pt.y - height };
+    if below_cursor && y + height > work.bottom {
+        y = pt.y - height;
+    } else if !below_cursor && y < work.top {
         y = pt.y;
     }
     x = x.clamp(work.left, (work.right - width).max(work.left));
@@ -538,6 +577,9 @@ fn invoke(hit: (usize, Option<usize>)) {
     });
     if let Some((hwnd, owner, cmd)) = target {
         unsafe {
+            // 先把前台交给本进程的隐藏主窗口再关菜单：直接销毁菜单时前台会落回别的程序，
+            // 随后打开的设置窗拿不到前台、被压在后面，看起来像“第一次点没反应”。
+            let _ = SetForegroundWindow(owner);
             let _ = DestroyWindow(hwnd);
             let _ = PostMessageW(owner, WM_COMMAND, WPARAM(cmd), LPARAM(0));
         }
@@ -554,6 +596,9 @@ pub fn debug_invoke_command(cmd: usize) -> bool {
     });
     if let Some((hwnd, owner)) = target {
         unsafe {
+            // 先把前台交给本进程的隐藏主窗口再关菜单：直接销毁菜单时前台会落回别的程序，
+            // 随后打开的设置窗拿不到前台、被压在后面，看起来像“第一次点没反应”。
+            let _ = SetForegroundWindow(owner);
             let _ = DestroyWindow(hwnd);
             let _ = PostMessageW(owner, WM_COMMAND, WPARAM(cmd), LPARAM(0));
         }
