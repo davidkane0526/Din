@@ -52,6 +52,8 @@ pub enum ToolKind {
 pub enum ShapeKind {
     Rect,
     Ellipse,
+    Circle,
+    Line,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,6 +275,21 @@ pub enum Annotation {
 }
 
 impl Annotation {
+    /// 返回图元的主色（马赛克无前景色返回 `None`），用于简易颜色图层显隐过滤。
+    #[inline]
+    pub const fn color(&self) -> Option<Rgba> {
+        match self {
+            Self::Shape { color, .. }
+            | Self::Arrow { color, .. }
+            | Self::Polyline { color, .. }
+            | Self::Pen { color, .. }
+            | Self::Text { color, .. }
+            | Self::Step { color, .. }
+            | Self::Watermark { color, .. } => Some(*color),
+            Self::Mosaic { .. } => None,
+        }
+    }
+
     fn hit_test(&self, pt: PhysicalPoint, radius: f32) -> bool {
         let pad = radius.round().max(8.0) as i32;
         match self {
@@ -390,6 +407,8 @@ pub struct AnnotationCanvas {
     pub editing_watermark: bool,
     pub eraser_rect: Option<PhysicalRect>,
     pub palette: [Rgba; 6],
+    /// 按色板槽位记录简易颜色图层显隐状态（`true` 表示隐藏该颜色的全部标注，不删除）。
+    pub hidden_colors: [bool; 6],
     pub color: Rgba,
     pub thickness: f32,
     pub shape_kind: ShapeKind,
@@ -431,6 +450,7 @@ impl Default for AnnotationCanvas {
             editing_watermark: false,
             eraser_rect: None,
             palette: COLOR_PALETTE,
+            hidden_colors: [false; 6],
             color: DEFAULT_COLOR,
             thickness: 6.0,
             shape_kind: ShapeKind::Rect,
@@ -1210,7 +1230,31 @@ impl AnnotationCanvas {
         }
     }
 
+    /// 切换指定色板槽位颜色对应标注图层的显示/隐藏（不删除标注）。
+    pub fn toggle_color_layer(&mut self, idx: usize) {
+        if idx < self.hidden_colors.len() {
+            self.hidden_colors[idx] = !self.hidden_colors[idx];
+        }
+    }
+
+    /// 判断某条标注当前是否被简易颜色图层隐藏。
+    #[inline]
+    pub fn is_annotation_hidden(&self, item: &Annotation) -> bool {
+        let Some(c) = item.color() else {
+            return false;
+        };
+        self.palette
+            .iter()
+            .enumerate()
+            .any(|(i, &p)| self.hidden_colors[i] && p == c)
+    }
+
     pub fn set_color(&mut self, color: Rgba) {
+        for (i, &p) in self.palette.iter().enumerate() {
+            if p == color {
+                self.hidden_colors[i] = false;
+            }
+        }
         if self.active_tool == Some(ToolKind::Watermark) {
             self.watermark_color = color;
             self.ensure_watermark();
@@ -1479,15 +1523,25 @@ impl AnnotationCanvas {
         }
         match tool {
             ToolKind::Shape => {
-                self.draft = Some(Annotation::Shape {
-                    kind: self.shape_kind,
-                    rect: PhysicalRect::new(pt.x, pt.y, 1, 1),
-                    color: self.color,
-                    thickness: self.thickness,
-                    line_style: self.line_style,
-                    filled: self.shape_filled,
-                    corner_radius: self.shape_corner_radius as f32,
-                });
+                if self.shape_kind == ShapeKind::Line {
+                    self.draft = Some(Annotation::Polyline {
+                        points: vec![pt, pt],
+                        controls: vec![None],
+                        color: self.color,
+                        thickness: self.thickness,
+                        line_style: self.line_style,
+                    });
+                } else {
+                    self.draft = Some(Annotation::Shape {
+                        kind: self.shape_kind,
+                        rect: PhysicalRect::new(pt.x, pt.y, 1, 1),
+                        color: self.color,
+                        thickness: self.thickness,
+                        line_style: self.line_style,
+                        filled: self.shape_filled,
+                        corner_radius: self.shape_corner_radius as f32,
+                    });
+                }
             }
             ToolKind::Arrow => {
                 self.draft = Some(Annotation::Arrow {
@@ -1574,8 +1628,22 @@ impl AnnotationCanvas {
             return;
         };
         match draft {
-            Annotation::Shape { rect, .. } => {
-                *rect = PhysicalRect::from_points(anchor, pt);
+            Annotation::Shape { kind, rect, .. } => {
+                if *kind == ShapeKind::Circle {
+                    let dx = pt.x - anchor.x;
+                    let dy = pt.y - anchor.y;
+                    let side = dx.abs().max(dy.abs());
+                    let end = PhysicalPoint::new(
+                        anchor.x + if dx >= 0 { side } else { -side },
+                        anchor.y + if dy >= 0 { side } else { -side },
+                    );
+                    *rect = PhysicalRect::from_points(anchor, end);
+                } else {
+                    *rect = PhysicalRect::from_points(anchor, pt);
+                }
+            }
+            Annotation::Polyline { points, .. } if points.len() == 2 => {
+                points[1] = pt;
             }
             Annotation::Arrow { end, .. } => {
                 *end = pt;
@@ -1667,6 +1735,7 @@ impl AnnotationCanvas {
     /// 计算当前可见标注内容的轻量指纹，供增量渲染器判断标注层是否发生变化。
     pub fn render_fingerprint(&self) -> u64 {
         let mut h = DefaultHasher::new();
+        self.hidden_colors.hash(&mut h);
         self.items.len().hash(&mut h);
         for item in &self.items {
             hash_annotation(item, &mut h);
@@ -1714,7 +1783,12 @@ impl AnnotationCanvas {
         if d2d::render_canvas_d2d(self, bgra, width, height, origin, clip, watermark_origin) {
             return;
         }
-        for item in self.items.iter().chain(self.draft.iter()) {
+        for item in self
+            .items
+            .iter()
+            .filter(|it| !self.is_annotation_hidden(it))
+            .chain(self.draft.iter())
+        {
             draw_annotation(item, bgra, width, height, origin, clip, watermark_origin);
         }
         // 框选拖拽打码过程中实时绘制高对比度虚线引导框线（导出合成时 draft 为 None，不会写入成图）。
@@ -1945,7 +2019,7 @@ fn shape_hit_for_select(
                 || dist_to_segment(pt, br, bl) <= tol
                 || dist_to_segment(pt, bl, tl) <= tol
         }
-        ShapeKind::Ellipse => {
+        ShapeKind::Ellipse | ShapeKind::Circle => {
             let rx = (rect.width as f32 * 0.5).max(1.0);
             let ry = (rect.height as f32 * 0.5).max(1.0);
             let cx = rect.x as f32 + rx;
@@ -1963,6 +2037,11 @@ fn shape_hit_for_select(
             let gy = ny / ry;
             let dist = ((norm - 1.0) / gx.hypot(gy)).abs();
             dist <= tol
+        }
+        ShapeKind::Line => {
+            let tl = PhysicalPoint::new(rect.x, rect.y);
+            let br = PhysicalPoint::new(rect.right(), rect.bottom());
+            dist_to_segment(pt, tl, br) <= tol
         }
     }
 }

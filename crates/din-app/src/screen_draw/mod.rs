@@ -46,7 +46,7 @@ use crate::floating_ui::{
 };
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::{FontSet, TextRun};
-use crate::tray_menu::PopupEntry;
+use crate::tray_menu::{PopupEntry, PopupIcon};
 
 use self::render::{composite_dynamic_frame, render_static_layer};
 use self::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState};
@@ -760,15 +760,11 @@ fn collapse_dock() {
             0,
         );
 
-        let keep_canvas = st.state.has_persistent_visual();
-        let dropped_canvas = if keep_canvas {
-            st.state.click_through = true;
-            st.state.static_dirty = true;
-            st.present_canvas();
-            None
-        } else {
-            st.canvas.take()
-        };
+        // 收起面板时默认隐藏屏幕上的全部标注（销毁画布宿主），但完整保留 `state.items`，
+        // 再次展开悬浮面板时自动恢复显示。
+        st.state.click_through = true;
+        st.state.spotlight.enabled = false;
+        let dropped_canvas = st.canvas.take();
         st.material
             .set_corner_radius_dip(st.bar_layout.radius / st.state.scale);
 
@@ -1132,7 +1128,7 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
             ToolbarBtn::Tool(DrawTool::Shape) => st.state.activate_or_cycle_shape(),
             ToolbarBtn::Tool(tool) => st.state.select_tool(tool),
             ToolbarBtn::Size(idx) => st.state.select_size(idx),
-            ToolbarBtn::Color(idx) => st.state.select_color(idx),
+            ToolbarBtn::Color(idx) => st.state.select_or_toggle_color(idx),
             ToolbarBtn::BoardCycle => st.state.cycle_board(),
             ToolbarBtn::ToggleInkVisible => st.state.toggle_ink_visible(),
             ToolbarBtn::Spotlight => {
@@ -1181,13 +1177,23 @@ fn show_shape_picker_menu(hwnd: HWND) {
     let entries = DrawShapeKind::ALL
         .iter()
         .enumerate()
-        .map(|(idx, &kind)| PopupEntry::Item {
-            cmd: SHAPE_CMD_BASE + idx,
-            label: kind.label().to_string(),
-            checked: kind == current_kind,
+        .map(|(idx, &kind)| {
+            let icon = match kind {
+                DrawShapeKind::Line => PopupIcon::ShapeLine,
+                DrawShapeKind::Arrow => PopupIcon::ShapeArrow,
+                DrawShapeKind::Circle => PopupIcon::ShapeCircle,
+                DrawShapeKind::Ellipse => PopupIcon::ShapeEllipse,
+                DrawShapeKind::Rect => PopupIcon::ShapeRect,
+            };
+            PopupEntry::Item {
+                cmd: SHAPE_CMD_BASE + idx,
+                label: kind.label().to_string(),
+                checked: kind == current_kind,
+                icon: Some(icon),
+            }
         })
         .collect();
-    let _ = crate::tray_menu::show_popup(hwnd, entries);
+    let _ = crate::tray_menu::show_compact_popup(hwnd, entries);
 }
 
 fn apply_shape_pick(kind: DrawShapeKind) {
@@ -1240,6 +1246,7 @@ fn show_dock_context_menu(hwnd: HWND) {
         cmd,
         label: label.to_string(),
         checked: false,
+        icon: None,
     };
     let entries = vec![
         item(
@@ -1286,6 +1293,22 @@ fn handle_menu_command(cmd: usize) {
     }
 }
 
+/// 判断当前屏幕光标是否位于悬浮工具坞矩形内部（绘图阶段需避让并立即恢复正常光标）。
+fn cursor_in_toolbar_rect() -> bool {
+    let toolbar_hwnd = ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().map(|s| s.toolbar_hwnd));
+    let Some(tb) = toolbar_hwnd else {
+        return false;
+    };
+    let mut pt = POINT::default();
+    let mut rc = RECT::default();
+    unsafe {
+        if GetCursorPos(&mut pt).is_err() || GetWindowRect(tb, &mut rc).is_err() {
+            return false;
+        }
+    }
+    pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom
+}
+
 unsafe extern "system" fn canvas_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -1295,6 +1318,12 @@ unsafe extern "system" fn canvas_wnd_proc(
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_SETCURSOR => {
+            if cursor_in_toolbar_rect() {
+                if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
+                    SetCursor(cur);
+                    return LRESULT(1);
+                }
+            }
             let tool = ACTIVE_SESSION.with(|slot| {
                 slot.borrow()
                     .as_ref()
@@ -1313,6 +1342,9 @@ unsafe extern "system" fn canvas_wnd_proc(
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_LBUTTONDOWN => {
+            if cursor_in_toolbar_rect() {
+                return LRESULT(0);
+            }
             let pt = mouse_point(lparam);
             ACTIVE_SESSION.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
@@ -1328,6 +1360,12 @@ unsafe extern "system" fn canvas_wnd_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            if cursor_in_toolbar_rect() {
+                if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
+                    SetCursor(cur);
+                }
+                return LRESULT(0);
+            }
             let pt = mouse_point(lparam);
             let shift = is_key_down(VK_SHIFT.0 as i32);
             ACTIVE_SESSION.with(|slot| {
@@ -1706,18 +1744,35 @@ unsafe extern "system" fn toolbar_wnd_proc(
         }
         WM_RBUTTONUP => {
             let pt = mouse_point(lparam);
-            let is_shape_btn = ACTIVE_SESSION.with(|slot| {
+            enum RightAction {
+                ShapeMenu,
+                ToggleColorLayer(usize),
+                DockMenu,
+            }
+            let action = ACTIVE_SESSION.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let Some(st) = guard.as_mut() else {
-                    return false;
+                    return RightAction::DockMenu;
                 };
                 st.tooltip.hide();
-                st.expanded && st.bar_layout.hit_test(pt) == Some(ToolbarBtn::Tool(DrawTool::Shape))
+                if st.expanded {
+                    match st.bar_layout.hit_test(pt) {
+                        Some(ToolbarBtn::Tool(DrawTool::Shape)) => return RightAction::ShapeMenu,
+                        Some(ToolbarBtn::Color(idx)) => {
+                            st.state.toggle_color_layer(idx);
+                            st.present_canvas();
+                            st.redraw_toolbar();
+                            return RightAction::ToggleColorLayer(idx);
+                        }
+                        _ => {}
+                    }
+                }
+                RightAction::DockMenu
             });
-            if is_shape_btn {
-                show_shape_picker_menu(hwnd);
-            } else {
-                show_dock_context_menu(hwnd);
+            match action {
+                RightAction::ShapeMenu => show_shape_picker_menu(hwnd),
+                RightAction::ToggleColorLayer(_) => {}
+                RightAction::DockMenu => show_dock_context_menu(hwnd),
             }
             LRESULT(0)
         }

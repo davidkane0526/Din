@@ -13,16 +13,16 @@ const SW: f32 = 1.80;
 /// 内部细节较密集图标（如「文/A」、圆圈序号内数字）的轻量化描边宽度，保证视觉灰度一致。
 const SW_DETAIL: f32 = 1.62;
 
-/// 工具栏图标尺寸换算：将 `ToolbarTheme::icon_scale` 映射到 24×24 图标盒物理像素边长。
+/// 工具栏图标尺寸换算：将 `ToolbarTheme::icon_scale` 映射到 24×24 图标盒物理像素边长（与屏幕绘图工具坞保持完全一致）。
 #[inline]
 pub(crate) fn toolbar_icon_box_px(icon_scale: f32) -> f32 {
-    20.0 * icon_scale
+    18.0 * icon_scale
 }
 
-/// 二级样式条与设置侧边栏图标尺寸换算（基于 `scale` 映射到 24×24 图标盒）。
+/// 二级样式条与设置侧边栏图标尺寸换算（与屏幕绘图工具坞保持统一视觉粗细）。
 #[inline]
 pub(crate) fn ui_icon_box_px(scale: f32) -> f32 {
-    20.5 * scale
+    18.0 * scale
 }
 
 #[derive(Debug, Clone, Copy)]

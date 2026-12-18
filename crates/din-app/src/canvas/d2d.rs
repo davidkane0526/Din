@@ -276,7 +276,12 @@ pub(super) fn render_canvas_d2d(
 
         // 按精确 Z 序合并连续矢量批次送入 Direct2D，遇到像素特效（马赛克/水印）时先结束当前 D2D 批次
         // 并释放 `DWRITE_ENGINE` 借用，避免水印首次生成文字遮罩时触发线程级 RefCell 重入。
-        let all_items: Vec<&Annotation> = canvas.items.iter().chain(canvas.draft.iter()).collect();
+        let all_items: Vec<&Annotation> = canvas
+            .items
+            .iter()
+            .filter(|it| !canvas.is_annotation_hidden(it))
+            .chain(canvas.draft.iter())
+            .collect();
         let mut cursor = 0usize;
         while cursor < all_items.len() {
             match all_items[cursor] {
@@ -756,7 +761,7 @@ unsafe fn draw_shape_d2d(
                 }
             }
         }
-        ShapeKind::Ellipse => {
+        ShapeKind::Ellipse | ShapeKind::Circle => {
             let ell = D2D1_ELLIPSE {
                 point: D2D_POINT_2F {
                     x: (l + r) * 0.5,
@@ -771,6 +776,16 @@ unsafe fn draw_shape_d2d(
                 let stroke = make_stroke_style(d2d, line_style, false);
                 dc_rt.DrawEllipse(&ell, brush, thickness, stroke.as_ref());
             }
+        }
+        ShapeKind::Line => {
+            let stroke = make_stroke_style(d2d, line_style, false);
+            dc_rt.DrawLine(
+                D2D_POINT_2F { x: l, y: t },
+                D2D_POINT_2F { x: r, y: b },
+                brush,
+                thickness,
+                stroke.as_ref(),
+            );
         }
     }
 }

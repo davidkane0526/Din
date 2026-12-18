@@ -349,7 +349,15 @@ pub fn toolbar_tooltip_spec(
         ToolbarBtn::Size(0) => ("线宽：细", &[]),
         ToolbarBtn::Size(1) => ("线宽：中", &[]),
         ToolbarBtn::Size(_) => ("线宽：粗", &[]),
-        ToolbarBtn::Color(_) => ("切换画笔颜色", &[]),
+        ToolbarBtn::Color(idx) => {
+            if state.hidden_colors.get(idx).copied().unwrap_or(false) {
+                ("该颜色图层已隐藏（点击恢复显示）", &[])
+            } else if state.color_idx == idx {
+                ("当前画笔颜色（再点或右键隐藏该色标注）", &[])
+            } else {
+                ("切换画笔颜色（右键可单独隐藏/显示该色标注）", &[])
+            }
+        }
         ToolbarBtn::BoardCycle => match state.board {
             BoardMode::Transparent => ("切换至白板", &["B"]),
             BoardMode::Whiteboard => ("切换至黑板", &["B"]),
@@ -372,7 +380,7 @@ pub fn toolbar_tooltip_spec(
         ToolbarBtn::Undo => ("撤销", &["Ctrl+Z"]),
         ToolbarBtn::Redo => ("重做", &["Ctrl+Y"]),
         ToolbarBtn::Clear => ("清空画布", &["C"]),
-        ToolbarBtn::Collapse => ("收起为悬浮图标（标注保留）", &[]),
+        ToolbarBtn::Collapse => ("收起面板并隐藏屏幕标注（不删除，展开恢复）", &[]),
     }
 }
 
@@ -566,6 +574,7 @@ pub fn render_toolbar_themed(
                     hit.rect,
                     DRAW_COLORS[idx],
                     state.color_idx == idx,
+                    state.hidden_colors.get(idx).copied().unwrap_or(false),
                     is_hovered,
                     s,
                     palette,
@@ -723,6 +732,7 @@ fn draw_color_swatch(
     rect: PhysicalRect,
     color: Rgba,
     selected: bool,
+    hidden: bool,
     hovered: bool,
     scale: f32,
     palette: &UiPalette,
@@ -736,9 +746,25 @@ fn draw_color_swatch(
         surface.stroke_circle(cx, cy, outer_r, 1.2 * scale, palette.text_primary);
     }
     let dot_r = outer_r - 2.6 * scale;
-    surface.fill_circle(cx, cy, dot_r, color);
-    if color == WHITE {
+    let fill = if hidden {
+        Rgba::new(color.r, color.g, color.b, 88)
+    } else {
+        color
+    };
+    surface.fill_circle(cx, cy, dot_r, fill);
+    if color == WHITE || hidden {
         surface.stroke_circle(cx, cy, dot_r, 1.0, palette.border);
+    }
+    if hidden {
+        let d = dot_r * 0.82;
+        surface.draw_line_aa(
+            cx - d,
+            cy + d,
+            cx + d,
+            cy - d,
+            (1.6 * scale).max(1.2),
+            palette.text_primary,
+        );
     }
 }
 

@@ -146,7 +146,7 @@ pub struct AppConfig {
     pub record_format: String,
     /// 上次录屏选择的帧率（15 / 24 / 30 / 60）。
     pub record_fps: u32,
-    /// 窗口与浮层背景材质模式（`desktop_acrylic` / `mica` / `mica_alt` / `persistent_acrylic` / `liquid_glass` / `aero` / `alpha` / `solid`）。
+    /// 窗口与浮层背景材质模式（`desktop_acrylic` / `mica` / `mica_alt` / `persistent_acrylic` / `gaussian_blur` / `liquid_glass` / `aero` / `alpha` / `solid`）。
     pub material_kind: String,
     /// 界面主题深浅模式（`light` / `dark` / `system`）。
     pub theme_mode: String,
@@ -156,11 +156,35 @@ pub struct AppConfig {
     pub material_opacity: u32,
     /// 浅色主题下的材质色调（`auto` / `slate` / `graphite` / `indigo` / `teal` / `amber` / `rose`）。
     pub material_tint: String,
+    /// 浅色主题下的 DKMaterial 染色强度（0..=100）。
+    pub material_tint_strength: u32,
+    /// 浅色主题下的 DKMaterial 叠层浓度（0..=100）。
+    pub material_overlay: u32,
+    /// 浅色主题下的 DKMaterial 饱和度（0..=200）。
+    pub material_saturation: u32,
+    /// 浅色主题下的 DKMaterial 亮度（0..=200）。
+    pub material_brightness: u32,
+    /// 浅色主题下的 DKMaterial 系统亮度（0..=100）。
+    pub material_luminosity: u32,
+    /// 浅色主题下的 DKMaterial 圆角半径 DIP（0..=32）。
+    pub material_corner_radius: u32,
+    /// 浅色主题下的 DKMaterial 阴影强度（0..=100）。
+    pub material_shadow: u32,
+    /// 浅色主题下的 DKMaterial 混合策略（`multi_layer` / `single_layer` / `calibrated_acrylic`）。
+    pub material_blend_policy: String,
     /// 深色主题下的材质模式；以上 `material_*` 是浅色主题的那一套。
     pub dark_material_kind: String,
     pub dark_material_blur: u32,
     pub dark_material_opacity: u32,
     pub dark_material_tint: String,
+    pub dark_material_tint_strength: u32,
+    pub dark_material_overlay: u32,
+    pub dark_material_saturation: u32,
+    pub dark_material_brightness: u32,
+    pub dark_material_luminosity: u32,
+    pub dark_material_corner_radius: u32,
+    pub dark_material_shadow: u32,
+    pub dark_material_blend_policy: String,
 }
 
 /// 材质色调预设的合法取值。
@@ -168,15 +192,22 @@ pub const MATERIAL_TINT_KEYS: [&str; 7] = [
     "auto", "slate", "graphite", "indigo", "teal", "amber", "rose",
 ];
 
-const MATERIAL_KIND_KEYS: [&str; 8] = [
+const MATERIAL_KIND_KEYS: [&str; 9] = [
     "solid",
     "mica",
     "mica_alt",
     "desktop_acrylic",
     "persistent_acrylic",
+    "gaussian_blur",
     "liquid_glass",
     "aero",
     "alpha",
+];
+
+const MATERIAL_BLEND_POLICY_KEYS: [&str; 3] = [
+    "multi_layer",
+    "single_layer",
+    "calibrated_acrylic",
 ];
 
 /// 某一主题（浅色或深色）下的一整套材质参数。
@@ -186,6 +217,14 @@ pub struct MaterialSet<'a> {
     pub blur: u32,
     pub opacity: u32,
     pub tint: &'a str,
+    pub tint_strength: u32,
+    pub overlay: u32,
+    pub saturation: u32,
+    pub brightness: u32,
+    pub luminosity: u32,
+    pub corner_radius: u32,
+    pub shadow: u32,
+    pub blend_policy: &'a str,
 }
 
 impl AppConfig {
@@ -197,6 +236,14 @@ impl AppConfig {
                 blur: self.dark_material_blur,
                 opacity: self.dark_material_opacity,
                 tint: &self.dark_material_tint,
+                tint_strength: self.dark_material_tint_strength,
+                overlay: self.dark_material_overlay,
+                saturation: self.dark_material_saturation,
+                brightness: self.dark_material_brightness,
+                luminosity: self.dark_material_luminosity,
+                corner_radius: self.dark_material_corner_radius,
+                shadow: self.dark_material_shadow,
+                blend_policy: &self.dark_material_blend_policy,
             }
         } else {
             MaterialSet {
@@ -204,6 +251,14 @@ impl AppConfig {
                 blur: self.material_blur,
                 opacity: self.material_opacity,
                 tint: &self.material_tint,
+                tint_strength: self.material_tint_strength,
+                overlay: self.material_overlay,
+                saturation: self.material_saturation,
+                brightness: self.material_brightness,
+                luminosity: self.material_luminosity,
+                corner_radius: self.material_corner_radius,
+                shadow: self.material_shadow,
+                blend_policy: &self.material_blend_policy,
             }
         }
     }
@@ -241,6 +296,77 @@ impl AppConfig {
             self.material_tint = tint.to_string();
         }
     }
+
+    pub fn set_material_tint_strength(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 100);
+        if dark {
+            self.dark_material_tint_strength = v;
+        } else {
+            self.material_tint_strength = v;
+        }
+    }
+
+    pub fn set_material_overlay(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 100);
+        if dark {
+            self.dark_material_overlay = v;
+        } else {
+            self.material_overlay = v;
+        }
+    }
+
+    pub fn set_material_saturation(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 200);
+        if dark {
+            self.dark_material_saturation = v;
+        } else {
+            self.material_saturation = v;
+        }
+    }
+
+    pub fn set_material_brightness(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 200);
+        if dark {
+            self.dark_material_brightness = v;
+        } else {
+            self.material_brightness = v;
+        }
+    }
+
+    pub fn set_material_luminosity(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 100);
+        if dark {
+            self.dark_material_luminosity = v;
+        } else {
+            self.material_luminosity = v;
+        }
+    }
+
+    pub fn set_material_corner_radius(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 32);
+        if dark {
+            self.dark_material_corner_radius = v;
+        } else {
+            self.material_corner_radius = v;
+        }
+    }
+
+    pub fn set_material_shadow(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 100);
+        if dark {
+            self.dark_material_shadow = v;
+        } else {
+            self.material_shadow = v;
+        }
+    }
+
+    pub fn set_material_blend_policy(&mut self, dark: bool, policy: &str) {
+        if dark {
+            self.dark_material_blend_policy = policy.to_string();
+        } else {
+            self.material_blend_policy = policy.to_string();
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -260,10 +386,26 @@ impl Default for AppConfig {
             material_blur: 28,
             material_opacity: 68,
             material_tint: "auto".into(),
+            material_tint_strength: 14,
+            material_overlay: 24,
+            material_saturation: 115,
+            material_brightness: 100,
+            material_luminosity: 72,
+            material_corner_radius: 8,
+            material_shadow: 0,
+            material_blend_policy: "multi_layer".into(),
             dark_material_kind: "desktop_acrylic".into(),
             dark_material_blur: 28,
             dark_material_opacity: 68,
             dark_material_tint: "auto".into(),
+            dark_material_tint_strength: 14,
+            dark_material_overlay: 24,
+            dark_material_saturation: 115,
+            dark_material_brightness: 100,
+            dark_material_luminosity: 65,
+            dark_material_corner_radius: 8,
+            dark_material_shadow: 0,
+            dark_material_blend_policy: "multi_layer".into(),
             ocr_engine: "local".into(),
             ocr_fallback_windows: true,
             local_ocr_bridge: String::new(),
@@ -598,6 +740,32 @@ impl AppConfig {
             escape_toml(&self.material_tint)
         ));
         out.push_str(&format!(
+            "material_tint_strength = {}\n",
+            self.material_tint_strength
+        ));
+        out.push_str(&format!("material_overlay = {}\n", self.material_overlay));
+        out.push_str(&format!(
+            "material_saturation = {}\n",
+            self.material_saturation
+        ));
+        out.push_str(&format!(
+            "material_brightness = {}\n",
+            self.material_brightness
+        ));
+        out.push_str(&format!(
+            "material_luminosity = {}\n",
+            self.material_luminosity
+        ));
+        out.push_str(&format!(
+            "material_corner_radius = {}\n",
+            self.material_corner_radius
+        ));
+        out.push_str(&format!("material_shadow = {}\n", self.material_shadow));
+        out.push_str(&format!(
+            "material_blend_policy = \"{}\"\n",
+            escape_toml(&self.material_blend_policy)
+        ));
+        out.push_str(&format!(
             "dark_material_kind = \"{}\"\n",
             escape_toml(&self.dark_material_kind)
         ));
@@ -612,6 +780,38 @@ impl AppConfig {
         out.push_str(&format!(
             "dark_material_tint = \"{}\"\n",
             escape_toml(&self.dark_material_tint)
+        ));
+        out.push_str(&format!(
+            "dark_material_tint_strength = {}\n",
+            self.dark_material_tint_strength
+        ));
+        out.push_str(&format!(
+            "dark_material_overlay = {}\n",
+            self.dark_material_overlay
+        ));
+        out.push_str(&format!(
+            "dark_material_saturation = {}\n",
+            self.dark_material_saturation
+        ));
+        out.push_str(&format!(
+            "dark_material_brightness = {}\n",
+            self.dark_material_brightness
+        ));
+        out.push_str(&format!(
+            "dark_material_luminosity = {}\n",
+            self.dark_material_luminosity
+        ));
+        out.push_str(&format!(
+            "dark_material_corner_radius = {}\n",
+            self.dark_material_corner_radius
+        ));
+        out.push_str(&format!(
+            "dark_material_shadow = {}\n",
+            self.dark_material_shadow
+        ));
+        out.push_str(&format!(
+            "dark_material_blend_policy = \"{}\"\n",
+            escape_toml(&self.dark_material_blend_policy)
         ));
         out.push_str(&format!(
             "hotkey_capture = \"{}\"\n",
@@ -850,6 +1050,88 @@ impl AppConfig {
                 "material_opacity" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.material_opacity = n.clamp(15, 95);
+                    }
+                }
+                "material_tint_strength" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_tint_strength = n.clamp(0, 100);
+                    }
+                }
+                "material_overlay" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_overlay = n.clamp(0, 100);
+                    }
+                }
+                "material_saturation" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_saturation = n.clamp(0, 200);
+                    }
+                }
+                "material_brightness" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_brightness = n.clamp(0, 200);
+                    }
+                }
+                "material_luminosity" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_luminosity = n.clamp(0, 100);
+                    }
+                }
+                "material_corner_radius" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_corner_radius = n.clamp(0, 32);
+                    }
+                }
+                "material_shadow" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_shadow = n.clamp(0, 100);
+                    }
+                }
+                "material_blend_policy" => {
+                    let s = unescape_toml(val);
+                    if MATERIAL_BLEND_POLICY_KEYS.contains(&s.as_str()) {
+                        cfg.material_blend_policy = s;
+                    }
+                }
+                "dark_material_tint_strength" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_tint_strength = n.clamp(0, 100);
+                    }
+                }
+                "dark_material_overlay" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_overlay = n.clamp(0, 100);
+                    }
+                }
+                "dark_material_saturation" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_saturation = n.clamp(0, 200);
+                    }
+                }
+                "dark_material_brightness" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_brightness = n.clamp(0, 200);
+                    }
+                }
+                "dark_material_luminosity" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_luminosity = n.clamp(0, 100);
+                    }
+                }
+                "dark_material_corner_radius" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_corner_radius = n.clamp(0, 32);
+                    }
+                }
+                "dark_material_shadow" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_shadow = n.clamp(0, 100);
+                    }
+                }
+                "dark_material_blend_policy" => {
+                    let s = unescape_toml(val);
+                    if MATERIAL_BLEND_POLICY_KEYS.contains(&s.as_str()) {
+                        cfg.dark_material_blend_policy = s;
                     }
                 }
                 "save_dir" => cfg.save_dir = unescape_toml(val),
@@ -1432,12 +1714,16 @@ const fn shape_kind_key(k: ShapeKind) -> &'static str {
     match k {
         ShapeKind::Rect => "rect",
         ShapeKind::Ellipse => "ellipse",
+        ShapeKind::Circle => "circle",
+        ShapeKind::Line => "line",
     }
 }
 
 fn parse_shape_kind(s: &str) -> ShapeKind {
     match s {
         "ellipse" => ShapeKind::Ellipse,
+        "circle" => ShapeKind::Circle,
+        "line" => ShapeKind::Line,
         _ => ShapeKind::Rect,
     }
 }

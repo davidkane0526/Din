@@ -159,6 +159,21 @@ pub enum DrawItem {
     },
 }
 
+impl DrawItem {
+    #[inline]
+    pub const fn color(&self) -> Rgba {
+        match self {
+            Self::Pen { color, .. }
+            | Self::Highlighter { color, .. }
+            | Self::Line { color, .. }
+            | Self::Rect { color, .. }
+            | Self::Ellipse { color, .. }
+            | Self::Arrow { color, .. }
+            | Self::Text { color, .. } => *color,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaserPoint {
     pub pos: PhysicalPoint,
@@ -209,6 +224,8 @@ pub struct ScreenDrawState {
     pub color_idx: usize,
     pub size_idx: usize,
     pub ink_visible: bool,
+    /// 按色板槽位记录简易颜色图层显隐状态（`true` 表示隐藏该颜色的全部标注，不删除）。
+    pub hidden_colors: [bool; 6],
     pub spotlight: SpotlightState,
     pub items: Vec<DrawItem>,
     undo_stack: Vec<Vec<DrawItem>>,
@@ -235,6 +252,7 @@ impl ScreenDrawState {
             color_idx: 0,
             size_idx: 1,
             ink_visible: true,
+            hidden_colors: [false; 6],
             spotlight: SpotlightState {
                 enabled: false,
                 center,
@@ -302,10 +320,43 @@ impl ScreenDrawState {
     pub fn select_color(&mut self, idx: usize) {
         if idx < DRAW_COLORS.len() {
             self.color_idx = idx;
+            if self.hidden_colors[idx] {
+                self.hidden_colors[idx] = false;
+                self.static_dirty = true;
+            }
             if let Some(td) = self.text_draft.as_mut() {
                 td.color = DRAW_COLORS[idx];
             }
         }
+    }
+
+    /// 点击颜色块：若已选中该色则切换其图层显隐；若未选中则切换画笔颜色（若该层原为隐藏则自动恢复显示）。
+    pub fn select_or_toggle_color(&mut self, idx: usize) {
+        if idx >= DRAW_COLORS.len() {
+            return;
+        }
+        if self.color_idx == idx {
+            self.toggle_color_layer(idx);
+        } else {
+            self.select_color(idx);
+        }
+    }
+
+    /// 切换指定色板颜色对应标注图层的显示/隐藏（不删除标注）。
+    pub fn toggle_color_layer(&mut self, idx: usize) {
+        if idx < self.hidden_colors.len() {
+            self.hidden_colors[idx] = !self.hidden_colors[idx];
+            self.static_dirty = true;
+        }
+    }
+
+    /// 判断给定颜色的标注当前是否被简易颜色图层隐藏。
+    #[inline]
+    pub fn is_color_hidden(&self, color: Rgba) -> bool {
+        DRAW_COLORS
+            .iter()
+            .enumerate()
+            .any(|(i, &c)| self.hidden_colors[i] && c == color)
     }
 
     pub fn select_size(&mut self, idx: usize) {

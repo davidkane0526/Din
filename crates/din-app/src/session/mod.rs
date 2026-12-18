@@ -287,7 +287,9 @@ pub enum StylePopover {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StyleWidget {
     ShapeRect,
+    ShapeCircle,
     ShapeEllipse,
+    ShapeLine,
     ShapeFill,
     LineStylePill,
     ArrowStylePill,
@@ -1965,6 +1967,13 @@ impl CaptureSession {
         }
         if self.style_popover != StylePopover::None {
             self.style_popover = StylePopover::None;
+            return None;
+        }
+        // 右键二级样式条上的颜色色块：切换对应颜色标注的简易图层显隐（不删除标注）。
+        if let Some(StyleAction::Widget(StyleWidget::ColorSwatch(i))) =
+            self.hit_style_bar(self.cursor)
+        {
+            self.canvas.toggle_color_layer(i);
             return None;
         }
         if self.canvas.is_editing_text() {

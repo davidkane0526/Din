@@ -67,7 +67,7 @@ pub(super) fn draw_annotation(
                 origin,
                 clip,
             ),
-            ShapeKind::Ellipse => draw_ellipse(
+            ShapeKind::Ellipse | ShapeKind::Circle => draw_ellipse(
                 *rect,
                 *color,
                 *thickness,
@@ -79,6 +79,21 @@ pub(super) fn draw_annotation(
                 origin,
                 clip,
             ),
+            ShapeKind::Line => {
+                let _ = draw_styled_segment(
+                    PhysicalPoint::new(rect.x, rect.y),
+                    PhysicalPoint::new(rect.right(), rect.bottom()),
+                    *color,
+                    *thickness,
+                    *line_style,
+                    0.0,
+                    bgra,
+                    width,
+                    height,
+                    origin,
+                    clip,
+                );
+            }
         },
         Annotation::Arrow {
             start,

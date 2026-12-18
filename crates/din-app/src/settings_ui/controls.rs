@@ -22,7 +22,10 @@ use super::{
     draw_tab_icon, ControlId, DropdownId, HitItem, InputId, NoticeKind, SettingsTab,
     AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
     ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
-    MATERIAL_BLUR_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_TINT_OPTIONS,
+    MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
+    MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
+    MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
+    MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS,
     OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
     SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
     WATERMARK_OPACITY_OPTIONS,
@@ -683,6 +686,104 @@ pub(super) fn draw_overlay_layer(
                     .unwrap_or(4),
             )
         }
+        DropdownId::MaterialTintStrength(dark) => {
+            let cur = cfg.material_set(dark).tint_strength;
+            (
+                MATERIAL_TINT_STRENGTH_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_TINT_STRENGTH_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(2),
+            )
+        }
+        DropdownId::MaterialOverlay(dark) => {
+            let cur = cfg.material_set(dark).overlay;
+            (
+                MATERIAL_OVERLAY_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_OVERLAY_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(2),
+            )
+        }
+        DropdownId::MaterialSaturation(dark) => {
+            let cur = cfg.material_set(dark).saturation;
+            (
+                MATERIAL_SATURATION_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_SATURATION_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(3),
+            )
+        }
+        DropdownId::MaterialBrightness(dark) => {
+            let cur = cfg.material_set(dark).brightness;
+            (
+                MATERIAL_BRIGHTNESS_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_BRIGHTNESS_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(2),
+            )
+        }
+        DropdownId::MaterialLuminosity(dark) => {
+            let cur = cfg.material_set(dark).luminosity;
+            (
+                MATERIAL_LUMINOSITY_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_LUMINOSITY_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(2),
+            )
+        }
+        DropdownId::MaterialCornerRadius(dark) => {
+            let cur = cfg.material_set(dark).corner_radius;
+            (
+                MATERIAL_CORNER_RADIUS_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_CORNER_RADIUS_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(2),
+            )
+        }
+        DropdownId::MaterialShadow(dark) => {
+            let cur = cfg.material_set(dark).shadow;
+            (
+                MATERIAL_SHADOW_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_SHADOW_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(0),
+            )
+        }
+        DropdownId::MaterialBlendPolicy(dark) => {
+            let cur = cfg.material_set(dark).blend_policy;
+            (
+                MATERIAL_BLEND_POLICY_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_BLEND_POLICY_OPTIONS
+                    .iter()
+                    .position(|(k, _)| *k == cur)
+                    .unwrap_or(0),
+            )
+        }
         DropdownId::FloatingDockLayout => (
             FLOATING_DOCK_LAYOUT_OPTIONS
                 .iter()
@@ -881,7 +982,7 @@ pub(super) fn draw_toggle_switch(
     }
 }
 
-/// 顶部分段式分页条：浅底轨道 + 当前页白色胶囊，窗口太窄时自动省掉图标。
+/// 顶部现代玻璃态分页导航条：柔和圆角容器 + 精致选中态浮层与底部强调指示条。
 fn draw_tab_strip(
     snap: &OverlaySnapshot<'_>,
     surface: &mut Surface<'_>,
@@ -891,13 +992,11 @@ fn draw_tab_strip(
     let s = snap.scale;
     let p = &snap.palette;
     let strip_h = super::settings_strip_h(s);
-    let pad = (3.0 * s).round() as i32;
+    let pad = (4.0 * s).round() as i32;
     let tab_h = strip_h - pad * 2;
-    // 标签之间留出空隙：选中项的描边和悬停项的底色不会贴在一起。
-    let gap = (6.0 * s).round() as i32;
-    let icon = 16.0 * s;
-    let icon_gap = (6.0 * s).round() as i32;
-    // 分页条和下面的卡片同宽、左右对齐。
+    let gap = (4.0 * s).round() as i32;
+    let icon = 14.5 * s;
+    let icon_gap = (5.0 * s).round() as i32;
     let strip_w = snap.content_w.max(1);
     let inner_w = strip_w - pad * 2 - gap * (SettingsTab::ALL.len() as i32 - 1);
 
@@ -915,14 +1014,13 @@ fn draw_tab_strip(
             })
             .collect()
     };
-    let min_pad = (8.0 * s).round() as i32;
+    let min_pad = (6.0 * s).round() as i32;
     let mut with_icons = true;
     let mut widths = measure(true, min_pad);
     if widths.iter().sum::<i32>() > inner_w {
         with_icons = false;
         widths = measure(false, min_pad);
     }
-    // 多出来的宽度平均分给每个标签，整条铺满内容列。
     let natural: i32 = widths.iter().sum();
     let n = widths.len() as i32;
     let extra = (inner_w - natural).max(0);
@@ -936,12 +1034,19 @@ fn draw_tab_strip(
         strip_w as u32,
         strip_h as u32,
     );
-    surface.fill_rounded_rect(strip, strip_h as f32 * 0.5, p.hover);
+    let track_radius = 10.0 * s;
+    let item_radius = 7.0 * s;
+    let track_bg = if p.is_dark {
+        Rgba::new(0xFF, 0xFF, 0xFF, 0x10)
+    } else {
+        Rgba::new(0xFF, 0xFF, 0xFF, 0x7A)
+    };
+    surface.fill_rounded_rect(strip, track_radius, track_bg);
+    surface.stroke_rounded_rect(strip, track_radius, 1.0, p.border);
 
-    // 未选中的标签：深色下用接近正文的亮白，浅色下保持次要灰。
     let idle = if p.is_dark {
         let (a, b) = (p.text_muted, p.text_primary);
-        let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * 0.7).round() as u8;
+        let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * 0.65).round() as u8;
         Rgba::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), 0xFF)
     } else {
         p.text_muted
@@ -952,13 +1057,22 @@ fn draw_tab_strip(
         let active = snap.tab == tab;
         let hovered = snap.hovered == Some(ControlId::Tab(tab));
         if active {
-            surface.fill_rounded_rect(rect, tab_h as f32 * 0.5, p.card_elevated_bg);
-            surface.stroke_rounded_rect(rect, tab_h as f32 * 0.5, 1.0, p.border);
+            surface.fill_rounded_rect(rect, item_radius, p.card_elevated_bg);
+            surface.stroke_rounded_rect(rect, item_radius, 1.0, p.border);
+            // 底部精致强调指示条，取代厚重全胶囊，增强层次感与定位清晰度。
+            let ind_w = ((tw as f32 * 0.36).clamp(14.0 * s, 26.0 * s)).round() as i32;
+            let ind_h = (2.5 * s).round().max(2.0) as i32;
+            let ind_rect = PhysicalRect::new(
+                rect.x + (tw - ind_w) / 2,
+                rect.bottom() - ind_h - (2.0 * s).round() as i32,
+                ind_w as u32,
+                ind_h as u32,
+            );
+            surface.fill_rounded_rect(ind_rect, ind_h as f32 * 0.5, ACCENT);
         } else if hovered {
-            surface.fill_rounded_rect(rect, tab_h as f32 * 0.5, p.hover);
+            surface.fill_rounded_rect(rect, item_radius, p.hover);
         }
         let fg = if active { p.text_primary } else { idle };
-        // 图标 + 文字作为一组在标签里居中。
         let label_w = measure_text_width(
             tab.label(),
             if active {
@@ -976,21 +1090,22 @@ fn draw_tab_strip(
                 0
             };
         let mut tx = rect.x + (tw - group_w) / 2;
+        let content_y_off = if active { -(1.0 * s).round() as i32 } else { 0 };
         if with_icons {
             let ic = if active { ACCENT } else { idle };
             draw_tab_icon(
                 surface,
                 tab,
                 tx as f32 + icon * 0.5,
-                rect.y as f32 + tab_h as f32 * 0.5,
-                s * 0.9,
+                rect.y as f32 + tab_h as f32 * 0.5 + content_y_off as f32,
+                s * 0.84,
                 ic,
             );
             tx += icon.round() as i32 + icon_gap;
         }
         texts.push(TextRun {
             x: tx,
-            y: rect.y,
+            y: rect.y + content_y_off,
             width: (label_w + (4.0 * s).round() as i32)
                 .min(rect.right() - tx)
                 .max(10),
@@ -1007,7 +1122,7 @@ fn draw_tab_strip(
         if tab == SettingsTab::About && snap.has_update_badge {
             let r = 3.5 * s;
             let dcx = (tx + label_w) as f32 + 5.0 * s;
-            let dcy = rect.y as f32 + 9.0 * s;
+            let dcy = rect.y as f32 + 8.0 * s;
             surface.fill_circle(dcx, dcy, r, Rgba::new(0xEF, 0x44, 0x44, 0xFF));
         }
         hits.push(HitItem {

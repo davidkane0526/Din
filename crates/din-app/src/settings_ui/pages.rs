@@ -30,7 +30,10 @@ use super::{
     ActiveHotkeys, ControlId, DropdownId, HitItem, HotkeyTarget, InputId, PathField, SettingsTab,
     AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
     ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
-    MATERIAL_BLUR_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_TINT_OPTIONS,
+    MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
+    MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
+    MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
+    MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS,
     OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
     SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
     WATERMARK_OPACITY_OPTIONS,
@@ -235,7 +238,7 @@ fn render_material_set_card(
     ctx.draw_section_title(cy, title);
     cy += (42.0 * s).round() as i32;
 
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 4;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 12;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -301,9 +304,128 @@ fn render_material_set_card(
         .unwrap_or(op_custom.as_str());
     ctx.dropdown_row(
         ry,
-        "蒙版浓度",
+        "前景蒙版浓度",
         op_label,
         DropdownId::MaterialOpacity(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let ts_custom = format!("{}%", set.tint_strength);
+    let ts_label = MATERIAL_TINT_STRENGTH_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.tint_strength)
+        .map(|(_, l)| *l)
+        .unwrap_or(ts_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "染色强度 (Tint)",
+        ts_label,
+        DropdownId::MaterialTintStrength(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let ov_custom = format!("{}%", set.overlay);
+    let ov_label = MATERIAL_OVERLAY_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.overlay)
+        .map(|(_, l)| *l)
+        .unwrap_or(ov_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "叠层浓度 (Overlay)",
+        ov_label,
+        DropdownId::MaterialOverlay(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let sat_custom = format!("{}%", set.saturation);
+    let sat_label = MATERIAL_SATURATION_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.saturation)
+        .map(|(_, l)| *l)
+        .unwrap_or(sat_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "色彩饱和度 (Saturation)",
+        sat_label,
+        DropdownId::MaterialSaturation(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let br_custom = format!("{}%", set.brightness);
+    let br_label = MATERIAL_BRIGHTNESS_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.brightness)
+        .map(|(_, l)| *l)
+        .unwrap_or(br_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "画面亮度 (Brightness)",
+        br_label,
+        DropdownId::MaterialBrightness(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let lum_custom = format!("{}%", set.luminosity);
+    let lum_label = MATERIAL_LUMINOSITY_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.luminosity)
+        .map(|(_, l)| *l)
+        .unwrap_or(lum_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "系统亮度 (Luminosity)",
+        lum_label,
+        DropdownId::MaterialLuminosity(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let cr_custom = format!("{} DIP", set.corner_radius);
+    let cr_label = MATERIAL_CORNER_RADIUS_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.corner_radius)
+        .map(|(_, l)| *l)
+        .unwrap_or(cr_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "窗口圆角 (Corner Radius)",
+        cr_label,
+        DropdownId::MaterialCornerRadius(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let sh_custom = format!("{}%", set.shadow);
+    let sh_label = MATERIAL_SHADOW_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == set.shadow)
+        .map(|(_, l)| *l)
+        .unwrap_or(sh_custom.as_str());
+    ctx.dropdown_row(
+        ry,
+        "阴影强度 (Shadow)",
+        sh_label,
+        DropdownId::MaterialShadow(dark),
+        true,
+    );
+    ry += pt.row_h;
+
+    let bp_label = MATERIAL_BLEND_POLICY_OPTIONS
+        .iter()
+        .find(|(k, _)| *k == set.blend_policy)
+        .map(|(_, l)| *l)
+        .unwrap_or(MATERIAL_BLEND_POLICY_OPTIONS[0].1);
+    ctx.dropdown_row(
+        ry,
+        "混合策略 (Blend Policy)",
+        bp_label,
+        DropdownId::MaterialBlendPolicy(dark),
         false,
     );
 

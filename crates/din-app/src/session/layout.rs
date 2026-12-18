@@ -363,7 +363,9 @@ impl CaptureSession {
         match tool {
             ToolKind::Shape => {
                 specs.push(Some((StyleWidget::ShapeRect, sq)));
+                specs.push(Some((StyleWidget::ShapeCircle, sq)));
                 specs.push(Some((StyleWidget::ShapeEllipse, sq)));
+                specs.push(Some((StyleWidget::ShapeLine, sq)));
                 specs.push(None);
                 specs.push(Some((
                     StyleWidget::ShapeFill,
@@ -984,8 +986,16 @@ impl CaptureSession {
                     self.canvas.set_shape_kind(ShapeKind::Rect);
                     self.style_popover = StylePopover::None;
                 }
+                StyleWidget::ShapeCircle => {
+                    self.canvas.set_shape_kind(ShapeKind::Circle);
+                    self.style_popover = StylePopover::None;
+                }
                 StyleWidget::ShapeEllipse => {
                     self.canvas.set_shape_kind(ShapeKind::Ellipse);
+                    self.style_popover = StylePopover::None;
+                }
+                StyleWidget::ShapeLine => {
+                    self.canvas.set_shape_kind(ShapeKind::Line);
                     self.style_popover = StylePopover::None;
                 }
                 StyleWidget::ShapeFill => self.canvas.toggle_shape_filled(),
@@ -1069,7 +1079,11 @@ impl CaptureSession {
                 }
                 StyleWidget::ColorSwatch(i) => {
                     if let Some(&c) = self.canvas.palette.get(i) {
-                        if self.canvas.active_display_color() == c {
+                        if self.canvas.hidden_colors[i] {
+                            self.canvas.hidden_colors[i] = false;
+                            self.canvas.set_color(c);
+                            self.style_popover = StylePopover::None;
+                        } else if self.canvas.active_display_color() == c {
                             let anchor = self
                                 .style_bar_layout()
                                 .and_then(|bar| {

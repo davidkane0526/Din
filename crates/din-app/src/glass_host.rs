@@ -221,6 +221,19 @@ pub(crate) fn prepare_for_show(hwnd: HWND) {
     }
 }
 
+/// 窗口已显示后立即同步提交一帧分层画面，避免首次 `ShowWindow` 后分层表面停留在透明空帧。
+pub(crate) fn present_now(hwnd: HWND) {
+    if hwnd.0.is_null() {
+        return;
+    }
+    unsafe {
+        sync_mode(hwnd);
+        if is_glass_panel(hwnd) {
+            present(hwnd, window_scale_factor(hwnd));
+        }
+    }
+}
+
 fn caption_height(scale: f32) -> i32 {
     (CAPTION_H_DIP * scale).round() as i32
 }
@@ -490,8 +503,10 @@ unsafe fn enter_glass_mode(hwnd: HWND) {
     let zoomed = IsZoomed(hwnd).as_bool();
 
     // 以当前看得见的外框为新窗口矩形，切换后窗口不会多出一圈隐形边框的大小。
+    // 窗口尚未显示时 DWM 扩展边框可能是未初始化的零矩形，此时沿用 CreateWindowExW 的初始尺寸。
     let mut bounds = RECT::default();
-    let has_bounds = !zoomed
+    let has_bounds = IsWindowVisible(hwnd).as_bool()
+        && !zoomed
         && !IsIconic(hwnd).as_bool()
         && DwmGetWindowAttribute(
             hwnd,

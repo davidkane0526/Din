@@ -23,19 +23,25 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetForegroundWindow,
-    GetWindowRect, KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, IDC_ARROW,
+    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
+    GetForegroundWindow, GetWindowRect, KillTimer, LoadCursorW, PostMessageW, RegisterClassW,
+    SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, IDC_ARROW,
     SWP_NOACTIVATE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND,
     WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
+use crate::canvas::ToolKind;
 use crate::floating_ui::{
     exclude_window_from_capture, present_layered_premultiplied, window_scale_factor, WM_MOUSELEAVE,
 };
+use crate::icons::{
+    draw_checkmark_icon, draw_line_icon, draw_oval_icon, draw_shape_ellipse_icon,
+    draw_toolbar_icon_sized,
+};
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
+use crate::session::ToolbarAction;
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::{UiPalette, ACCENT};
 
@@ -44,6 +50,16 @@ const CORNER_DIP: f32 = 10.0;
 /// 外部点击检测定时器：前台激活被系统拒绝时，WM_ACTIVATE 不会到来，靠它关闭菜单。
 const TIMER_OUTSIDE: usize = 1;
 
+/// 通用弹出菜单项可选矢量图标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupIcon {
+    ShapeLine,
+    ShapeArrow,
+    ShapeCircle,
+    ShapeEllipse,
+    ShapeRect,
+}
+
 #[derive(Debug, Clone)]
 enum Entry {
     Item {
@@ -51,6 +67,7 @@ enum Entry {
         label: String,
         shortcut: Option<String>,
         accent: bool,
+        icon: Option<PopupIcon>,
     },
     Separator,
     /// 最近取色：一排色块，点击复制。
@@ -102,6 +119,7 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
         label: label.to_string(),
         shortcut: shortcut.map(str::to_string),
         accent: false,
+        icon: None,
     };
     let mut out = Vec::with_capacity(20);
     if let Some(tag) = state.available_update {
@@ -110,6 +128,7 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
             label: format!("发现新版本 {tag}，前往更新"),
             shortcut: None,
             accent: true,
+            icon: None,
         });
         out.push(item(CMD_IGNORE_UPDATE, "暂不提醒此版本", None));
         out.push(item(CMD_DISABLE_UPDATE_NOTIFY, "关闭自动更新提醒", None));
@@ -191,21 +210,33 @@ impl Metrics {
     }
 }
 
-fn layout_rows(entries: Vec<Entry>, s: f32) -> (Vec<Row>, i32, i32) {
+fn layout_rows(entries: Vec<Entry>, s: f32, min_content_w_dip: f32) -> (Vec<Row>, i32, i32) {
     let m = Metrics::new(s);
     let gap = (28.0 * s).round() as i32;
-    let mut content_w = (196.0 * s).round() as i32;
+    let icon_col = (24.0 * s).round() as i32;
+    let check_col = (18.0 * s).round() as i32;
+    let mut content_w = (min_content_w_dip * s).round() as i32;
     for e in &entries {
         match e {
             Entry::Item {
-                label, shortcut, ..
+                label,
+                shortcut,
+                icon,
+                accent,
+                ..
             } => {
                 let lw = measure_text_width(label, TextStyle::UiBody, s).ceil() as i32;
+                let iw = if icon.is_some() { icon_col } else { 0 };
+                let cw = if icon.is_some() && *accent {
+                    check_col
+                } else {
+                    0
+                };
                 let kw = shortcut
                     .as_deref()
                     .map(|k| gap + measure_text_width(k, TextStyle::UiCaption, s).ceil() as i32)
                     .unwrap_or(0);
-                content_w = content_w.max(m.text_x * 2 + lw + kw);
+                content_w = content_w.max(m.text_x * 2 + iw + lw + cw + kw);
             }
             Entry::Swatches(list) => {
                 let n = list.len() as i32;
@@ -246,7 +277,7 @@ fn layout_rows(entries: Vec<Entry>, s: f32) -> (Vec<Row>, i32, i32) {
 /// 弹出托盘菜单；自绘窗口创建失败时回退到系统原生菜单。
 pub fn show(owner: HWND, state: &TrayMenuState<'_>) {
     close();
-    if show_custom(owner, build_entries(state), false).is_err() {
+    if show_custom(owner, build_entries(state), false, 196.0).is_err() {
         TrayIcon::show_context_menu(owner, state);
     }
 }
@@ -258,6 +289,7 @@ pub enum PopupEntry {
         cmd: usize,
         label: String,
         checked: bool,
+        icon: Option<PopupIcon>,
     },
     Separator,
 }
@@ -267,6 +299,15 @@ pub enum PopupEntry {
 /// 选中某项后向 `owner` 投递 `WM_COMMAND(cmd)`；点到外面或按 Esc 直接关闭。
 /// 返回 false 表示自绘菜单没能创建，调用方可以自行回退。
 pub fn show_popup(owner: HWND, entries: Vec<PopupEntry>) -> bool {
+    show_popup_with_min_width(owner, entries, 196.0)
+}
+
+/// 紧凑弹出菜单（用于图形类型等短列表，避免过宽留白）。
+pub fn show_compact_popup(owner: HWND, entries: Vec<PopupEntry>) -> bool {
+    show_popup_with_min_width(owner, entries, 108.0)
+}
+
+fn show_popup_with_min_width(owner: HWND, entries: Vec<PopupEntry>, min_w_dip: f32) -> bool {
     close();
     let entries = entries
         .into_iter()
@@ -275,16 +316,18 @@ pub fn show_popup(owner: HWND, entries: Vec<PopupEntry>) -> bool {
                 cmd,
                 label,
                 checked,
+                icon,
             } => Entry::Item {
                 cmd,
                 label,
                 shortcut: None,
                 accent: checked,
+                icon,
             },
             PopupEntry::Separator => Entry::Separator,
         })
         .collect();
-    show_custom(owner, entries, true).is_ok()
+    show_custom(owner, entries, true, min_w_dip).is_ok()
 }
 
 /// 关闭当前打开的托盘菜单（如有）。
@@ -297,7 +340,12 @@ pub fn close() {
     }
 }
 
-fn show_custom(owner: HWND, entries: Vec<Entry>, below_cursor: bool) -> windows::core::Result<()> {
+fn show_custom(
+    owner: HWND,
+    entries: Vec<Entry>,
+    below_cursor: bool,
+    min_content_w_dip: f32,
+) -> windows::core::Result<()> {
     let hinstance = unsafe { GetModuleHandleW(None)? };
     let wc = WNDCLASSW {
         lpfnWndProc: Some(menu_wnd_proc),
@@ -331,7 +379,7 @@ fn show_custom(owner: HWND, entries: Vec<Entry>, below_cursor: bool) -> windows:
     };
     let _ = exclude_window_from_capture(hwnd);
     let scale = window_scale_factor(hwnd);
-    let (rows, width, height) = layout_rows(entries, scale);
+    let (rows, width, height) = layout_rows(entries, scale, min_content_w_dip);
 
     // 默认在光标左上方弹出（与原生 TPM_LEFTALIGN | TPM_BOTTOMALIGN 一致），贴边时翻转。
     let work = unsafe {
@@ -444,13 +492,51 @@ impl MenuState {
                     label,
                     shortcut,
                     accent,
+                    icon,
                     ..
                 } => {
-                    if hovered_here.is_some() {
+                    if *accent && icon.is_some() {
+                        surface.fill_rounded_rect(row.rect, item_radius, palette.active_bg);
+                    } else if hovered_here.is_some() {
                         surface.fill_rounded_rect(row.rect, item_radius, palette.hover);
                     }
                     let mut label_x = row.rect.x + m.text_x;
-                    if *accent {
+                    let fg = if *accent {
+                        ACCENT
+                    } else {
+                        palette.text_primary
+                    };
+                    if let Some(ic) = *icon {
+                        let icx = (row.rect.x + m.text_x) as f32 + 8.0 * s;
+                        let icy = row.rect.y as f32 + row.rect.height as f32 * 0.5;
+                        let box_px = 18.0 * s;
+                        match ic {
+                            PopupIcon::ShapeLine => draw_line_icon(&mut surface, icx, icy, box_px, fg),
+                            PopupIcon::ShapeArrow => draw_toolbar_icon_sized(
+                                &mut surface,
+                                ToolbarAction::Tool(ToolKind::Arrow),
+                                icx,
+                                icy,
+                                box_px,
+                                fg,
+                            ),
+                            PopupIcon::ShapeCircle => {
+                                draw_shape_ellipse_icon(&mut surface, icx, icy, s * 0.82, fg)
+                            }
+                            PopupIcon::ShapeEllipse => {
+                                draw_oval_icon(&mut surface, icx, icy, box_px, fg)
+                            }
+                            PopupIcon::ShapeRect => draw_toolbar_icon_sized(
+                                &mut surface,
+                                ToolbarAction::Tool(ToolKind::Shape),
+                                icx,
+                                icy,
+                                box_px,
+                                fg,
+                            ),
+                        }
+                        label_x += (24.0 * s).round() as i32;
+                    } else if *accent {
                         let dot_r = 3.5 * s;
                         surface.fill_circle(
                             (row.rect.x + m.text_x) as f32 + dot_r,
@@ -465,6 +551,11 @@ impl MenuState {
                         .map(|k| measure_text_width(k, TextStyle::UiCaption, s).ceil() as i32)
                         .unwrap_or(0);
                     let right = row.rect.right() - m.text_x;
+                    if *accent && icon.is_some() {
+                        let ckx = right as f32 - 6.0 * s;
+                        let cky = row.rect.y as f32 + row.rect.height as f32 * 0.5;
+                        draw_checkmark_icon(&mut surface, ckx, cky, s * 0.72, ACCENT);
+                    }
                     self.texts.push(TextRun {
                         x: label_x,
                         y: row.rect.y,
@@ -473,11 +564,7 @@ impl MenuState {
                         text: label.clone(),
                         style: TextStyle::UiBody,
                         align: TextAlign::LeftEllipsis,
-                        color: if *accent {
-                            ACCENT
-                        } else {
-                            palette.text_primary
-                        },
+                        color: fg,
                     });
                     if let Some(k) = shortcut {
                         self.texts.push(TextRun {
@@ -577,9 +664,9 @@ fn invoke(hit: (usize, Option<usize>)) {
     });
     if let Some((hwnd, owner, cmd)) = target {
         unsafe {
-            // 先把前台交给本进程的隐藏主窗口再关菜单：直接销毁菜单时前台会落回别的程序，
-            // 随后打开的设置窗拿不到前台、被压在后面，看起来像“第一次点没反应”。
-            let _ = SetForegroundWindow(owner);
+            // 在销毁菜单前显式放行前台切换权限，避免隐藏 owner 无法接管前台、
+            // 导致随后打开的设置窗被压在后面或首次点击无界面。
+            let _ = AllowSetForegroundWindow(u32::MAX);
             let _ = DestroyWindow(hwnd);
             let _ = PostMessageW(owner, WM_COMMAND, WPARAM(cmd), LPARAM(0));
         }
@@ -596,9 +683,7 @@ pub fn debug_invoke_command(cmd: usize) -> bool {
     });
     if let Some((hwnd, owner)) = target {
         unsafe {
-            // 先把前台交给本进程的隐藏主窗口再关菜单：直接销毁菜单时前台会落回别的程序，
-            // 随后打开的设置窗拿不到前台、被压在后面，看起来像“第一次点没反应”。
-            let _ = SetForegroundWindow(owner);
+            let _ = AllowSetForegroundWindow(u32::MAX);
             let _ = DestroyWindow(hwnd);
             let _ = PostMessageW(owner, WM_COMMAND, WPARAM(cmd), LPARAM(0));
         }

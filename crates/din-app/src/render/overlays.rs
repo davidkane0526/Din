@@ -489,9 +489,9 @@ pub(super) fn draw_shortcut_guide_with_layout(
         width: panel_rect.width as i32 - gl.pad_x * 2,
         height: gl.header_h - (6.0 * scale).round() as i32,
         text: "快捷键".into(),
-        style: TextStyle::UiCaption,
+        style: TextStyle::UiSemibold,
         align: TextAlign::Left,
-        color: pal.text_hint,
+        color: pal.text_primary,
     });
     surface.fill_rect(
         panel_rect.x + gl.pad_x,
@@ -534,7 +534,7 @@ pub(super) fn draw_shortcut_guide_with_layout(
             text: desc.into(),
             style: TextStyle::UiRegular,
             align: TextAlign::Left,
-            color: pal.text_secondary,
+            color: pal.text_primary,
         });
         y += gl.row_h + gl.row_gap;
     }

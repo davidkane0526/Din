@@ -27,6 +27,7 @@ pub enum MaterialKind {
     MicaAlt = 2,
     DesktopAcrylic = 3,
     Aero = 4,
+    GaussianBlur = 5,
     LiquidGlass = 6,
     AlphaTransparency = 7,
     PersistentAcrylic = 8,
@@ -39,6 +40,7 @@ impl MaterialKind {
             "mica" => Self::Mica,
             "mica_alt" => Self::MicaAlt,
             "aero" => Self::Aero,
+            "gaussian_blur" => Self::GaussianBlur,
             "liquid_glass" => Self::LiquidGlass,
             "alpha" => Self::AlphaTransparency,
             "persistent_acrylic" => Self::PersistentAcrylic,
@@ -53,6 +55,7 @@ impl MaterialKind {
             Self::MicaAlt => "mica_alt",
             Self::DesktopAcrylic => "desktop_acrylic",
             Self::Aero => "aero",
+            Self::GaussianBlur => "gaussian_blur",
             Self::LiquidGlass => "liquid_glass",
             Self::AlphaTransparency => "alpha",
             Self::PersistentAcrylic => "persistent_acrylic",
@@ -66,6 +69,7 @@ impl MaterialKind {
             Self::MicaAlt => "Mica Alt（深层云母）",
             Self::DesktopAcrylic => "桌面亚克力（推荐）",
             Self::Aero => "Aero 毛玻璃",
+            Self::GaussianBlur => "高斯模糊",
             Self::LiquidGlass => "光学液态玻璃",
             Self::AlphaTransparency => "透明混合",
             Self::PersistentAcrylic => "持久亚克力",
@@ -83,6 +87,7 @@ impl MaterialKind {
             2 => Self::MicaAlt,
             3 => Self::DesktopAcrylic,
             4 => Self::Aero,
+            5 => Self::GaussianBlur,
             6 => Self::LiquidGlass,
             7 => Self::AlphaTransparency,
             8 => Self::PersistentAcrylic,
@@ -99,7 +104,10 @@ impl MaterialKind {
     pub const fn uses_companion_host(self) -> bool {
         matches!(
             self,
-            Self::DesktopAcrylic | Self::LiquidGlass | Self::PersistentAcrylic
+            Self::DesktopAcrylic
+                | Self::GaussianBlur
+                | Self::LiquidGlass
+                | Self::PersistentAcrylic
         )
     }
 }
@@ -162,6 +170,16 @@ pub enum BlendPolicy {
     MultiLayerHost = 0,
     SingleLayerHost = 1,
     CalibratedSystemAcrylic = 2,
+}
+
+impl BlendPolicy {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "single_layer" => Self::SingleLayerHost,
+            "calibrated_acrylic" => Self::CalibratedSystemAcrylic,
+            _ => Self::MultiLayerHost,
+        }
+    }
 }
 
 /// 材质降级原因码。

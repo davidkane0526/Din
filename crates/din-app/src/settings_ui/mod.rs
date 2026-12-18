@@ -115,11 +115,12 @@ pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] = [
     ("horizontal", "横向工具栏（单排紧凑）"),
 ];
 
-pub(super) const MATERIAL_KIND_OPTIONS: [(&str, &str); 8] = [
+pub(super) const MATERIAL_KIND_OPTIONS: [(&str, &str); 9] = [
     ("desktop_acrylic", "桌面亚克力（推荐）"),
     ("mica", "Mica 云母 (Win11)"),
     ("mica_alt", "Mica Alt 深层云母 (Win11)"),
     ("persistent_acrylic", "持久亚克力（失焦不变灰）"),
+    ("gaussian_blur", "高斯模糊（Composition）"),
     ("liquid_glass", "光学液态玻璃"),
     ("aero", "Aero 毛玻璃"),
     ("alpha", "透明混合（不模糊）"),
@@ -162,6 +163,79 @@ pub(super) const MATERIAL_OPACITY_OPTIONS: [(u32, &str); 8] = [
     (75, "75%（稳重）"),
     (82, "82%（高对比）"),
     (90, "90%（接近纯色）"),
+];
+
+pub(super) const MATERIAL_TINT_STRENGTH_OPTIONS: [(u32, &str); 7] = [
+    (0, "0%（无染色）"),
+    (8, "8%（极淡）"),
+    (14, "14%（标准 · 推荐）"),
+    (24, "24%（适中）"),
+    (40, "40%（浓郁）"),
+    (65, "65%（深沉）"),
+    (85, "85%（极浓）"),
+];
+
+pub(super) const MATERIAL_OVERLAY_OPTIONS: [(u32, &str); 7] = [
+    (0, "0%（关闭叠层）"),
+    (12, "12%（轻薄）"),
+    (24, "24%（标准 · 推荐）"),
+    (36, "36%（适中）"),
+    (50, "50%（厚重）"),
+    (70, "70%（高遮盖）"),
+    (90, "90%（近不透）"),
+];
+
+pub(super) const MATERIAL_SATURATION_OPTIONS: [(u32, &str); 7] = [
+    (0, "0%（灰度）"),
+    (60, "60%（低饱和）"),
+    (100, "100%（原始）"),
+    (115, "115%（标准 · 推荐）"),
+    (135, "135%（鲜艳）"),
+    (165, "165%（高饱和）"),
+    (200, "200%（最大）"),
+];
+
+pub(super) const MATERIAL_BRIGHTNESS_OPTIONS: [(u32, &str); 7] = [
+    (60, "60%（偏暗）"),
+    (80, "80%（微暗）"),
+    (100, "100%（标准 · 推荐）"),
+    (115, "115%（微亮）"),
+    (135, "135%（明亮）"),
+    (165, "165%（高亮）"),
+    (200, "200%（最大）"),
+];
+
+pub(super) const MATERIAL_LUMINOSITY_OPTIONS: [(u32, &str); 6] = [
+    (20, "20%（通透）"),
+    (40, "40%（偏透）"),
+    (65, "65%（深色推荐）"),
+    (72, "72%（浅色推荐）"),
+    (85, "85%（偏实）"),
+    (100, "100%（不透）"),
+];
+
+pub(super) const MATERIAL_CORNER_RADIUS_OPTIONS: [(u32, &str); 6] = [
+    (0, "0 DIP（直角）"),
+    (4, "4 DIP（微圆角）"),
+    (8, "8 DIP（标准 · 推荐）"),
+    (12, "12 DIP（柔圆角）"),
+    (16, "16 DIP（大圆角）"),
+    (24, "24 DIP（超大圆角）"),
+];
+
+pub(super) const MATERIAL_SHADOW_OPTIONS: [(u32, &str); 6] = [
+    (0, "0%（关闭）"),
+    (15, "15%（极轻）"),
+    (30, "30%（柔和）"),
+    (50, "50%（标准）"),
+    (75, "75%（明显）"),
+    (100, "100%（最大）"),
+];
+
+pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, &str); 3] = [
+    ("multi_layer", "多层宿主合成（默认）"),
+    ("single_layer", "单层直出合成"),
+    ("calibrated_acrylic", "校准系统亚克力"),
 ];
 
 pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] = [
@@ -281,6 +355,14 @@ pub(super) enum DropdownId {
     MaterialTint(bool),
     MaterialBlur(bool),
     MaterialOpacity(bool),
+    MaterialTintStrength(bool),
+    MaterialOverlay(bool),
+    MaterialSaturation(bool),
+    MaterialBrightness(bool),
+    MaterialLuminosity(bool),
+    MaterialCornerRadius(bool),
+    MaterialShadow(bool),
+    MaterialBlendPolicy(bool),
     FloatingDockLayout,
     UpdateSource,
     HistoryLimit,
@@ -841,6 +923,16 @@ fn bring_settings_to_front(hwnd: HWND) {
         let _ = InvalidateRect(hwnd, None, false);
         let _ = UpdateWindow(hwnd);
     }
+    // 首次 ShowWindow 期间 WM_SHOWWINDOW 到达时 IsWindowVisible 仍为 false，
+    // 伴生 BackdropHost 会跳过展示；窗口正式可见后再补一次同步与分层提交，确保单次点击即见界面。
+    crate::glass_host::present_now(hwnd);
+    SETTINGS_WIN.with(|slot| {
+        if let Ok(guard) = slot.try_borrow() {
+            if let Some(st) = guard.as_ref() {
+                st.material.sync();
+            }
+        }
+    });
 }
 
 fn sync_cached_update_into_state(st: &mut SettingsState) {
@@ -2228,6 +2320,62 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
         DropdownId::MaterialOpacity(dark) => {
             if let Some(&(v, _)) = MATERIAL_OPACITY_OPTIONS.get(idx) {
                 st.config.set_material_opacity(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialTintStrength(dark) => {
+            if let Some(&(v, _)) = MATERIAL_TINT_STRENGTH_OPTIONS.get(idx) {
+                st.config.set_material_tint_strength(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialOverlay(dark) => {
+            if let Some(&(v, _)) = MATERIAL_OVERLAY_OPTIONS.get(idx) {
+                st.config.set_material_overlay(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialSaturation(dark) => {
+            if let Some(&(v, _)) = MATERIAL_SATURATION_OPTIONS.get(idx) {
+                st.config.set_material_saturation(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialBrightness(dark) => {
+            if let Some(&(v, _)) = MATERIAL_BRIGHTNESS_OPTIONS.get(idx) {
+                st.config.set_material_brightness(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialLuminosity(dark) => {
+            if let Some(&(v, _)) = MATERIAL_LUMINOSITY_OPTIONS.get(idx) {
+                st.config.set_material_luminosity(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialCornerRadius(dark) => {
+            if let Some(&(v, _)) = MATERIAL_CORNER_RADIUS_OPTIONS.get(idx) {
+                st.config.set_material_corner_radius(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialShadow(dark) => {
+            if let Some(&(v, _)) = MATERIAL_SHADOW_OPTIONS.get(idx) {
+                st.config.set_material_shadow(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialBlendPolicy(dark) => {
+            if let Some(&(k, _)) = MATERIAL_BLEND_POLICY_OPTIONS.get(idx) {
+                st.config.set_material_blend_policy(dark, k);
                 sync_settings_material(st);
                 persist_config(st, material_toast(dark), false);
             }

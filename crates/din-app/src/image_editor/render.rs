@@ -2509,20 +2509,20 @@ mod tests {
             );
         }
 
-        // 检查标题栏左上角图标区（x: 14..36, y: 10..32）出现 Din 蓝紫渐变底与白色图钉像素，而非旧版橙色图标
-        let mut gradient_pixels = 0usize;
+        // 检查标题栏左上角图标区（x: 14..36, y: 10..32）出现 Din 深海蓝黑底（#0B1730）与白色图钉像素，而非旧版橙色图标
+        let mut navy_pixels = 0usize;
         let mut pin_pixels = 0usize;
         let mut legacy_orange_pixels = 0usize;
         for py in 10..32 {
             for px in 14..36 {
                 let off = (py * w as usize + px) * 4;
-                let b = buf[off] as i32;
-                let g = buf[off + 1] as i32;
-                let r = buf[off + 2] as i32;
-                if b > 180 && b - r > 60 && b - g > 40 {
-                    gradient_pixels += 1;
+                let b = buf[off];
+                let g = buf[off + 1];
+                let r = buf[off + 2];
+                if r < 70 && g < 80 && b < 100 {
+                    navy_pixels += 1;
                 }
-                if r > 225 && g > 225 && b > 225 {
+                if r > 220 && g > 220 && b > 220 {
                     pin_pixels += 1;
                 }
                 if r > 200 && (60..170).contains(&g) && b < 90 {
@@ -2531,8 +2531,8 @@ mod tests {
             }
         }
         assert!(
-            gradient_pixels >= 150,
-            "expected Din blue-violet base pixels in titlebar icon, got {gradient_pixels}"
+            navy_pixels >= 150,
+            "expected Din navy dark base pixels in titlebar icon, got {navy_pixels}"
         );
         assert!(
             pin_pixels >= 10,

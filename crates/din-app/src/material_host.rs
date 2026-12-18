@@ -34,6 +34,14 @@ pub struct MaterialConfig {
     pub blur: u32,
     pub opacity: u32,
     pub tint: MaterialTint,
+    pub tint_strength: u32,
+    pub overlay: u32,
+    pub saturation: u32,
+    pub brightness: u32,
+    pub luminosity: u32,
+    pub corner_radius: u32,
+    pub shadow: u32,
+    pub blend_policy: BlendPolicy,
 }
 
 impl Default for MaterialConfig {
@@ -44,6 +52,14 @@ impl Default for MaterialConfig {
             blur: 28,
             opacity: 68,
             tint: MaterialTint::Auto,
+            tint_strength: 14,
+            overlay: 24,
+            saturation: 115,
+            brightness: 100,
+            luminosity: 72,
+            corner_radius: 8,
+            shadow: 0,
+            blend_policy: BlendPolicy::MultiLayerHost,
         }
     }
 }
@@ -59,6 +75,14 @@ impl MaterialConfig {
             blur: set.blur.clamp(0, 100),
             opacity: set.opacity.clamp(15, 95),
             tint: MaterialTint::from_key(set.tint),
+            tint_strength: set.tint_strength.clamp(0, 100),
+            overlay: set.overlay.clamp(0, 100),
+            saturation: set.saturation.clamp(0, 200),
+            brightness: set.brightness.clamp(0, 200),
+            luminosity: set.luminosity.clamp(0, 100),
+            corner_radius: set.corner_radius.clamp(0, 32),
+            shadow: set.shadow.clamp(0, 100),
+            blend_policy: BlendPolicy::from_key(set.blend_policy),
         }
     }
 
@@ -273,7 +297,8 @@ impl WindowMaterial {
         if self.surface_kind == WindowSurfaceKind::Panel {
             // 最大化后面板贴边显示，玻璃也不留圆角。
             let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
-            self.set_corner_radius_dip(if zoomed { 0.0 } else { PANEL_CORNER_DIP });
+            let cfg_radius = active_config().corner_radius as f32;
+            self.set_corner_radius_dip(if zoomed { 0.0 } else { cfg_radius });
         }
         if self.session.is_attached() && width_px > 0 && height_px > 0 {
             self.session.resize(width_px, height_px, dpi);
@@ -307,6 +332,14 @@ impl WindowMaterial {
             let effective_kind = self.effective_kind(cfg.kind);
             let params = self.build_glass_params(&cfg, effective_kind, cfg.is_dark());
             let _ = self.session.update(&params);
+            self.session.sync();
+        }
+    }
+
+    /// 立即同步伴生材质几何与可见状态（用于首次 `ShowWindow` 后确保 `BackdropHost` 立即出现）。
+    pub fn sync(&self) {
+        if self.session.is_attached() {
+            self.session.set_visible(true);
             self.session.sync();
         }
     }
@@ -374,23 +407,31 @@ impl WindowMaterial {
         is_dark: bool,
     ) -> GlassParams {
         let rgb = cfg.tint.glass_rgb(is_dark);
-        let op = cfg.opacity as f32;
         // 选了色调时稍微加重染色，否则在高模糊下几乎看不出来。
         let tint_boost = if cfg.tint == MaterialTint::Auto {
             0.0
         } else {
             6.0
         };
-        let (tint, overlay, blend_policy) = match self.surface_kind {
-            WindowSurfaceKind::Panel => (
-                (op * 0.22).clamp(6.0, 28.0) + tint_boost,
-                (op * 0.40).clamp(10.0, 50.0),
-                BlendPolicy::MultiLayerHost,
-            ),
+        let tint = (cfg.tint_strength as f32 + tint_boost).clamp(0.0, 100.0);
+        let overlay = cfg.overlay as f32;
+        let (blend_policy, corner_radius_dip, shadow_strength) = match self.surface_kind {
+            WindowSurfaceKind::Panel => {
+                let zoomed = !self.hwnd.0.is_null() && unsafe { IsZoomed(self.hwnd).as_bool() };
+                (
+                    cfg.blend_policy,
+                    if zoomed { 0.0 } else { cfg.corner_radius as f32 },
+                    cfg.shadow as f32,
+                )
+            }
             WindowSurfaceKind::FloatingPopup => (
-                (op * 0.16).clamp(4.0, 20.0) + tint_boost,
-                (op * 0.20).clamp(6.0, 28.0),
                 BlendPolicy::SingleLayerHost,
+                self.corner_radius_dip,
+                if cfg.shadow > 0 {
+                    cfg.shadow as f32
+                } else {
+                    self.shadow_strength
+                },
             ),
         };
         let mut flags = GlassFlags::DISABLE_DWM_CHROME | GlassFlags::INITIALLY_VISIBLE;
@@ -409,11 +450,11 @@ impl WindowMaterial {
             blur: cfg.blur as f32,
             tint,
             overlay,
-            saturation: 115.0,
-            brightness: 100.0,
-            system_luminosity: if is_dark { 65.0 } else { 72.0 },
-            corner_radius_dip: self.corner_radius_dip,
-            shadow_strength: self.shadow_strength,
+            saturation: cfg.saturation as f32,
+            brightness: cfg.brightness as f32,
+            system_luminosity: cfg.luminosity as f32,
+            corner_radius_dip,
+            shadow_strength,
             flags,
             blend_policy,
         }

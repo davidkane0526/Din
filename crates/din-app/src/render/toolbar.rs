@@ -9,9 +9,10 @@ use crate::canvas::{ArrowStyle, LineStyle, ShapeKind, StrokeMode, ToolKind};
 use crate::floating_ui::{draw_tooltip_card, measure_tooltip};
 use crate::icons::{
     draw_checkmark_icon, draw_chevron_icon, draw_corner_radius_icon, draw_external_link_icon,
-    draw_mode_brush_icon, draw_mode_rect_icon, draw_opacity_icon, draw_shape_ellipse_icon,
-    draw_shape_rect_icon, draw_spacing_icon, draw_text_bold_icon, draw_text_italic_icon,
-    draw_text_outline_icon, draw_thickness_icon, draw_toolbar_icon, fill_triangle_aa,
+    draw_line_icon, draw_mode_brush_icon, draw_mode_rect_icon, draw_opacity_icon, draw_oval_icon,
+    draw_shape_ellipse_icon, draw_shape_rect_icon, draw_spacing_icon, draw_text_bold_icon,
+    draw_text_italic_icon, draw_text_outline_icon, draw_thickness_icon, draw_toolbar_icon,
+    fill_triangle_aa,
 };
 use crate::session::{
     ArrowHit, CaptureSession, DragMode, PolylineHit, PopupLayout, ResizeHandle, ShapeHit,
@@ -913,6 +914,19 @@ pub(super) fn draw_style_bar(
                 };
                 draw_shape_rect_icon(surface, cx, cy, scale, c);
             }
+            StyleWidget::ShapeCircle => {
+                let active = session.canvas.shape_kind == ShapeKind::Circle;
+                let c = if active {
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
+                    ACCENT
+                } else {
+                    if is_hovered {
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
+                    }
+                    ov().icon
+                };
+                draw_shape_ellipse_icon(surface, cx, cy, scale, c);
+            }
             StyleWidget::ShapeEllipse => {
                 let active = session.canvas.shape_kind == ShapeKind::Ellipse;
                 let c = if active {
@@ -924,7 +938,20 @@ pub(super) fn draw_style_bar(
                     }
                     ov().icon
                 };
-                draw_shape_ellipse_icon(surface, cx, cy, scale, c);
+                draw_oval_icon(surface, cx, cy, 18.0 * scale, c);
+            }
+            StyleWidget::ShapeLine => {
+                let active = session.canvas.shape_kind == ShapeKind::Line;
+                let c = if active {
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
+                    ACCENT
+                } else {
+                    if is_hovered {
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
+                    }
+                    ov().icon
+                };
+                draw_line_icon(surface, cx, cy, 18.0 * scale, c);
             }
             StyleWidget::ShapeFill => {
                 let filled = session.canvas.shape_filled;
@@ -1460,12 +1487,29 @@ pub(super) fn draw_style_bar(
             }
             StyleWidget::ColorSwatch(i) => {
                 let color = session.canvas.palette[i];
-                if color.a < 255 {
+                let hidden = session.canvas.hidden_colors[i];
+                if color.a < 255 || hidden {
                     draw_swatch_checkerboard(surface, local, swatch_r, scale);
                 }
-                surface.fill_rounded_rect(local, swatch_r, color);
-                if color == WHITE || (color.r > 240 && color.g > 240 && color.b > 240) {
+                let fill = if hidden {
+                    Rgba::new(color.r, color.g, color.b, 92)
+                } else {
+                    color
+                };
+                surface.fill_rounded_rect(local, swatch_r, fill);
+                if hidden || color == WHITE || (color.r > 240 && color.g > 240 && color.b > 240) {
                     surface.stroke_rounded_rect(local, swatch_r, 1.0, ov().border);
+                }
+                if hidden {
+                    let pad = 3.0 * scale;
+                    surface.draw_line_aa(
+                        local.x as f32 + pad,
+                        local.bottom() as f32 - pad,
+                        local.right() as f32 - pad,
+                        local.y as f32 + pad,
+                        (1.6 * scale).max(1.2),
+                        ov().icon,
+                    );
                 }
                 if session.canvas.active_display_color() == color {
                     surface.stroke_rounded_rect(local, swatch_r, (1.8 * scale).max(1.5), ACCENT);

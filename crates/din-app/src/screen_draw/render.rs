@@ -81,7 +81,9 @@ pub fn render_static_layer(state: &ScreenDrawState, bgra: &mut [u8]) {
     };
     if state.ink_visible {
         for item in &state.items {
-            draw_item(&mut buf, item);
+            if !state.is_color_hidden(item.color()) {
+                draw_item(&mut buf, item);
+            }
         }
     }
 }
