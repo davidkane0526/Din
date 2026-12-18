@@ -1,5 +1,5 @@
 ﻿#ifndef AppVersion
-  #define AppVersion "0.6.11"
+  #define AppVersion "0.6.12"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\dist\din.exe"
