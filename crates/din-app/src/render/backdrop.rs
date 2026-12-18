@@ -371,7 +371,7 @@ mod tests {
         let (w, h) = (32usize, 24usize);
         let orig = vec![240u8; w * h * 4];
         let mut veiled = vec![80u8; w * h * 4];
-        for px in veiled.chunks_exact_mut(4) {
+        for px in veiled.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
         let light_cfg = MaterialConfig {
