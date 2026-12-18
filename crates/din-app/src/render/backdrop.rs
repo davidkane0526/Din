@@ -371,8 +371,16 @@ mod tests {
         let (w, h) = (32usize, 24usize);
         let orig = vec![240u8; w * h * 4];
         for (theme_mode, tint, min_center) in [
-            (crate::theme::ThemeMode::Light, Rgba::new(255, 255, 255, 250), 235u8),
-            (crate::theme::ThemeMode::Dark, Rgba::new(30, 32, 36, 250), 120u8),
+            (
+                crate::theme::ThemeMode::Light,
+                Rgba::new(255, 255, 255, 250),
+                235u8,
+            ),
+            (
+                crate::theme::ThemeMode::Dark,
+                Rgba::new(30, 32, 36, 250),
+                120u8,
+            ),
         ] {
             let mut veiled = vec![80u8; w * h * 4];
             for px in veiled.as_chunks_mut::<4>().0 {
@@ -394,7 +402,10 @@ mod tests {
             }
             // 浅色与暗色模式均直接采样未压暗原图（240）而非压暗遮罩（80），中心亮度明显高于压暗底图。
             let center_b = veiled[(12 * w + 16) * 4];
-            assert!(center_b >= min_center, "mode = {theme_mode:?}, center = {center_b}");
+            assert!(
+                center_b >= min_center,
+                "mode = {theme_mode:?}, center = {center_b}"
+            );
         }
     }
 }
