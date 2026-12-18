@@ -4,11 +4,22 @@
 //! 3 层轻量柔和投影、抗锯齿圆/圆环/彩虹描边以及胶囊线段等基础渲染能力。
 
 use din_core::{PhysicalRect, Rgba};
+/// 浅色模式下截图浮层忽略黑色遮罩时使用的未压暗原图视图。
+#[derive(Clone, Copy)]
+pub(super) struct UnmaskedBackdrop<'a> {
+    pub(super) bgra: &'a [u8],
+    pub(super) stride_px: usize,
+    pub(super) src_x0: usize,
+    pub(super) src_y0: usize,
+    pub(super) highlight_local: Option<PhysicalRect>,
+}
+
 pub(crate) struct Surface<'a> {
     pub(super) width: usize,
     pub(super) height: usize,
     pub(super) bgra: &'a mut [u8],
     pub(super) premultiplied: bool,
+    pub(super) unmasked_backdrop: Option<UnmaskedBackdrop<'a>>,
 }
 
 impl<'a> Surface<'a> {
@@ -18,6 +29,7 @@ impl<'a> Surface<'a> {
             height,
             bgra,
             premultiplied: false,
+            unmasked_backdrop: None,
         }
     }
 
@@ -27,7 +39,27 @@ impl<'a> Surface<'a> {
             height,
             bgra,
             premultiplied: true,
+            unmasked_backdrop: None,
         }
+    }
+
+    /// 绑定未压暗的原始屏幕截图，供浅色模式下的浮层软件材质跳过截图黑色遮罩直接采样。
+    pub(crate) fn with_unmasked_backdrop(
+        mut self,
+        bgra: &'a [u8],
+        stride_px: usize,
+        src_x0: usize,
+        src_y0: usize,
+        highlight_local: Option<PhysicalRect>,
+    ) -> Self {
+        self.unmasked_backdrop = Some(UnmaskedBackdrop {
+            bgra,
+            stride_px,
+            src_x0,
+            src_y0,
+            highlight_local,
+        });
+        self
     }
 
     #[inline]

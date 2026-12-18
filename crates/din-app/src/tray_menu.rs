@@ -26,9 +26,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
     GetForegroundWindow, GetWindowRect, KillTimer, LoadCursorW, PostMessageW, RegisterClassW,
     SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, IDC_ARROW,
-    SWP_NOACTIVATE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE,
+    WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
+    WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::canvas::ToolKind;
@@ -661,17 +661,30 @@ fn invoke(hit: (usize, Option<usize>)) {
     let target = MENU.with(|slot| {
         let mut guard = slot.borrow_mut();
         let st = guard.as_mut()?;
+        if st.closing {
+            return None;
+        }
         let cmd = st.command_of(hit)?;
         st.closing = true;
+        // 立刻隐藏伴生毛玻璃，但先不销毁菜单窗口：等 WM_COMMAND 把目标窗口（如设置中心）
+        // 切到前台后再由紧随其后的 WM_CLOSE 销毁菜单，避免提前销毁前台窗导致前景权落回桌面/其他应用。
+        st.material.set_visible(false);
         Some((st.hwnd, st.owner, cmd))
     });
     if let Some((hwnd, owner, cmd)) = target {
         unsafe {
-            // 在销毁菜单前显式放行前台切换权限，避免隐藏 owner 无法接管前台、
-            // 导致随后打开的设置窗被压在后面或首次点击无界面。
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
             let _ = AllowSetForegroundWindow(u32::MAX);
-            let _ = DestroyWindow(hwnd);
             let _ = PostMessageW(owner, WM_COMMAND, WPARAM(cmd), LPARAM(0));
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -681,14 +694,27 @@ pub fn debug_invoke_command(cmd: usize) -> bool {
     let target = MENU.with(|slot| {
         let mut guard = slot.borrow_mut();
         let st = guard.as_mut()?;
+        if st.closing {
+            return None;
+        }
         st.closing = true;
+        st.material.set_visible(false);
         Some((st.hwnd, st.owner))
     });
     if let Some((hwnd, owner)) = target {
         unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
             let _ = AllowSetForegroundWindow(u32::MAX);
-            let _ = DestroyWindow(hwnd);
             let _ = PostMessageW(owner, WM_COMMAND, WPARAM(cmd), LPARAM(0));
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
         }
         true
     } else {
@@ -795,11 +821,32 @@ unsafe extern "system" fn menu_wnd_proc(
         }
         WM_ACTIVATE => {
             if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
-                let _ = DestroyWindow(hwnd);
+                let closing = MENU.with(|slot| {
+                    slot.try_borrow()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|st| st.closing))
+                        .unwrap_or(false)
+                });
+                if !closing {
+                    let _ = DestroyWindow(hwnd);
+                }
             }
             LRESULT(0)
         }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_OUTSIDE => {
+            let closing = MENU.with(|slot| {
+                slot.try_borrow()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|st| st.closing))
+                    .unwrap_or(false)
+            });
+            if closing {
+                return LRESULT(0);
+            }
             let pressed = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
                 .iter()
                 .any(|vk| (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0);

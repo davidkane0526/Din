@@ -38,9 +38,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     UpdateLayeredWindow, CS_DBLCLKS, GWLP_USERDATA, GWL_EXSTYLE, HTCAPTION, HTCLIENT,
     HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_SIZEALL, MF_CHECKED, MF_SEPARATOR, MF_STRING,
     MF_UNCHECKED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNA,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, ULW_ALPHA, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_LAYERED,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, ULW_ALPHA, WM_COMMAND,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -573,6 +573,11 @@ unsafe extern "system" fn pin_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_COMMAND => {
+            let cmd = (wparam.0 & 0xFFFF) as u32;
+            handle_pin_command(hwnd, state, cmd);
+            LRESULT(0)
+        }
         WM_NCDESTROY => {
             let m = state.metrics();
             let mut rc = RECT::default();
@@ -606,6 +611,55 @@ unsafe extern "system" fn pin_wnd_proc(
 }
 
 unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
+    let has_history = CLOSED_HISTORY.with(|h| !h.borrow().is_empty());
+    let collapse_text = if state.collapsed {
+        "展开原尺寸"
+    } else {
+        "折叠为缩略图"
+    };
+    let item = |cmd: u32, label: &str, checked: bool| crate::tray_menu::PopupEntry::Item {
+        cmd: cmd as usize,
+        label: label.to_string(),
+        checked,
+        icon: None,
+    };
+    let mut entries = vec![
+        item(CMD_PIN_COPY, "复制图片 (Ctrl+C)", false),
+        item(CMD_PIN_SAVE, "保存为 PNG (Ctrl+S)", false),
+        item(CMD_PIN_OCR, "识别文字 / 翻译 (T)", false),
+        item(CMD_PIN_QR, "识别二维码 (Q)", false),
+        item(CMD_PIN_ANNOTATE, "编辑标注 (E)", false),
+        crate::tray_menu::PopupEntry::Separator,
+        item(CMD_PIN_ROTATE_CW, "顺时针旋转 90° (R)", false),
+        item(CMD_PIN_ROTATE_CCW, "逆时针旋转 90° (Shift+R)", false),
+        item(CMD_PIN_FLIP_H, "水平镜像 (H)", false),
+        item(CMD_PIN_FLIP_V, "垂直镜像 (V)", false),
+        item(CMD_PIN_RESET_VIEW, "还原 100% 与不透明 (0)", false),
+        crate::tray_menu::PopupEntry::Separator,
+        item(
+            CMD_PIN_TOPMOST,
+            if state.topmost {
+                "✓ 窗口置顶"
+            } else {
+                "窗口置顶"
+            },
+            state.topmost,
+        ),
+        item(CMD_PIN_COLLAPSE, collapse_text, false),
+        item(CMD_PIN_CLICK_THROUGH, "鼠标穿透 (托盘可恢复)", false),
+        crate::tray_menu::PopupEntry::Separator,
+    ];
+    if has_history {
+        entries.push(item(CMD_PIN_RESTORE_LAST, "恢复上次关闭的贴图", false));
+    }
+    entries.push(item(CMD_PIN_HIDE_ALL, "隐藏全部贴图", false));
+    entries.push(item(CMD_PIN_CLOSE, "关闭贴图 (Esc)", false));
+
+    if crate::tray_menu::show_popup(hwnd, entries) {
+        return;
+    }
+
+    // 自绘材质菜单创建失败时回退到系统原生菜单。
     let Ok(menu) = CreatePopupMenu() else {
         return;
     };
@@ -677,7 +731,6 @@ unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
         w!("鼠标穿透 (托盘可恢复)"),
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let has_history = CLOSED_HISTORY.with(|h| !h.borrow().is_empty());
     if has_history {
         let _ = AppendMenuW(
             menu,
@@ -714,6 +767,10 @@ unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
     .0 as u32;
     let _ = DestroyMenu(menu);
 
+    handle_pin_command(hwnd, state, cmd);
+}
+
+unsafe fn handle_pin_command(hwnd: HWND, state: &mut PinState, cmd: u32) {
     match cmd {
         CMD_PIN_COPY => copy_pin(state),
         CMD_PIN_SAVE => save_pin(hwnd, state),

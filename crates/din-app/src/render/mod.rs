@@ -272,7 +272,18 @@ pub fn render_monitor(
         session.render_annotations(dst_bgra, mb, sel);
     }
 
-    let mut surface = Surface::new(w, h, dst_bgra);
+    let curr_highlight = session
+        .active_highlight()
+        .and_then(|s| s.intersect(&mb))
+        .map(|s| PhysicalRect::new(s.x - mb.x, s.y - mb.y, s.width, s.height));
+
+    let mut surface = Surface::new(w, h, dst_bgra).with_unmasked_backdrop(
+        &session.snapshot.bgra,
+        session.snapshot.width() as usize,
+        cache.src_x0,
+        cache.src_y0,
+        curr_highlight,
+    );
     let mut texts = Vec::with_capacity(5);
 
     if let Some((rect, with_handles)) = session.region_frame() {
@@ -818,7 +829,13 @@ pub fn render_monitor_incremental(
         }
     }
 
-    let mut surface = Surface::new(w, h, dst_bgra);
+    let mut surface = Surface::new(w, h, dst_bgra).with_unmasked_backdrop(
+        &session.snapshot.bgra,
+        session.snapshot.width() as usize,
+        cache.src_x0,
+        cache.src_y0,
+        curr_highlight,
+    );
 
     if redraw[LAYER_REGION] {
         if let Some((rect, with_handles)) = region_target {

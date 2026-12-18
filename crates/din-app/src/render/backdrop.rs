@@ -9,7 +9,7 @@
 use din_core::{PhysicalRect, Rgba};
 use din_platform::MaterialKind;
 
-use super::surface::{sd_rounded_box, Surface};
+use super::surface::{sd_rounded_box, Surface, UnmaskedBackdrop};
 use crate::material_host::{active_config, MaterialConfig};
 use crate::theme::scale_alpha;
 
@@ -22,6 +22,8 @@ pub(crate) struct BackdropStyle {
     pub tint_alpha: u8,
     /// 饱和度倍率（与 DKMaterial 面板参数的 115% 保持一致）。
     pub saturation: f32,
+    /// 浅色模式下忽略截图黑色遮罩，直接采样未压暗原图，避免半透明浅色浮层发灰。
+    pub ignore_veil: bool,
 }
 
 /// 按全局材质配置计算浮层软件材质；`None` 表示使用原来的纯色底。
@@ -46,6 +48,7 @@ pub(crate) fn style_for_config(cfg: &MaterialConfig, scale: f32) -> Option<Backd
         blur_radius_px,
         tint_alpha: scale_alpha(70, 220, cfg.opacity),
         saturation: 1.15,
+        ignore_veil: !cfg.is_dark(),
     })
 }
 
@@ -80,7 +83,16 @@ impl Surface<'_> {
         };
 
         // 先取出浮层下方的干净背景并模糊，再画投影，避免投影的暗边被一起模糊进材质。
-        let mut backdrop = copy_region(self.bgra, self.width, clip);
+        // 浅色模式下直接采样未压暗原图（选区内部仍沿用已绘制标注的缓冲），避免半透明浅色面板叠加黑色遮罩发灰。
+        let mut backdrop = if style.ignore_veil {
+            if let Some(unmasked) = self.unmasked_backdrop {
+                copy_unmasked_region(self.bgra, self.width, unmasked, clip)
+            } else {
+                copy_region(self.bgra, self.width, clip)
+            }
+        } else {
+            copy_region(self.bgra, self.width, clip)
+        };
         if style.blur_radius_px > 0 {
             box_blur_3pass(
                 &mut backdrop,
@@ -156,6 +168,44 @@ fn copy_region(src: &[u8], stride_px: usize, clip: PhysicalRect) -> Vec<u8> {
     for row in 0..h {
         let s = ((clip.y as usize + row) * stride_px + clip.x as usize) * 4;
         out[row * w * 4..(row + 1) * w * 4].copy_from_slice(&src[s..s + w * 4]);
+    }
+    out
+}
+
+/// 浅色模式专用：从原始未压暗截图中采样 `clip` 区域；若与选区高亮区有交集，交集部分改用
+/// 当前画布缓冲，保证选区内已绘制的标注仍可透过毛玻璃自然呈现。
+fn copy_unmasked_region(
+    canvas_bgra: &[u8],
+    canvas_stride_px: usize,
+    unmasked: UnmaskedBackdrop<'_>,
+    clip: PhysicalRect,
+) -> Vec<u8> {
+    let w = clip.width as usize;
+    let h = clip.height as usize;
+    let mut out = vec![0u8; w * h * 4];
+    let src_stride = unmasked.stride_px * 4;
+    let src_x0 = (unmasked.src_x0 + clip.x as usize) * 4;
+    let row_bytes = w * 4;
+    for row in 0..h {
+        let src_off = (unmasked.src_y0 + clip.y as usize + row) * src_stride + src_x0;
+        if src_off + row_bytes <= unmasked.bgra.len() {
+            out[row * row_bytes..(row + 1) * row_bytes]
+                .copy_from_slice(&unmasked.bgra[src_off..src_off + row_bytes]);
+        }
+    }
+    if let Some(hl) = unmasked.highlight_local {
+        if let Some(inter) = clip.intersect(&hl) {
+            let iw = inter.width as usize;
+            let ih = inter.height as usize;
+            let dst_x0 = (inter.x - clip.x) as usize * 4;
+            let dst_y0 = (inter.y - clip.y) as usize;
+            let copy_bytes = iw * 4;
+            for row in 0..ih {
+                let s = ((inter.y as usize + row) * canvas_stride_px + inter.x as usize) * 4;
+                let d = (dst_y0 + row) * row_bytes + dst_x0;
+                out[d..d + copy_bytes].copy_from_slice(&canvas_bgra[s..s + copy_bytes]);
+            }
+        }
     }
     out
 }
@@ -314,5 +364,38 @@ mod tests {
         // 面板外不受影响。
         assert_eq!(buf[(10 * w + 1) * 4], 0);
         assert_eq!(buf[(10 * w + 2) * 4], 255);
+    }
+
+    #[test]
+    fn light_mode_ignores_dark_veil_using_unmasked_backdrop() {
+        let (w, h) = (32usize, 24usize);
+        let orig = vec![240u8; w * h * 4];
+        let mut veiled = vec![80u8; w * h * 4];
+        for px in veiled.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        let light_cfg = MaterialConfig {
+            kind: MaterialKind::AlphaTransparency,
+            theme_mode: crate::theme::ThemeMode::Light,
+            opacity: 35,
+            ..MaterialConfig::default()
+        };
+        crate::material_host::set_active_config(light_cfg);
+        assert!(style_for_config(&light_cfg, 1.0).unwrap().ignore_veil);
+
+        {
+            let mut s =
+                Surface::new(w, h, &mut veiled).with_unmasked_backdrop(&orig, w, 0, 0, None);
+            s.draw_material_panel(
+                PhysicalRect::new(4, 4, 24, 16),
+                4.0,
+                0,
+                Rgba::new(255, 255, 255, 250),
+                1.0,
+            );
+        }
+        // 浅色模式下直接采样未压暗原图（240）而非压暗遮罩（80），中心亮度应保持明亮。
+        let center_b = veiled[(12 * w + 16) * 4];
+        assert!(center_b >= 235, "center = {center_b}");
     }
 }
