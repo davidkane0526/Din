@@ -409,7 +409,7 @@ fn blit_stage(st: &mut CardState, hdc: HDC) {
     let letterbox = if palette.is_dark {
         Rgba::new(0x08, 0x0A, 0x0E, 0xB8)
     } else {
-        Rgba::new(0x1C, 0x22, 0x30, 0x16)
+        Rgba::new(0x1C, 0x22, 0x30, 0x1E)
     };
 
     let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
@@ -419,10 +419,10 @@ fn blit_stage(st: &mut CardState, hdc: HDC) {
             surf.clear_transparent();
             surf
         } else {
-            let mut surf = Surface::new(w as usize, h as usize, &mut buf);
-            surf.replace_rect(0, 0, w, h, palette.canvas_bg);
-            surf
+            Surface::new(w as usize, h as usize, &mut buf)
         };
+        // 与截图历史一致：材质上先铺一层画布色调，再嵌放映区。
+        surface.fill_rect(0, 0, w, h, palette.canvas_bg);
         surface.fill_rounded_rect(inset, radius, letterbox);
     }
 

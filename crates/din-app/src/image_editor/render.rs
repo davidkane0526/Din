@@ -1214,7 +1214,7 @@ fn draw_image_shadow_clipped(
     opaque_img_vis: Option<PhysicalRect>,
 ) {
     // 逐层外扩、每层很淡，叠出由内向外线性衰减的柔和投影（略向下偏移）。
-    let step_alpha: u8 = if ed().canvas_bg.r < 0x80 { 7 } else { 3 };
+    let step_alpha: u8 = if ed().canvas_bg.r < 0x80 { 7 } else { 2 };
     for expand in (1..=10).rev() {
         let alpha = step_alpha;
         let sr = PhysicalRect::new(
