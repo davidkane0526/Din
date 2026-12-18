@@ -6,7 +6,7 @@
 //! - [`draw_overlay_layer`]：在第二阶段覆盖绘制吸顶标题栏、分色自动淡出提示胶囊、
 //!   现代半透明滚动条及全部下拉浮层菜单，彻底杜绝滚动文字穿透。
 
-use din_core::PhysicalRect;
+use din_core::{PhysicalRect, Rgba};
 
 use crate::config::AppConfig;
 use crate::floating_ui::{

@@ -902,7 +902,7 @@ pub(crate) fn present_layered_premultiplied(
                 let _ = UpdateLayeredWindow(
                     hwnd,
                     None,
-                    pt_dst_val.as_ref(),
+                    pt_dst_val.as_ref().map(std::ptr::from_ref),
                     Some(&size),
                     mem_dc,
                     Some(&pt_src),

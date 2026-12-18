@@ -527,13 +527,18 @@ mod tests {
     #[test]
     fn premultiplied_surface_preserves_alpha_invariant() {
         let mut buf = vec![0xFFu8; 8 * 8 * 4];
-        let mut surf = Surface::new_premultiplied(8, 8, &mut buf);
-        surf.clear_transparent();
+        {
+            let mut surf = Surface::new_premultiplied(8, 8, &mut buf);
+            surf.clear_transparent();
+        }
         assert!(buf.iter().all(|&b| b == 0));
 
-        surf.fill_rect(0, 0, 8, 8, Rgba::new(200, 100, 50, 128));
-        surf.blend_pixel(2, 2, Rgba::new(255, 255, 255, 200), 0.5);
-        surf.replace_rect(0, 0, 4, 2, Rgba::new(120, 180, 240, 160));
+        {
+            let mut surf = Surface::new_premultiplied(8, 8, &mut buf);
+            surf.fill_rect(0, 0, 8, 8, Rgba::new(200, 100, 50, 128));
+            surf.blend_pixel(2, 2, Rgba::new(255, 255, 255, 200), 0.5);
+            surf.replace_rect(0, 0, 4, 2, Rgba::new(120, 180, 240, 160));
+        }
 
         for px in buf.chunks_exact(4) {
             let a = px[3];

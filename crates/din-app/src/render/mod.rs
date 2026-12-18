@@ -16,7 +16,7 @@ mod toolbar;
 pub(crate) use crate::icons::draw_toolbar_icon;
 pub(crate) use overlays::compute_region_pill_local_rect;
 pub(crate) use surface::Surface;
-pub(crate) use toolbar::{draw_chevron, draw_toolbar_grip};
+pub(crate) use toolbar::draw_toolbar_grip;
 
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
 
@@ -272,11 +272,7 @@ pub fn render_monitor(
         session.render_annotations(dst_bgra, mb, sel);
     }
 
-    let mut surface = Surface {
-        width: w,
-        height: h,
-        bgra: dst_bgra,
-    };
+    let mut surface = Surface::new(w, h, dst_bgra);
     let mut texts = Vec::with_capacity(5);
 
     if let Some((rect, with_handles)) = session.region_frame() {
@@ -822,11 +818,7 @@ pub fn render_monitor_incremental(
         }
     }
 
-    let mut surface = Surface {
-        width: w,
-        height: h,
-        bgra: dst_bgra,
-    };
+    let mut surface = Surface::new(w, h, dst_bgra);
 
     if redraw[LAYER_REGION] {
         if let Some((rect, with_handles)) = region_target {
