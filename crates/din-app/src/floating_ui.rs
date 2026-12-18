@@ -43,7 +43,7 @@ use crate::render::Surface;
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::{
     PanelTheme, ToolbarTheme, UiPalette, ACCENT, ACCENT_HOVER, DANGER_BTN_BG, DANGER_BTN_HOVER,
-    TOOLBAR_BORDER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED, WHITE,
+    TOOLBAR_BORDER, WHITE,
 };
 
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -149,17 +149,6 @@ pub(crate) fn draw_toolbar_button_bg_themed(
         surface.fill_rounded_rect(rect, t.btn_radius, palette.active_bg);
     } else if hovered && !disabled {
         surface.fill_rounded_rect(rect, t.btn_radius, palette.hover);
-    }
-}
-
-/// 统一计算工具栏按钮图标前景色。
-pub(crate) fn toolbar_icon_color(active: bool, disabled: bool) -> Rgba {
-    if active {
-        ACCENT
-    } else if disabled {
-        TOOLBAR_ICON_DISABLED
-    } else {
-        TOOLBAR_ICON
     }
 }
 

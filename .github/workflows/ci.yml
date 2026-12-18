@@ -134,6 +134,27 @@ jobs:
           path: ui-snapshots
           if-no-files-found: warn
 
+      - name: Publish UI snapshots to ci/ui-snapshots branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $src = Join-Path $PWD 'ui-snapshots'
+          if (-not (Test-Path $src)) { exit 0 }
+          $repo = Join-Path $env:RUNNER_TEMP 'snap-repo'
+          git init -q $repo
+          Copy-Item (Join-Path $src '*') $repo -Recurse
+          Set-Location $repo
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -q -b ci/ui-snapshots
+          "UI snapshots rendered by CI for $env:GITHUB_SHA" | Set-Content README.md
+          git add -A
+          git commit -qm "UI snapshots for $env:GITHUB_SHA"
+          git push -f -q "https://x-access-token:$($env:GH_TOKEN)@github.com/$($env:GITHUB_REPOSITORY).git" ci/ui-snapshots
+
       - name: Extract Release Notes from CHANGELOG
         if: env.RELEASE_TAG != ''
         shell: pwsh

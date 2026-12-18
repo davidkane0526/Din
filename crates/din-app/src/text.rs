@@ -22,9 +22,9 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_PIXEL_GEOMETRY_RGB,
-    DWRITE_RENDERING_MODE_DEFAULT, DWRITE_RENDERING_MODE_NATURAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_SEMI_LIGHT, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT,
+    DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_DEFAULT, DWRITE_RENDERING_MODE_NATURAL,
     DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
@@ -56,10 +56,12 @@ pub enum TextStyle {
     UiCaption,
     MonoSemibold,
     MonoRegular,
+    /// 大号数字（倒计时等），细字重。
+    UiDisplay,
 }
 
 impl TextStyle {
-    const COUNT: usize = 9;
+    const COUNT: usize = 10;
     const ALL: [Self; Self::COUNT] = [
         Self::UiTitle,
         Self::UiBody,
@@ -70,6 +72,7 @@ impl TextStyle {
         Self::UiCaption,
         Self::MonoSemibold,
         Self::MonoRegular,
+        Self::UiDisplay,
     ];
 
     #[inline]
@@ -84,6 +87,7 @@ impl TextStyle {
             Self::UiCaption => 6,
             Self::MonoSemibold => 7,
             Self::MonoRegular => 8,
+            Self::UiDisplay => 9,
         }
     }
 
@@ -138,6 +142,11 @@ impl TextStyle {
                 FONT_MONO_FAMILY,
                 (FONT_SIZE_MONO_REGULAR * s).round().max(10.0),
                 DWRITE_FONT_WEIGHT_NORMAL,
+            ),
+            Self::UiDisplay => (
+                "Segoe UI",
+                (64.0 * s).round(),
+                DWRITE_FONT_WEIGHT_SEMI_LIGHT,
             ),
         }
     }

@@ -770,6 +770,8 @@ fn refresh_all_materials() {
     stitch_ui::refresh_material_if_open();
     record_ui::refresh_material_if_open();
     toast::refresh_material_if_open();
+    countdown::refresh_material_if_open();
+    image_editor::refresh_theme_if_open();
 }
 
 unsafe extern "system" fn controller_wnd_proc(

@@ -1,37 +1,48 @@
 //! 录屏开始前的屏幕中央倒计时（3 → 2 → 1）。
 //!
-//! 无边框、点击穿透、置顶的圆形浮窗，深色底 + 白色大数字，位于录制区域中心。
+//! 无边框、点击穿透、置顶的圆形浮窗：与其他浮窗同一套 DKMaterial 材质，
+//! 圆底 + 细描边 + 大号细字数字，外圈一道强调色进度环表示本秒剩余比例。
 //! 由 `record_ui` 在进入 / 递减 / 退出倒计时阶段时驱动。
 
 use std::cell::RefCell;
 use std::sync::Once;
+use std::time::Instant;
 
-use din_core::PhysicalPoint;
-use tracing::warn;
+use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_platform::SurfaceRole;
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW,
-    EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_QUALITY, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
-    FW_BOLD, HDC, OUT_DEFAULT_PRECIS, PAINTSTRUCT, TRANSPARENT,
-};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, ShowWindow, CS_HREDRAW,
-    CS_VREDRAW, SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, RegisterClassW, SetTimer,
+    ShowWindow, CS_HREDRAW, CS_VREDRAW, SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT,
+    WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
+use crate::floating_ui::{present_layered_premultiplied, window_scale_factor};
+use crate::material_host::{active_palette, WindowMaterial};
+use crate::render::Surface;
+use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
+use crate::theme::ACCENT;
+
 const CLASS: PCWSTR = w!("Din.CountdownWindow");
-const SIZE: f32 = 180.0;
+/// 圆的直径（DIP）。
+const SIZE: f32 = 132.0;
+const TIMER_TICK: usize = 1;
 
 static REGISTER: Once = Once::new();
 
 struct State {
     hwnd: HWND,
+    material: WindowMaterial,
     remaining: u32,
     size: i32,
+    scale: f32,
+    fonts: FontSet,
+    bgra: Vec<u8>,
+    since: Instant,
 }
 
 thread_local! {
@@ -40,16 +51,15 @@ thread_local! {
 
 /// 在指定屏幕点显示（或更新）倒计时大数字。
 pub fn show(remaining: u32, center: PhysicalPoint) {
-    let existing = STATE.with(|slot| slot.borrow().as_ref().map(|s| s.hwnd));
-    if let Some(hwnd) = existing {
-        STATE.with(|slot| {
-            if let Some(st) = slot.borrow_mut().as_mut() {
-                st.remaining = remaining;
-            }
-        });
-        unsafe {
-            let _ = InvalidateRect(hwnd, None, false);
-        }
+    let updated = STATE.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let st = guard.as_mut()?;
+        st.remaining = remaining;
+        st.since = Instant::now();
+        present(st);
+        Some(())
+    });
+    if updated.is_some() {
         return;
     }
 
@@ -70,13 +80,13 @@ pub fn show(remaining: u32, center: PhysicalPoint) {
         }
     });
 
-    let scale = crate::floating_ui::window_scale_factor(HWND::default());
+    let scale = window_scale_factor(HWND::default());
     let size = (SIZE * scale).round() as i32;
     let x = center.x - size / 2;
     let y = center.y - size / 2;
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
             CLASS,
             w!("Din 倒计时"),
             WS_POPUP,
@@ -90,40 +100,126 @@ pub fn show(remaining: u32, center: PhysicalPoint) {
             None,
         )
     }) else {
-        warn!("countdown window creation failed");
+        tracing::warn!("countdown window creation failed");
         return;
     };
 
-    unsafe {
-        // 裁成圆形：窗口本身就是圆，不需要分层透明。
-        let region = CreateRoundRectRgn(0, 0, size + 1, size + 1, size, size);
-        if !region.is_invalid() {
-            let _ = SetWindowRgn(hwnd, region, true);
-        }
-    }
-
-    STATE.with(|slot| {
-        *slot.borrow_mut() = Some(State {
-            hwnd,
-            remaining,
-            size,
-        })
-    });
-    warn!(remaining, x, y, size, "countdown window shown");
+    let material = WindowMaterial::new_floating(hwnd, SurfaceRole::Tooltip, SIZE * 0.5, 24.0, true);
+    let mut st = State {
+        hwnd,
+        material,
+        remaining,
+        size,
+        scale,
+        fonts: FontSet::new(scale),
+        bgra: vec![0u8; (size as usize) * (size as usize) * 4],
+        since: Instant::now(),
+    };
+    present_at(&mut st, Some((x, y)));
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = InvalidateRect(hwnd, None, false);
+        SetTimer(hwnd, TIMER_TICK, 33, None);
     }
+    st.material
+        .on_resize(size as u32, size as u32, 96.0 * scale);
+    st.material.set_visible(true);
+    STATE.with(|slot| *slot.borrow_mut() = Some(st));
 }
 
 /// 关闭倒计时窗口（如有）。
 pub fn hide() {
     let old = STATE.with(|slot| slot.borrow_mut().take());
-    if let Some(st) = old {
+    if let Some(mut st) = old {
+        st.material.set_visible(false);
         unsafe {
+            let _ = KillTimer(st.hwnd, TIMER_TICK);
             let _ = DestroyWindow(st.hwnd);
         }
     }
+}
+
+/// 材质或主题变化后刷新。
+pub fn refresh_material_if_open() {
+    STATE.with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(st) = guard.as_mut() {
+                st.material.refresh();
+                present(st);
+            }
+        }
+    });
+}
+
+fn present(st: &mut State) {
+    present_at(st, None);
+}
+
+fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Rgba::new(l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a))
+}
+
+fn present_at(st: &mut State, pos: Option<(i32, i32)>) {
+    let n = st.size;
+    let s = st.scale;
+    let palette = active_palette(st.material.is_translucent());
+    // 本秒已过去的比例（0→1），进度环随之收拢。
+    let frac = st.since.elapsed().as_secs_f32().clamp(0.0, 1.0);
+    {
+        let mut surface = Surface::new_premultiplied(n as usize, n as usize, &mut st.bgra);
+        surface.clear_transparent();
+        let rect = PhysicalRect::new(0, 0, n as u32, n as u32);
+        let r = n as f32 * 0.5;
+        surface.fill_rounded_rect(rect, r, palette.pill_bg);
+        surface.stroke_rounded_rect(rect, r, (1.0 * s).max(1.0), palette.pill_border);
+
+        // 进度环：底环为淡色，剩余部分为强调色，从 12 点方向顺时针。
+        let ring_r = r - 9.0 * s;
+        let ring_w = (3.0 * s).max(2.0);
+        let track = mix(palette.pill_bg, palette.pill_text, 0.14);
+        let steps = 120;
+        let left = 1.0 - frac;
+        for i in 0..steps {
+            let t0 = i as f32 / steps as f32;
+            let t1 = (i + 1) as f32 / steps as f32;
+            let color = if t0 < left { ACCENT } else { track };
+            let a0 = -std::f32::consts::FRAC_PI_2 + t0 * std::f32::consts::TAU;
+            let a1 = -std::f32::consts::FRAC_PI_2 + t1 * std::f32::consts::TAU;
+            surface.draw_line_aa(
+                r + ring_r * a0.cos(),
+                r + ring_r * a0.sin(),
+                r + ring_r * a1.cos(),
+                r + ring_r * a1.sin(),
+                ring_w,
+                color,
+            );
+        }
+    }
+    let line_h = (88.0 * s).round() as i32;
+    let caption_h = (18.0 * s).round() as i32;
+    let texts = vec![
+        TextRun {
+            x: 0,
+            y: (n - line_h) / 2 - (8.0 * s).round() as i32,
+            width: n,
+            height: line_h,
+            text: st.remaining.to_string(),
+            style: TextStyle::UiDisplay,
+            align: TextAlign::Center,
+            color: palette.pill_text,
+        },
+        TextRun {
+            x: 0,
+            y: n / 2 + (24.0 * s).round() as i32,
+            width: n,
+            height: caption_h,
+            text: "即将开始录制".into(),
+            style: TextStyle::UiCaption,
+            align: TextAlign::Center,
+            color: mix(palette.pill_text, palette.pill_bg, 0.35),
+        },
+    ];
+    present_layered_premultiplied(st.hwnd, pos, n, n, &st.bgra, &st.fonts, &texts);
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -136,67 +232,23 @@ unsafe extern "system" fn wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let hdc = BeginPaint(hwnd, &mut ps);
+            let _ = BeginPaint(hwnd, &mut ps);
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_TICK => {
             STATE.with(|slot| {
-                if let Some(st) = slot.borrow().as_ref() {
-                    paint(st, hdc);
+                if let Ok(mut guard) = slot.try_borrow_mut() {
+                    if let Some(st) = guard.as_mut() {
+                        if st.since.elapsed().as_secs_f32() <= 1.05 {
+                            present(st);
+                        }
+                    }
                 }
             });
-            let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
         WM_DESTROY => LRESULT(0),
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-fn paint(st: &State, hdc: HDC) {
-    unsafe {
-        let rc = RECT {
-            left: 0,
-            top: 0,
-            right: st.size,
-            bottom: st.size,
-        };
-        // 深色圆底（窗口已被裁成圆形）。
-        let brush = CreateSolidBrush(COLORREF(0x0024_2220));
-        FillRect(hdc, &rc, brush);
-        let _ = DeleteObject(brush);
-
-        let font = CreateFontW(
-            -(st.size as f32 * 0.48) as i32,
-            0,
-            0,
-            0,
-            FW_BOLD.0 as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET.0 as u32,
-            OUT_DEFAULT_PRECIS.0 as u32,
-            CLIP_DEFAULT_PRECIS.0 as u32,
-            DEFAULT_QUALITY.0 as u32,
-            0,
-            w!("Segoe UI"),
-        );
-        let old = SelectObject(hdc, font);
-        let _ = SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(0x00FF_FFFF));
-        let text = st.remaining.to_string();
-        let mut wide: Vec<u16> = text.encode_utf16().collect();
-        let mut rect = RECT {
-            left: 0,
-            top: (st.size as f32 * 0.04) as i32,
-            right: st.size,
-            bottom: st.size,
-        };
-        DrawTextW(
-            hdc,
-            &mut wide,
-            &mut rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
-        SelectObject(hdc, old);
-        let _ = DeleteObject(font);
     }
 }

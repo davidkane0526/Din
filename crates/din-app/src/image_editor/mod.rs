@@ -65,6 +65,30 @@ const EDITOR_CLASS: PCWSTR = w!("Din.ImageEditorWindow");
 static REGISTER_CLASS: Once = Once::new();
 static ACTIVE_EDITOR_COUNT: AtomicUsize = AtomicUsize::new(0);
 
+const WM_EDITOR_THEME_CHANGED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x3A1;
+
+/// 深浅主题变化后让所有打开的编辑窗口整窗重绘。
+pub fn refresh_theme_if_open() {
+    render::refresh_editor_theme();
+    unsafe {
+        let mut after = HWND::default();
+        while let Ok(hwnd) =
+            windows::Win32::UI::WindowsAndMessaging::FindWindowExW(None, after, EDITOR_CLASS, None)
+        {
+            if hwnd.0.is_null() {
+                break;
+            }
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd,
+                WM_EDITOR_THEME_CHANGED,
+                WPARAM(0),
+                LPARAM(0),
+            );
+            after = hwnd;
+        }
+    }
+}
+
 /// 返回当前处于打开状态的图像编辑窗口数量（供空闲内存回收协调使用）。
 pub fn active_count() -> usize {
     ACTIVE_EDITOR_COUNT.load(Ordering::Relaxed)
@@ -796,6 +820,12 @@ unsafe extern "system" fn editor_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_EDITOR_THEME_CHANGED => {
+            if let Ok(mut st) = cell.try_borrow_mut() {
+                st.request_full_repaint(hwnd);
+            }
+            LRESULT(0)
+        }
         WM_GETMINMAXINFO => {
             if let Ok(st) = cell.try_borrow() {
                 let mmi = &mut *(lparam.0 as *mut MINMAXINFO);

@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 
 use crate::canvas::{MosaicEffect, ShapeKind, StrokeMode, ToolKind};
-use crate::floating_ui::{draw_tooltip_card, measure_tooltip, toolbar_icon_color};
+use crate::floating_ui::{draw_tooltip_card, measure_tooltip};
 use crate::icons::{
     draw_app_icon, draw_crop_icon, draw_minimize_icon, draw_mode_brush_icon, draw_mode_rect_icon,
     draw_redo_icon, draw_shape_ellipse_icon, draw_shape_rect_icon, draw_strip_cut_icon,
@@ -26,13 +26,83 @@ use crate::session::ToolbarAction;
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::{
     ACCENT, ACCENT_HOVER, CONTROL_BORDER, DANGER_BTN_HOVER, TEXT_HINT, TEXT_MUTED, TOOLBAR_ACTIVE,
-    TOOLBAR_BG, TOOLBAR_BORDER, TOOLBAR_HOVER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED, WHITE,
+    TOOLBAR_BORDER, TOOLBAR_HOVER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED, WHITE,
 };
 
 use super::state::{EditorTool, ImageEditorDoc, StripAxisMode, StripOrientation};
 
-const CANVAS_BG: Rgba = Rgba::new(0xF7, 0xF8, 0xFA, 0xFF);
-const CANVAS_DOT: Rgba = Rgba::new(0xD8, 0xDC, 0xE4, 0xFF);
+/// 编辑器各部位配色，随深浅主题切换；每次渲染前由 [`refresh_editor_theme`] 更新。
+#[derive(Clone, Copy)]
+struct EdTheme {
+    chrome_bg: Rgba,
+    canvas_bg: Rgba,
+    canvas_dot: Rgba,
+    bar_bg: Rgba,
+    border: Rgba,
+    control_border: Rgba,
+    hover: Rgba,
+    active: Rgba,
+    icon: Rgba,
+    icon_disabled: Rgba,
+    text_muted: Rgba,
+    text_hint: Rgba,
+}
+
+const ED_LIGHT: EdTheme = EdTheme {
+    chrome_bg: Rgba::new(0xFF, 0xFF, 0xFF, 0xFF),
+    canvas_bg: Rgba::new(0xF4, 0xF6, 0xF9, 0xFF),
+    canvas_dot: Rgba::new(0xD6, 0xDB, 0xE4, 0xFF),
+    bar_bg: Rgba::new(0xFF, 0xFF, 0xFF, 0xFA),
+    border: TOOLBAR_BORDER,
+    control_border: CONTROL_BORDER,
+    hover: TOOLBAR_HOVER,
+    active: TOOLBAR_ACTIVE,
+    icon: TOOLBAR_ICON,
+    icon_disabled: TOOLBAR_ICON_DISABLED,
+    text_muted: TEXT_MUTED,
+    text_hint: TEXT_HINT,
+};
+
+const ED_DARK: EdTheme = EdTheme {
+    chrome_bg: Rgba::new(0x1C, 0x20, 0x28, 0xFF),
+    canvas_bg: Rgba::new(0x14, 0x17, 0x1D, 0xFF),
+    canvas_dot: Rgba::new(0x2A, 0x30, 0x3B, 0xFF),
+    bar_bg: Rgba::new(0x25, 0x2A, 0x35, 0xFA),
+    border: Rgba::new(0x33, 0x3A, 0x48, 0xFF),
+    control_border: Rgba::new(0x42, 0x4B, 0x5C, 0xFF),
+    hover: Rgba::new(0x2F, 0x36, 0x46, 0xFF),
+    active: Rgba::new(0x1C, 0x3B, 0x63, 0xFF),
+    icon: Rgba::new(0xE8, 0xEC, 0xF2, 0xFF),
+    icon_disabled: Rgba::new(0x52, 0x5D, 0x70, 0xFF),
+    text_muted: Rgba::new(0x9A, 0xA6, 0xB8, 0xFF),
+    text_hint: Rgba::new(0x7E, 0x8A, 0x9E, 0xFF),
+};
+
+thread_local! {
+    static ED: std::cell::Cell<EdTheme> = const { std::cell::Cell::new(ED_LIGHT) };
+}
+
+#[inline]
+fn ed() -> EdTheme {
+    ED.with(|c| c.get())
+}
+
+/// 按当前深浅主题刷新编辑器配色。
+pub fn refresh_editor_theme() {
+    let dark = crate::material_host::active_palette(false).is_dark;
+    ED.with(|c| c.set(if dark { ED_DARK } else { ED_LIGHT }));
+}
+
+/// 编辑器工具按钮图标色：与 `toolbar_icon_color` 相同的规则，但跟随主题。
+fn icon_color(active: bool, disabled: bool) -> Rgba {
+    if active {
+        ACCENT
+    } else if disabled {
+        ed().icon_disabled
+    } else {
+        ed().icon
+    }
+}
 const STRIP_FILL: Rgba = Rgba::new(0xFF, 0x4D, 0x4F, 0x3A);
 const STRIP_BORDER: Rgba = Rgba::new(0xF5, 0x4A, 0x4E, 0xDC);
 const CROP_MASK: Rgba = Rgba::new(0x10, 0x14, 0x1E, 0x62);
@@ -759,6 +829,7 @@ pub fn render_editor_to_backbuffer(
         return;
     }
 
+    refresh_editor_theme();
     let mut texts = Vec::with_capacity(16);
     {
         let mut surface = Surface::new(w as usize, h as usize, backbuffer.pixels_mut());
@@ -834,13 +905,19 @@ fn rasterize_editor_pixels(
 
     match scope {
         RenderScope::Full => {
-            surface.fill_rect(0, 0, w, h, WHITE);
+            surface.fill_rect(0, 0, w, h, ed().chrome_bg);
         }
         RenderScope::CanvasOnly => {
             // 先用纯白清理画布框外缘 1px 描边环，防止重复抗锯齿叠加变深。
             let paint_rc = layout.canvas_paint_rect();
             for halo in rect_difference(paint_rc, canvas_rc).into_iter().flatten() {
-                surface.fill_rect(halo.x, halo.y, halo.width as i32, halo.height as i32, WHITE);
+                surface.fill_rect(
+                    halo.x,
+                    halo.y,
+                    halo.width as i32,
+                    halo.height as i32,
+                    ed().chrome_bg,
+                );
             }
         }
     }
@@ -875,7 +952,7 @@ fn rasterize_editor_pixels(
                 strip.y,
                 strip.width as i32,
                 strip.height as i32,
-                CANVAS_BG,
+                ed().canvas_bg,
             );
         }
     } else {
@@ -884,7 +961,7 @@ fn rasterize_editor_pixels(
             canvas_rc.y,
             canvas_rc.width as i32,
             canvas_rc.height as i32,
-            CANVAS_BG,
+            ed().canvas_bg,
         );
     }
     draw_dotted_grid(surface, canvas_rc, opaque_img_vis, s);
@@ -915,7 +992,7 @@ fn rasterize_editor_pixels(
 
     // 4. 清理画布四角外溢像素并描边圆角画布框
     clip_rounded_corners_to_white(surface, canvas_rc, canvas_r);
-    surface.stroke_rounded_rect(canvas_rc, canvas_r, 1.0, TOOLBAR_BORDER);
+    surface.stroke_rounded_rect(canvas_rc, canvas_r, 1.0, ed().border);
 
     // 5. 悬浮白色圆角「裁剪」确认胶囊按钮
     if let Some(cut_hit) = layout
@@ -929,13 +1006,13 @@ fn rasterize_editor_pixels(
         surface.fill_rounded_rect(
             cut_hit.rect,
             pill_r,
-            if is_hov { TOOLBAR_ACTIVE } else { WHITE },
+            if is_hov { ed().active } else { ed().chrome_bg },
         );
         surface.stroke_rounded_rect(
             cut_hit.rect,
             pill_r,
             1.0,
-            if is_hov { ACCENT } else { TOOLBAR_BORDER },
+            if is_hov { ACCENT } else { ed().border },
         );
         texts.push(TextRun {
             x: cut_hit.rect.x,
@@ -945,7 +1022,7 @@ fn rasterize_editor_pixels(
             text: "裁剪".into(),
             style: TextStyle::UiBodySemibold,
             align: TextAlign::Center,
-            color: if is_hov { ACCENT } else { TOOLBAR_ICON },
+            color: if is_hov { ACCENT } else { ed().icon },
         });
     }
 
@@ -992,7 +1069,7 @@ fn rasterize_editor_pixels(
         text: "图像编辑".into(),
         style: TextStyle::UiBodySemibold,
         align: TextAlign::LeftEllipsis,
-        color: TOOLBAR_ICON,
+        color: ed().icon,
     });
 
     // 8. 底部状态信息（缩放比例 + 图像像素尺寸）与工具栏分组分隔线
@@ -1004,7 +1081,7 @@ fn rasterize_editor_pixels(
     if let Some(zh) = zoom_hit {
         let z_hov = hovered == Some(EditorControl::ZoomReset);
         if z_hov {
-            surface.fill_rounded_rect(zh.rect, 6.0 * s, TOOLBAR_HOVER);
+            surface.fill_rounded_rect(zh.rect, 6.0 * s, ed().hover);
         }
         texts.push(TextRun {
             x: zh.rect.x,
@@ -1014,7 +1091,7 @@ fn rasterize_editor_pixels(
             text: format!("缩放: {}%", doc.viewport.zoom_percent()),
             style: TextStyle::UiRegular,
             align: TextAlign::Center,
-            color: if z_hov { ACCENT } else { TEXT_MUTED },
+            color: if z_hov { ACCENT } else { ed().text_muted },
         });
         let dim_x = zh.rect.right() + (12.0 * s).round() as i32;
         texts.push(TextRun {
@@ -1025,14 +1102,14 @@ fn rasterize_editor_pixels(
             text: format!("尺寸: {} x {}", doc.width(), doc.height()),
             style: TextStyle::UiRegular,
             align: TextAlign::Left,
-            color: TEXT_MUTED,
+            color: ed().text_muted,
         });
     }
 
     let div_y = footer_y + (13.0 * s).round() as i32;
     let div_h = (layout.footer_h - (26.0 * s).round() as i32).max(12);
     for &dx in &layout.dividers {
-        surface.fill_rect(dx, div_y, 1, div_h, TOOLBAR_BORDER);
+        surface.fill_rect(dx, div_y, 1, div_h, ed().border);
     }
 
     // 9. 绘制顶部窗口按钮与底部全部图标按钮
@@ -1043,7 +1120,7 @@ fn rasterize_editor_pixels(
         PhysicalRect::new(0, 0, w as u32, h as u32),
         8.0 * s,
         1.0,
-        TOOLBAR_BORDER,
+        ed().border,
     );
 }
 
@@ -1123,7 +1200,7 @@ fn draw_dotted_grid(
                     }
                 }
             }
-            surface.fill_rect(x, y, dot_sz, dot_sz, CANVAS_DOT);
+            surface.fill_rect(x, y, dot_sz, dot_sz, ed().canvas_dot);
             x += step;
         }
         y += step;
@@ -1831,7 +1908,7 @@ fn clip_rounded_corners_to_white(surface: &mut Surface<'_>, r: PhysicalRect, rad
                 let dist = (ox * ox + oy * oy).sqrt() + dx.max(dy).min(0.0) - radius;
                 let outside = (dist + 0.5).clamp(0.0, 1.0);
                 if outside > 0.0 {
-                    surface.blend_pixel(px, py, WHITE, outside);
+                    surface.blend_pixel(px, py, ed().chrome_bg, outside);
                 }
             }
         }
@@ -1849,8 +1926,8 @@ fn draw_strip_axis_bar(
     let s = layout.scale;
     let radius = bar_rc.height as f32 * 0.5;
     surface.draw_soft_shadow(bar_rc, radius, (2.5 * s).round() as i32);
-    surface.fill_rounded_rect(bar_rc, radius, TOOLBAR_BG);
-    surface.stroke_rounded_rect(bar_rc, radius, 1.0, TOOLBAR_BORDER);
+    surface.fill_rounded_rect(bar_rc, radius, ed().bar_bg);
+    surface.stroke_rounded_rect(bar_rc, radius, 1.0, ed().border);
 
     for hit in &layout.hits {
         let (label, active) = match hit.id {
@@ -1870,7 +1947,7 @@ fn draw_strip_axis_bar(
             text: label.into(),
             style: TextStyle::UiCaption,
             align: TextAlign::Center,
-            color: toolbar_icon_color(active, false),
+            color: icon_color(active, false),
         });
     }
 }
@@ -1887,8 +1964,8 @@ fn draw_annotation_style_bar(
     let s = layout.scale;
     let radius = 9.0 * s;
     surface.draw_soft_shadow(bar_rc, radius, (2.5 * s).round() as i32);
-    surface.fill_rounded_rect(bar_rc, radius, TOOLBAR_BG);
-    surface.stroke_rounded_rect(bar_rc, radius, 1.0, TOOLBAR_BORDER);
+    surface.fill_rounded_rect(bar_rc, radius, ed().bar_bg);
+    surface.stroke_rounded_rect(bar_rc, radius, 1.0, ed().border);
 
     let btn_r = 5.0 * s;
     let mut minus_rect = None;
@@ -1906,28 +1983,22 @@ fn draw_annotation_style_bar(
                 if selected {
                     surface.stroke_circle(cx, cy, rad + 2.0 * s, 1.6 * s, ACCENT);
                 } else if hov {
-                    surface.stroke_circle(cx, cy, rad + 1.5 * s, 1.2 * s, TEXT_HINT);
+                    surface.stroke_circle(cx, cy, rad + 1.5 * s, 1.2 * s, ed().text_hint);
                 }
                 surface.fill_circle(cx, cy, rad, c);
                 if c == WHITE {
-                    surface.stroke_circle(cx, cy, rad, 1.0, CONTROL_BORDER);
+                    surface.stroke_circle(cx, cy, rad, 1.0, ed().control_border);
                 }
             }
             EditorControl::StyleShapeRect => {
                 let active = doc.canvas.shape_kind == ShapeKind::Rect;
                 draw_small_btn_bg(surface, hit.rect, active, hov, btn_r);
-                draw_shape_rect_icon(surface, cx, cy, s * 0.85, toolbar_icon_color(active, false));
+                draw_shape_rect_icon(surface, cx, cy, s * 0.85, icon_color(active, false));
             }
             EditorControl::StyleShapeEllipse => {
                 let active = doc.canvas.shape_kind == ShapeKind::Ellipse;
                 draw_small_btn_bg(surface, hit.rect, active, hov, btn_r);
-                draw_shape_ellipse_icon(
-                    surface,
-                    cx,
-                    cy,
-                    s * 0.85,
-                    toolbar_icon_color(active, false),
-                );
+                draw_shape_ellipse_icon(surface, cx, cy, s * 0.85, icon_color(active, false));
             }
             EditorControl::StyleShapeFilled => {
                 let active = doc.canvas.shape_filled;
@@ -1939,7 +2010,7 @@ fn draw_annotation_style_bar(
                     sz,
                     sz,
                 );
-                let fg = toolbar_icon_color(active, false);
+                let fg = icon_color(active, false);
                 if active {
                     surface.fill_rounded_rect(sq, 2.5 * s, fg);
                 } else {
@@ -1949,12 +2020,12 @@ fn draw_annotation_style_bar(
             EditorControl::StyleMosaicRect => {
                 let active = doc.canvas.mosaic_mode == StrokeMode::Rect;
                 draw_small_btn_bg(surface, hit.rect, active, hov, btn_r);
-                draw_mode_rect_icon(surface, cx, cy, s * 0.85, toolbar_icon_color(active, false));
+                draw_mode_rect_icon(surface, cx, cy, s * 0.85, icon_color(active, false));
             }
             EditorControl::StyleMosaicBrush => {
                 let active = doc.canvas.mosaic_mode == StrokeMode::Brush;
                 draw_small_btn_bg(surface, hit.rect, active, hov, btn_r);
-                draw_mode_brush_icon(surface, cx, cy, s * 0.85, toolbar_icon_color(active, false));
+                draw_mode_brush_icon(surface, cx, cy, s * 0.85, icon_color(active, false));
             }
             EditorControl::StyleMosaicPixelate => {
                 let active = doc.canvas.mosaic_effect == MosaicEffect::Pixelate;
@@ -1967,7 +2038,7 @@ fn draw_annotation_style_bar(
                     text: "马赛克".into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
-                    color: toolbar_icon_color(active, false),
+                    color: icon_color(active, false),
                 });
             }
             EditorControl::StyleMosaicBlur => {
@@ -1981,24 +2052,24 @@ fn draw_annotation_style_bar(
                     text: "模糊".into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
-                    color: toolbar_icon_color(active, false),
+                    color: icon_color(active, false),
                 });
             }
             EditorControl::StyleTextBold => {
                 let active = doc.canvas.text_bold;
                 draw_small_btn_bg(surface, hit.rect, active, hov, btn_r);
-                draw_text_bold_icon(surface, cx, cy, s * 0.85, toolbar_icon_color(active, false));
+                draw_text_bold_icon(surface, cx, cy, s * 0.85, icon_color(active, false));
             }
             EditorControl::StyleSizeMinus => {
                 minus_rect = Some(hit.rect);
                 draw_small_btn_bg(surface, hit.rect, false, hov, btn_r);
-                surface.draw_line_aa(cx - 4.5 * s, cy, cx + 4.5 * s, cy, 1.6 * s, TOOLBAR_ICON);
+                surface.draw_line_aa(cx - 4.5 * s, cy, cx + 4.5 * s, cy, 1.6 * s, ed().icon);
             }
             EditorControl::StyleSizePlus => {
                 plus_rect = Some(hit.rect);
                 draw_small_btn_bg(surface, hit.rect, false, hov, btn_r);
-                surface.draw_line_aa(cx - 4.5 * s, cy, cx + 4.5 * s, cy, 1.6 * s, TOOLBAR_ICON);
-                surface.draw_line_aa(cx, cy - 4.5 * s, cx, cy + 4.5 * s, 1.6 * s, TOOLBAR_ICON);
+                surface.draw_line_aa(cx - 4.5 * s, cy, cx + 4.5 * s, cy, 1.6 * s, ed().icon);
+                surface.draw_line_aa(cx, cy - 4.5 * s, cx, cy + 4.5 * s, 1.6 * s, ed().icon);
             }
             _ => {}
         }
@@ -2018,7 +2089,7 @@ fn draw_annotation_style_bar(
             text: value.to_string(),
             style: TextStyle::UiSemibold,
             align: TextAlign::Center,
-            color: TOOLBAR_ICON,
+            color: ed().icon,
         });
     }
 }
@@ -2031,9 +2102,9 @@ fn draw_small_btn_bg(
     radius: f32,
 ) {
     if active {
-        surface.fill_rounded_rect(rc, radius, TOOLBAR_ACTIVE);
+        surface.fill_rounded_rect(rc, radius, ed().active);
     } else if hovered {
-        surface.fill_rounded_rect(rc, radius, TOOLBAR_HOVER);
+        surface.fill_rounded_rect(rc, radius, ed().hover);
     }
 }
 
@@ -2064,9 +2135,9 @@ fn draw_chrome_and_toolbar_buttons(
                         ACCENT
                     }
                 } else if hov {
-                    TOOLBAR_ICON
+                    ed().icon
                 } else {
-                    TEXT_HINT
+                    ed().text_hint
                 };
                 draw_toolbar_icon_sized(surface, ToolbarAction::Pin, cx, cy, cap_icon_box, fg);
             }
@@ -2077,20 +2148,20 @@ fn draw_chrome_and_toolbar_buttons(
                     cx,
                     cy,
                     cap_icon_box,
-                    if hov { TOOLBAR_ICON } else { TEXT_MUTED },
+                    if hov { ed().icon } else { ed().text_muted },
                 );
             }
             EditorControl::Close => {
                 if hov {
                     surface.fill_rounded_rect(hit.rect, btn_r, DANGER_BTN_HOVER);
                 }
-                let fg = if hov { WHITE } else { TEXT_MUTED };
+                let fg = if hov { WHITE } else { ed().text_muted };
                 draw_toolbar_icon_sized(surface, ToolbarAction::Cancel, cx, cy, cap_icon_box, fg);
             }
             EditorControl::Tool(tool) => {
                 let active = doc.active_tool == Some(tool);
                 draw_small_btn_bg(surface, hit.rect, active, hov, btn_r);
-                let fg = toolbar_icon_color(active, false);
+                let fg = icon_color(active, false);
                 match tool {
                     EditorTool::StripCut => draw_strip_cut_icon(surface, cx, cy, icon_box, fg),
                     EditorTool::RectCrop => draw_crop_icon(surface, cx, cy, icon_box, fg),
@@ -2108,9 +2179,9 @@ fn draw_chrome_and_toolbar_buttons(
                 let disabled = !doc.can_undo();
                 draw_small_btn_bg(surface, hit.rect, false, hov && !disabled, btn_r);
                 let fg = if disabled {
-                    TOOLBAR_ICON_DISABLED
+                    ed().icon_disabled
                 } else {
-                    TOOLBAR_ICON
+                    ed().icon
                 };
                 draw_toolbar_icon_sized(surface, ToolbarAction::Undo, cx, cy, icon_box, fg);
             }
@@ -2118,33 +2189,19 @@ fn draw_chrome_and_toolbar_buttons(
                 let disabled = !doc.can_redo();
                 draw_small_btn_bg(surface, hit.rect, false, hov && !disabled, btn_r);
                 let fg = if disabled {
-                    TOOLBAR_ICON_DISABLED
+                    ed().icon_disabled
                 } else {
-                    TOOLBAR_ICON
+                    ed().icon
                 };
                 draw_redo_icon(surface, cx, cy, icon_box, fg);
             }
             EditorControl::Pin => {
                 draw_small_btn_bg(surface, hit.rect, false, hov, btn_r);
-                draw_toolbar_icon_sized(
-                    surface,
-                    ToolbarAction::Pin,
-                    cx,
-                    cy,
-                    icon_box,
-                    TOOLBAR_ICON,
-                );
+                draw_toolbar_icon_sized(surface, ToolbarAction::Pin, cx, cy, icon_box, ed().icon);
             }
             EditorControl::Save => {
                 draw_small_btn_bg(surface, hit.rect, false, hov, btn_r);
-                draw_toolbar_icon_sized(
-                    surface,
-                    ToolbarAction::Save,
-                    cx,
-                    cy,
-                    icon_box,
-                    TOOLBAR_ICON,
-                );
+                draw_toolbar_icon_sized(surface, ToolbarAction::Save, cx, cy, icon_box, ed().icon);
             }
             EditorControl::Copy => {
                 draw_small_btn_bg(surface, hit.rect, false, hov, btn_r);
@@ -2154,7 +2211,7 @@ fn draw_chrome_and_toolbar_buttons(
                     cx,
                     cy,
                     icon_box,
-                    if hov { ACCENT } else { TOOLBAR_ICON },
+                    if hov { ACCENT } else { ed().icon },
                 );
             }
             _ => {}
