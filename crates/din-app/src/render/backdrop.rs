@@ -22,7 +22,7 @@ pub(crate) struct BackdropStyle {
     pub tint_alpha: u8,
     /// 饱和度倍率（与 DKMaterial 面板参数的 115% 保持一致）。
     pub saturation: f32,
-    /// 浅色模式下忽略截图黑色遮罩，直接采样未压暗原图，避免半透明浅色浮层发灰。
+    /// 忽略截图黑色遮罩，直接采样未压暗原图，使浅色与暗色模式下的半透明浮层保持清晰通透。
     pub ignore_veil: bool,
 }
 
@@ -48,7 +48,7 @@ pub(crate) fn style_for_config(cfg: &MaterialConfig, scale: f32) -> Option<Backd
         blur_radius_px,
         tint_alpha: scale_alpha(70, 220, cfg.opacity),
         saturation: 1.15,
-        ignore_veil: !cfg.is_dark(),
+        ignore_veil: true,
     })
 }
 
@@ -83,7 +83,7 @@ impl Surface<'_> {
         };
 
         // 先取出浮层下方的干净背景并模糊，再画投影，避免投影的暗边被一起模糊进材质。
-        // 浅色模式下直接采样未压暗原图（选区内部仍沿用已绘制标注的缓冲），避免半透明浅色面板叠加黑色遮罩发灰。
+        // 统一忽略截图黑色遮罩，直接采样未压暗原图（选区内部仍沿用已绘制标注的缓冲），避免半透明浮层叠加暗遮罩发灰。
         let mut backdrop = if style.ignore_veil {
             if let Some(unmasked) = self.unmasked_backdrop {
                 copy_unmasked_region(self.bgra, self.width, unmasked, clip)
@@ -367,35 +367,34 @@ mod tests {
     }
 
     #[test]
-    fn light_mode_ignores_dark_veil_using_unmasked_backdrop() {
+    fn light_and_dark_modes_ignore_dark_veil_using_unmasked_backdrop() {
         let (w, h) = (32usize, 24usize);
         let orig = vec![240u8; w * h * 4];
-        let mut veiled = vec![80u8; w * h * 4];
-        for px in veiled.as_chunks_mut::<4>().0 {
-            px[3] = 255;
-        }
-        let light_cfg = MaterialConfig {
-            kind: MaterialKind::AlphaTransparency,
-            theme_mode: crate::theme::ThemeMode::Light,
-            opacity: 35,
-            ..MaterialConfig::default()
-        };
-        crate::material_host::set_active_config(light_cfg);
-        assert!(style_for_config(&light_cfg, 1.0).unwrap().ignore_veil);
+        for (theme_mode, tint, min_center) in [
+            (crate::theme::ThemeMode::Light, Rgba::new(255, 255, 255, 250), 235u8),
+            (crate::theme::ThemeMode::Dark, Rgba::new(30, 32, 36, 250), 120u8),
+        ] {
+            let mut veiled = vec![80u8; w * h * 4];
+            for px in veiled.as_chunks_mut::<4>().0 {
+                px[3] = 255;
+            }
+            let cfg = MaterialConfig {
+                kind: MaterialKind::AlphaTransparency,
+                theme_mode,
+                opacity: 35,
+                ..MaterialConfig::default()
+            };
+            crate::material_host::set_active_config(cfg);
+            assert!(style_for_config(&cfg, 1.0).unwrap().ignore_veil);
 
-        {
-            let mut s =
-                Surface::new(w, h, &mut veiled).with_unmasked_backdrop(&orig, w, 0, 0, None);
-            s.draw_material_panel(
-                PhysicalRect::new(4, 4, 24, 16),
-                4.0,
-                0,
-                Rgba::new(255, 255, 255, 250),
-                1.0,
-            );
+            {
+                let mut s =
+                    Surface::new(w, h, &mut veiled).with_unmasked_backdrop(&orig, w, 0, 0, None);
+                s.draw_material_panel(PhysicalRect::new(4, 4, 24, 16), 4.0, 0, tint, 1.0);
+            }
+            // 浅色与暗色模式均直接采样未压暗原图（240）而非压暗遮罩（80），中心亮度明显高于压暗底图。
+            let center_b = veiled[(12 * w + 16) * 4];
+            assert!(center_b >= min_center, "mode = {theme_mode:?}, center = {center_b}");
         }
-        // 浅色模式下直接采样未压暗原图（240）而非压暗遮罩（80），中心亮度应保持明亮。
-        let center_b = veiled[(12 * w + 16) * 4];
-        assert!(center_b >= 235, "center = {center_b}");
     }
 }

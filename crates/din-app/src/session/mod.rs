@@ -1969,6 +1969,13 @@ impl CaptureSession {
             self.style_popover = StylePopover::None;
             return None;
         }
+        // 右键主工具栏图形按钮：循环切换图形种类（直线 / 圆形 / 椭圆 / 矩形）并激活图形工具。
+        if self.hit_toolbar(self.cursor) == Some(ToolbarAction::Tool(ToolKind::Shape)) {
+            let next = self.canvas.shape_kind.cycle();
+            self.canvas.set_shape_kind(next);
+            self.canvas.select_tool(ToolKind::Shape);
+            return None;
+        }
         // 右键二级样式条上的颜色色块：切换对应颜色标注的简易图层显隐（不删除标注）。
         if let Some(StyleAction::Widget(StyleWidget::ColorSwatch(i))) =
             self.hit_style_bar(self.cursor)
@@ -2238,6 +2245,7 @@ mod tests {
         let mut s = test_session();
         s.selection = Some(PhysicalRect::new(100, 100, 800, 600));
         s.canvas.toggle_tool(ToolKind::Shape);
+        s.canvas.set_shape_kind(ShapeKind::Rect);
 
         // 画一个 300x160 矩形
         s.on_left_down(PhysicalPoint::new(200, 200));
@@ -2470,18 +2478,37 @@ mod tests {
             swatch1_rect.y + swatch1_rect.height as i32 / 2,
         );
 
-        // 1. 首次点击未选中色块仅切换颜色，不弹出调色板
+        let active_rect = bar
+            .items
+            .iter()
+            .find(|it| it.widget == StyleWidget::ActiveSwatch)
+            .expect("active swatch")
+            .rect;
+        let active_pt = PhysicalPoint::new(
+            active_rect.x + active_rect.width as i32 / 2,
+            active_rect.y + active_rect.height as i32 / 2,
+        );
+
+        // 1. 首次点击未选中色块切换颜色，不弹出调色板
         let orig_swatch1 = s.canvas.palette[1];
         s.trigger_style_action(StyleAction::Widget(StyleWidget::ColorSwatch(1)), swatch1_pt);
         assert_eq!(s.canvas.color, orig_swatch1);
         assert!(s.color_picker.is_none());
+        assert!(!s.canvas.hidden_colors[1]);
 
-        // 2. 再次点击已选中的色块，弹出调色板
+        // 2. 再次点击已选中的色块，隐藏该颜色图层；再点一次恢复显示
         s.trigger_style_action(StyleAction::Widget(StyleWidget::ColorSwatch(1)), swatch1_pt);
+        assert!(s.canvas.hidden_colors[1]);
+        assert!(s.color_picker.is_none());
+        s.trigger_style_action(StyleAction::Widget(StyleWidget::ColorSwatch(1)), swatch1_pt);
+        assert!(!s.canvas.hidden_colors[1]);
+
+        // 3. 点击当前色块（ActiveSwatch），弹出调色板并绑定对应槽位
+        s.trigger_style_action(StyleAction::Widget(StyleWidget::ActiveSwatch), active_pt);
         assert!(s.color_picker.is_some());
         assert_eq!(s.color_picker.as_ref().unwrap().target_swatch, Some(1));
 
-        // 3. 在调色板修改颜色后点击取消，恢复原始颜色
+        // 4. 在调色板修改颜色后点击取消，恢复原始颜色
         {
             let picker = s.color_picker.as_mut().unwrap();
             assert!(picker.paste_text("#112233"));
@@ -2498,8 +2525,8 @@ mod tests {
         assert_eq!(s.canvas.color, orig_swatch1);
         assert_eq!(s.canvas.palette[1], orig_swatch1);
 
-        // 4. 再次打开，使用吸管从画布采样并确认，应更新当前颜色及对应快捷色块并支持持久化导出
-        s.trigger_style_action(StyleAction::Widget(StyleWidget::ColorSwatch(1)), swatch1_pt);
+        // 5. 再次打开，使用吸管从画布采样并确认，应更新当前颜色及对应快捷色块并支持持久化导出
+        s.trigger_style_action(StyleAction::Widget(StyleWidget::ActiveSwatch), active_pt);
         let eye_rect = s.color_picker.as_ref().unwrap().layout().eyedropper_rect;
         let eye_pt = PhysicalPoint::new(
             eye_rect.x + eye_rect.width as i32 / 2,
@@ -2671,6 +2698,7 @@ mod tests {
 
         // 1. 画两个形状后，再次点击第一个形状的边框可重新选中并缩放移动
         s.canvas.select_tool(ToolKind::Shape);
+        s.canvas.set_shape_kind(ShapeKind::Rect);
         s.on_left_down(PhysicalPoint::new(120, 120));
         s.on_mouse_move(PhysicalPoint::new(280, 240));
         s.on_left_up(PhysicalPoint::new(280, 240));

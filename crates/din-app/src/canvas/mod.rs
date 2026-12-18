@@ -56,6 +56,17 @@ pub enum ShapeKind {
     Line,
 }
 
+impl ShapeKind {
+    pub const fn cycle(self) -> Self {
+        match self {
+            Self::Line => Self::Circle,
+            Self::Circle => Self::Ellipse,
+            Self::Ellipse => Self::Rect,
+            Self::Rect => Self::Line,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StrokeMode {
     Rect,
@@ -453,7 +464,7 @@ impl Default for AnnotationCanvas {
             hidden_colors: [false; 6],
             color: DEFAULT_COLOR,
             thickness: 6.0,
-            shape_kind: ShapeKind::Rect,
+            shape_kind: ShapeKind::Line,
             shape_filled: false,
             shape_corner_radius: 0,
             line_style: LineStyle::Solid,

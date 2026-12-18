@@ -71,7 +71,7 @@ impl Default for AnnotationPrefs {
             palette: COLOR_PALETTE,
             color: Rgba::new(0xD9, 0x4B, 0x38, 0xFF),
             thickness: 6,
-            shape_kind: ShapeKind::Rect,
+            shape_kind: ShapeKind::Line,
             shape_filled: false,
             shape_corner_radius: 0,
             line_style: LineStyle::Solid,
@@ -1717,10 +1717,10 @@ const fn shape_kind_key(k: ShapeKind) -> &'static str {
 
 fn parse_shape_kind(s: &str) -> ShapeKind {
     match s {
+        "rect" => ShapeKind::Rect,
         "ellipse" => ShapeKind::Ellipse,
         "circle" => ShapeKind::Circle,
-        "line" => ShapeKind::Line,
-        _ => ShapeKind::Rect,
+        _ => ShapeKind::Line,
     }
 }
 

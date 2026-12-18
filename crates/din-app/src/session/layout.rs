@@ -362,15 +362,17 @@ impl CaptureSession {
 
         match tool {
             ToolKind::Shape => {
-                specs.push(Some((StyleWidget::ShapeRect, sq)));
+                specs.push(Some((StyleWidget::ShapeLine, sq)));
                 specs.push(Some((StyleWidget::ShapeCircle, sq)));
                 specs.push(Some((StyleWidget::ShapeEllipse, sq)));
-                specs.push(Some((StyleWidget::ShapeLine, sq)));
+                specs.push(Some((StyleWidget::ShapeRect, sq)));
                 specs.push(None);
-                specs.push(Some((
-                    StyleWidget::ShapeFill,
-                    (62.0 * scale).round() as i32,
-                )));
+                if self.canvas.shape_kind != ShapeKind::Line {
+                    specs.push(Some((
+                        StyleWidget::ShapeFill,
+                        (62.0 * scale).round() as i32,
+                    )));
+                }
                 specs.push(Some((
                     StyleWidget::LineStylePill,
                     (74.0 * scale).round() as i32,
@@ -1084,16 +1086,8 @@ impl CaptureSession {
                             self.canvas.set_color(c);
                             self.style_popover = StylePopover::None;
                         } else if self.canvas.active_display_color() == c {
-                            let anchor = self
-                                .style_bar_layout()
-                                .and_then(|bar| {
-                                    bar.items
-                                        .iter()
-                                        .find(|it| it.widget == StyleWidget::ColorSwatch(i))
-                                        .map(|it| it.rect)
-                                })
-                                .unwrap_or_else(|| PhysicalRect::new(pt.x, pt.y, 28, 28));
-                            self.open_color_picker(Some(i), anchor);
+                            self.canvas.toggle_color_layer(i);
+                            self.style_popover = StylePopover::None;
                         } else {
                             self.canvas.set_color(c);
                             self.style_popover = StylePopover::None;

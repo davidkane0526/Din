@@ -12,7 +12,7 @@ use crate::icons::{
     draw_line_icon, draw_mode_brush_icon, draw_mode_rect_icon, draw_opacity_icon, draw_oval_icon,
     draw_shape_ellipse_icon, draw_shape_rect_icon, draw_spacing_icon, draw_text_bold_icon,
     draw_text_italic_icon, draw_text_outline_icon, draw_thickness_icon, draw_toolbar_icon,
-    fill_triangle_aa,
+    fill_triangle_aa, toolbar_icon_box_px,
 };
 use crate::session::{
     ArrowHit, CaptureSession, DragMode, PolylineHit, PopupLayout, ResizeHandle, ShapeHit,
@@ -343,7 +343,7 @@ pub(super) fn collect_toolbar_bounds(
         };
         if let Some(btn_local) = anchor_local {
             let theme = ToolbarTheme::for_scale(scale);
-            let (label, keys) = hovered_action.tooltip_parts();
+            let (label, keys) = toolbar_action_tooltip(session, hovered_action);
             if !label.is_empty() {
                 let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, scale);
                 let tip_x = (btn_local.x + btn_local.width as i32 / 2 - tip_w / 2)
@@ -490,7 +490,33 @@ pub(super) fn draw_toolbar(
         };
         let cx = local.x as f32 + local.width as f32 * 0.5;
         let cy = local.y as f32 + local.height as f32 * 0.5;
-        draw_toolbar_icon(surface, btn.action, cx, cy, theme.icon_scale, icon_color);
+        if btn.action == ToolbarAction::Tool(ToolKind::Shape) {
+            let box_px = toolbar_icon_box_px(theme.icon_scale);
+            match session.canvas.shape_kind {
+                ShapeKind::Line => draw_line_icon(surface, cx, cy, box_px, icon_color),
+                ShapeKind::Circle => {
+                    draw_shape_ellipse_icon(surface, cx, cy, theme.icon_scale, icon_color)
+                }
+                ShapeKind::Ellipse => draw_oval_icon(surface, cx, cy, box_px, icon_color),
+                ShapeKind::Rect => {
+                    draw_toolbar_icon(surface, btn.action, cx, cy, theme.icon_scale, icon_color)
+                }
+            }
+            let rx = local.right() as f32 - 3.5 * scale;
+            let by = local.bottom() as f32 - 3.5 * scale;
+            let tri_s = 4.2 * scale;
+            let corner_col = if active { ACCENT } else { ov().text_hint };
+            fill_triangle_aa(
+                surface,
+                (rx, by),
+                (rx - tri_s, by),
+                (rx, by - tri_s),
+                0.35 * scale,
+                corner_col,
+            );
+        } else {
+            draw_toolbar_icon(surface, btn.action, cx, cy, theme.icon_scale, icon_color);
+        }
     }
 
     // 检测到选区二维码时，在工具栏内动态渲染醒目的二维码图标按钮。
@@ -812,7 +838,7 @@ pub(super) fn draw_toolbar(
     }
 
     if let Some((action, btn_local)) = hovered_btn {
-        let (label, keys) = action.tooltip_parts();
+        let (label, keys) = toolbar_action_tooltip(session, action);
         if !label.is_empty() {
             let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, scale);
             let tip_x = (btn_local.x + btn_local.width as i32 / 2 - tip_w / 2)
@@ -827,6 +853,23 @@ pub(super) fn draw_toolbar(
             let tip_rect = PhysicalRect::new(tip_x, tip_y, tip_w as u32, tip_h as u32);
             draw_tooltip_card(surface, tip_rect, label, keys, scale, true, texts);
         }
+    }
+}
+
+fn toolbar_action_tooltip(
+    session: &CaptureSession,
+    action: ToolbarAction,
+) -> (&'static str, &'static [&'static str]) {
+    if action == ToolbarAction::Tool(ToolKind::Shape) {
+        let label = match session.canvas.shape_kind {
+            ShapeKind::Line => "图形：直线（右键切换）",
+            ShapeKind::Circle => "图形：圆形（右键切换）",
+            ShapeKind::Ellipse => "图形：椭圆（右键切换）",
+            ShapeKind::Rect => "图形：矩形（右键切换）",
+        };
+        (label, &[])
+    } else {
+        action.tooltip_parts()
     }
 }
 
