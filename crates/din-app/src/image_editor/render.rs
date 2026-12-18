@@ -2439,9 +2439,9 @@ mod tests {
             );
         }
 
-        // 检查标题栏左上角图标区（x: 14..36, y: 10..32）出现 Din 曜石黑底与亮青点缀像素，而非旧版橙色图标
+        // 检查标题栏左上角图标区（x: 14..36, y: 10..32）出现 Din 深海蓝黑底与白色点阵图钉像素，而非旧版橙色图标
         let mut obsidian_pixels = 0usize;
-        let mut cyan_pixels = 0usize;
+        let mut pin_dot_pixels = 0usize;
         let mut legacy_orange_pixels = 0usize;
         for py in 10..32 {
             for px in 14..36 {
@@ -2452,8 +2452,8 @@ mod tests {
                 if r < 70 && g < 80 && b < 100 {
                     obsidian_pixels += 1;
                 }
-                if b > 140 && b > r.saturating_add(30) {
-                    cyan_pixels += 1;
+                if (70..235).contains(&r) && (80..240).contains(&g) && (95..245).contains(&b) {
+                    pin_dot_pixels += 1;
                 }
                 if r > 200 && (60..170).contains(&g) && b < 90 {
                     legacy_orange_pixels += 1;
@@ -2462,11 +2462,11 @@ mod tests {
         }
         assert!(
             obsidian_pixels >= 150,
-            "expected Din obsidian dark base pixels in titlebar icon, got {obsidian_pixels}"
+            "expected Din navy dark base pixels in titlebar icon, got {obsidian_pixels}"
         );
         assert!(
-            cyan_pixels >= 2,
-            "expected Din cyan accent pixels in titlebar icon, got {cyan_pixels}"
+            pin_dot_pixels >= 10,
+            "expected Din dotted pin pixels in titlebar icon, got {pin_dot_pixels}"
         );
         assert_eq!(
             legacy_orange_pixels, 0,
