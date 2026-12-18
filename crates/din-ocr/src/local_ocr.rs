@@ -3,7 +3,8 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use din_core::{CapturedFrame, PhysicalRect};
 
@@ -44,6 +45,57 @@ pub fn detect_local_ocr_paths() -> DetectedLocalOcr {
         ocr_exe_path,
         runtime_dir,
     }
+}
+
+/// 自动探测结果缓存：微信升级后插件目录的版本号会变（如 7079 → 7080），
+/// 设置里记下的旧路径会失效，所以识别时以缓存的最新探测结果兜底。
+static DETECT_CACHE: OnceLock<Mutex<Option<(Instant, DetectedLocalOcr)>>> = OnceLock::new();
+const DETECT_TTL: Duration = Duration::from_secs(10 * 60);
+
+fn detect_cache() -> &'static Mutex<Option<(Instant, DetectedLocalOcr)>> {
+    DETECT_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// 只读缓存，不触发探测（可在界面线程调用）。
+fn cached_detection() -> Option<DetectedLocalOcr> {
+    detect_cache()
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|(_, d)| d.clone()))
+}
+
+/// 读取探测结果；缓存过期或 `force` 时重新扫描（会查注册表，只在后台线程调用）。
+fn detect_cached(force: bool) -> DetectedLocalOcr {
+    if !force {
+        if let Ok(g) = detect_cache().lock() {
+            if let Some((at, d)) = g.as_ref() {
+                if at.elapsed() < DETECT_TTL {
+                    return d.clone();
+                }
+            }
+        }
+    }
+    let fresh = detect_local_ocr_paths();
+    if let Ok(mut g) = detect_cache().lock() {
+        *g = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
+/// 程序启动时在后台探测一次本机 OCR 组件，第一次识别不用再等扫描，
+/// 设置页的「当前引擎状态」也能立即显示正确结果。
+pub fn prewarm_local_ocr_detection() {
+    std::thread::spawn(|| {
+        let _ = detect_cached(false);
+    });
+}
+
+fn spec_from_detected(d: &DetectedLocalOcr) -> Option<NativeLaunchSpec> {
+    resolve_native_launch(d.ocr_exe_path.as_deref()?, d.runtime_dir.as_deref()?)
+}
+
+fn same_launch(a: &NativeLaunchSpec, b: &NativeLaunchSpec) -> bool {
+    a.component_path == b.component_path && a.runtime_dir == b.runtime_dir
 }
 
 /// 按自然数字顺序比较两个路径字符串，确保 `[3.9.12.51] > [3.9.2.23]`、`70100 > 7079`。
@@ -350,10 +402,41 @@ impl LocalOcrEngine {
         &self.config
     }
 
-    pub fn native_launch_spec(&self) -> Option<NativeLaunchSpec> {
+    /// 设置里填写的组件与运行库能否直连。
+    fn configured_spec(&self) -> Option<NativeLaunchSpec> {
         let ocr = self.config.ocr_exe_path.as_deref()?;
         let dir = self.config.runtime_dir.as_deref()?;
         resolve_native_launch(ocr, dir)
+    }
+
+    /// 实际会用的直连参数：优先用设置里的路径，路径为空或已失效时用自动探测到的最新微信 OCR。
+    pub fn native_launch_spec(&self) -> Option<NativeLaunchSpec> {
+        self.configured_spec()
+            .or_else(|| cached_detection().as_ref().and_then(spec_from_detected))
+    }
+
+    /// 直连识别：路径失效或子进程起不来时，重新扫描一次本机微信 OCR 再试。
+    fn recognize_native(
+        &self,
+        temp_png: &Path,
+        frame: &CapturedFrame,
+    ) -> Option<Result<OcrResult, OcrError>> {
+        let first = self
+            .configured_spec()
+            .or_else(|| spec_from_detected(&detect_cached(false)));
+        let run = |spec: &NativeLaunchSpec| {
+            recognize_image_native(spec, temp_png, frame.width(), frame.height())
+        };
+        match first {
+            Some(spec) => match run(&spec) {
+                Ok(r) => Some(Ok(r)),
+                Err(err) => match spec_from_detected(&detect_cached(true)) {
+                    Some(fresh) if !same_launch(&fresh, &spec) => Some(run(&fresh)),
+                    _ => Some(Err(err)),
+                },
+            },
+            None => spec_from_detected(&detect_cached(true)).map(|spec| run(&spec)),
+        }
     }
 }
 
@@ -414,8 +497,8 @@ impl OcrEngine for LocalOcrEngine {
                 cmd.arg(dir);
             }
             run_cli_ocr(cmd, "本地 OCR 桥接器")
-        } else if let Some(spec) = self.native_launch_spec() {
-            recognize_image_native(&spec, &temp_png, frame.width(), frame.height())
+        } else if let Some(res) = self.recognize_native(&temp_png, frame) {
+            res
         } else if let Some(exe) = self
             .config
             .ocr_exe_path

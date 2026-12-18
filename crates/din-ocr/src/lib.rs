@@ -10,7 +10,10 @@ use din_core::{CapturedFrame, PhysicalRect};
 use thiserror::Error;
 
 pub use ai_ocr::{AiApiProtocol, AiVisionOcrConfig, AiVisionOcrEngine};
-pub use local_ocr::{detect_local_ocr_paths, DetectedLocalOcr, LocalOcrConfig, LocalOcrEngine};
+pub use local_ocr::{
+    detect_local_ocr_paths, prewarm_local_ocr_detection, DetectedLocalOcr, LocalOcrConfig,
+    LocalOcrEngine,
+};
 pub use pp_ocr::{PpOcrConfig, PpOcrEngine};
 pub use qr::{decode_qr_bgra, is_safe_http_url, QrDetection};
 pub use translate::{
@@ -176,16 +179,30 @@ impl OcrManager {
             return Err(OcrError::InvalidImage("图像尺寸为空".into()));
         }
 
+        let can_fallback =
+            self.config.fallback_to_windows && self.engine.kind() != OcrProviderKind::WindowsNative;
         let primary_err = if self.engine.is_available() {
             match self.engine.recognize(frame) {
-                Ok(r) => return Ok((r, self.engine.name().to_string())),
+                // 首选引擎认出了字，或者没有回退可用：直接返回。
+                Ok(r) if !r.is_empty() || !can_fallback => {
+                    return Ok((r, self.engine.name().to_string()))
+                }
+                // 首选引擎返回空结果：让 Windows OCR 再看一遍，它也认不出时才算真的没有字。
+                Ok(empty) => {
+                    if let Some((fb_name, Ok(r))) = try_windows(frame) {
+                        if !r.is_empty() {
+                            return Ok((r, format!("{fb_name}（已回退）")));
+                        }
+                    }
+                    return Ok((empty, self.engine.name().to_string()));
+                }
                 Err(err) => Some(err),
             }
         } else {
             None
         };
 
-        if self.config.fallback_to_windows && self.engine.kind() != OcrProviderKind::WindowsNative {
+        if can_fallback {
             if let Some((fb_name, Ok(r))) = try_windows(frame) {
                 return Ok((r, format!("{fb_name}（已回退）")));
             }

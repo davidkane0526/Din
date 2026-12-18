@@ -286,7 +286,10 @@ pub fn recognize_image_native(
             .ok_or_else(|| OcrError::Failed("本地 OCR 会话初始化失败".into()))?;
         session.last_used = Instant::now();
 
-        if let Err(err) = wait_ready(&session.shared, Duration::from_secs(6)) {
+        if let Err(err) = wait_ready(
+            &session.shared,
+            Duration::from_secs(if reused { 6 } else { 12 }),
+        ) {
             *guard = None;
             if reused && attempt == 0 {
                 continue;
@@ -315,7 +318,11 @@ pub fn recognize_image_native(
             return Err(OcrError::Failed("发送本地 OCR 识别请求失败".into()));
         }
 
-        match wait_task_result(&session.shared, task_id, Duration::from_secs(12)) {
+        match wait_task_result(
+            &session.shared,
+            task_id,
+            result_timeout(img_width, img_height),
+        ) {
             Ok(mut ocr) => {
                 if let Some(s) = guard.as_mut() {
                     s.last_used = Instant::now();
@@ -340,6 +347,12 @@ pub fn recognize_image_native(
     }
 
     Err(OcrError::Failed("本地 OCR 重试后仍未成功".into()))
+}
+
+/// 识别等待时间随图片大小增加：普通截图 12 秒，长截图最多 30 秒。
+fn result_timeout(w: u32, h: u32) -> Duration {
+    let mpix = (w as u64 * h as u64) / 1_000_000;
+    Duration::from_secs((12 + mpix * 3).min(30))
 }
 
 /// 若本地 OCR 长驻子进程已闲置超过 `max_idle`，主动断开并释放后台内存；返回是否执行了释放。

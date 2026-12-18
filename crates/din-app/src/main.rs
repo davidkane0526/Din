@@ -633,6 +633,8 @@ fn main() {
     };
 
     updater::cleanup_stale_update_files();
+    // 后台找一次本机微信 OCR，首次识别和设置页状态都不用再等扫描。
+    din_ocr::prewarm_local_ocr_detection();
     if let Err(err) = run_app() {
         error!("fatal error: {err}");
     }
