@@ -134,18 +134,11 @@ fn find_cmake_exe() -> Option<PathBuf> {
         return Some(path_cmake);
     }
 
-    let vswhere = PathBuf::from(
-        r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe",
-    );
+    let vswhere =
+        PathBuf::from(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe");
     if vswhere.is_file() {
         if let Ok(out) = Command::new(&vswhere)
-            .args([
-                "-latest",
-                "-products",
-                "*",
-                "-property",
-                "installationPath",
-            ])
+            .args(["-latest", "-products", "*", "-property", "installationPath"])
             .output()
         {
             if out.status.success() {

@@ -634,8 +634,7 @@ unsafe extern "system" fn card_wnd_proc(
                     if let Some(st) = slot.as_mut() {
                         st.width = w;
                         st.height = h;
-                        st.material
-                            .on_resize(w as u32, h as u32, 96.0 * st.scale);
+                        st.material.on_resize(w as u32, h as u32, 96.0 * st.scale);
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 });

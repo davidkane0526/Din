@@ -28,8 +28,8 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, GetStockObject,
     InvalidateRect, SetBkColor, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-    DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT,
-    OUT_DEFAULT_PRECIS, PAINTSTRUCT, WHITE_BRUSH,
+    DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT, OUT_DEFAULT_PRECIS,
+    PAINTSTRUCT, WHITE_BRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::Ime::ImmGetVirtualKey;
@@ -1289,8 +1289,7 @@ unsafe extern "system" fn settings_wnd_proc(
                         st.width = nw;
                         st.height = nh;
                         st.open_dropdown = None;
-                        st.material
-                            .on_resize(nw as u32, nh as u32, 96.0 * st.scale);
+                        st.material.on_resize(nw as u32, nh as u32, 96.0 * st.scale);
                         if let Some(inp) = st.focused_input.take() {
                             apply_edit_text(st, inp);
                             hide_edit = Some(st.inline_edit);

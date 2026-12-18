@@ -202,7 +202,13 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         .find(|(k, _)| *k == cfg.theme_mode)
         .map(|(_, l)| *l)
         .unwrap_or(THEME_MODE_OPTIONS[0].1);
-    ctx.dropdown_row(ry2, "深浅主题外观", theme_label, DropdownId::ThemeMode, true);
+    ctx.dropdown_row(
+        ry2,
+        "深浅主题外观",
+        theme_label,
+        DropdownId::ThemeMode,
+        true,
+    );
     ry2 += pt.row_h;
 
     let blur_custom = format!("自定义 ({})", cfg.material_blur);
@@ -211,7 +217,13 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         .find(|(v, _)| *v == cfg.material_blur)
         .map(|(_, l)| *l)
         .unwrap_or(blur_custom.as_str());
-    ctx.dropdown_row(ry2, "毛玻璃模糊半径", blur_label, DropdownId::MaterialBlur, true);
+    ctx.dropdown_row(
+        ry2,
+        "毛玻璃模糊半径",
+        blur_label,
+        DropdownId::MaterialBlur,
+        true,
+    );
     ry2 += pt.row_h;
 
     let op_custom = format!("{}%", cfg.material_opacity);
@@ -1647,10 +1659,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
             },
         ))
     } else if view.update_installing {
-        Some((
-            "正在下载并校验安装包...".to_string(),
-            ctx.palette.text_hint,
-        ))
+        Some(("正在下载并校验安装包...".to_string(), ctx.palette.text_hint))
     } else if view.update_checking {
         Some(("正在检查更新...".to_string(), ctx.palette.text_hint))
     } else {

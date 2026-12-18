@@ -283,12 +283,7 @@ pub struct DkmCapabilitiesV1 {
 extern "system" {
     fn dkm_abi_version() -> u32;
     fn dkm_query_capabilities_v1(out_caps: *mut DkmCapabilitiesV1) -> i32;
-    fn dkm_attach_v1(
-        hwnd: usize,
-        role: u32,
-        kind: u32,
-        params: *const DkmGlassParamsV1,
-    ) -> i32;
+    fn dkm_attach_v1(hwnd: usize, role: u32, kind: u32, params: *const DkmGlassParamsV1) -> i32;
     fn dkm_update_v1(hwnd: usize, params: *const DkmGlassParamsV1) -> i32;
     fn dkm_set_visible(hwnd: usize, visible: i32) -> i32;
     fn dkm_set_opacity(hwnd: usize, opacity: f32) -> i32;
@@ -687,7 +682,10 @@ mod tests {
             assert_eq!(MaterialKind::from_key(kind.as_key()), kind);
             assert_eq!(MaterialKind::from_abi(kind.to_abi()), kind);
         }
-        assert_eq!(MaterialKind::from_key("unknown"), MaterialKind::DesktopAcrylic);
+        assert_eq!(
+            MaterialKind::from_key("unknown"),
+            MaterialKind::DesktopAcrylic
+        );
     }
 
     #[test]

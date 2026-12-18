@@ -370,7 +370,11 @@ pub fn show_floating_dock() {
         &bar_fonts,
         &bar_texts,
     );
-    material.on_resize(bar_layout.width as u32, bar_layout.height as u32, 96.0 * scale);
+    material.on_resize(
+        bar_layout.width as u32,
+        bar_layout.height as u32,
+        96.0 * scale,
+    );
     material.set_visible(true);
 
     let session = ScreenDrawSession {
@@ -599,7 +603,8 @@ fn expand_dock() {
         );
         st.bar_fonts = FontSet::new(scale);
         st.present_canvas();
-        st.material.set_corner_radius_dip(st.bar_layout.radius / scale);
+        st.material
+            .set_corner_radius_dip(st.bar_layout.radius / scale);
 
         let (target_x, target_y) = match st.orientation {
             DockOrientation::Vertical => (
@@ -652,7 +657,8 @@ fn expand_dock() {
         ACTIVE_SESSION.with(|slot| {
             if let Some(st) = slot.borrow_mut().as_mut() {
                 st.present_toolbar(Some((x, y)));
-                st.material.on_resize(w as u32, h as u32, 96.0 * st.state.scale);
+                st.material
+                    .on_resize(w as u32, h as u32, 96.0 * st.state.scale);
             }
         });
         ensure_topmost_order(canvas_hwnd, bar_hwnd);
@@ -700,7 +706,8 @@ fn collapse_dock() {
         } else {
             st.canvas.take()
         };
-        st.material.set_corner_radius_dip(st.bar_layout.radius / st.state.scale);
+        st.material
+            .set_corner_radius_dip(st.bar_layout.radius / st.state.scale);
 
         let b = st.state.bounds;
         let (raw_x, raw_y) = if let Some(anchor) = st.collapsed_anchor.take() {
@@ -741,7 +748,8 @@ fn collapse_dock() {
         ACTIVE_SESSION.with(|slot| {
             if let Some(st) = slot.borrow_mut().as_mut() {
                 st.present_toolbar(Some((x, y)));
-                st.material.on_resize(w as u32, h as u32, 96.0 * st.state.scale);
+                st.material
+                    .on_resize(w as u32, h as u32, 96.0 * st.state.scale);
             }
         });
         sync_anim_timer();
@@ -772,7 +780,8 @@ fn apply_orientation_to_active_session(next: DockOrientation, notify_controller:
             st.bar_layout.width as usize * st.bar_layout.height as usize * 4,
             0,
         );
-        st.material.set_corner_radius_dip(st.bar_layout.radius / st.state.scale);
+        st.material
+            .set_corner_radius_dip(st.bar_layout.radius / st.state.scale);
         if !st.expanded {
             st.present_toolbar(None);
             return None;
@@ -812,7 +821,8 @@ fn apply_orientation_to_active_session(next: DockOrientation, notify_controller:
         ACTIVE_SESSION.with(|slot| {
             if let Some(st) = slot.borrow_mut().as_mut() {
                 st.present_toolbar(Some((x, y)));
-                st.material.on_resize(w as u32, h as u32, 96.0 * st.state.scale);
+                st.material
+                    .on_resize(w as u32, h as u32, 96.0 * st.state.scale);
             }
         });
         if let Some(ch) = canvas_hwnd {

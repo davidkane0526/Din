@@ -738,8 +738,7 @@ unsafe extern "system" fn history_wnd_proc(
                     if nw > 0 && nh > 0 {
                         st.width = nw;
                         st.height = nh;
-                        st.material
-                            .on_resize(nw as u32, nh as u32, 96.0 * st.scale);
+                        st.material.on_resize(nw as u32, nh as u32, 96.0 * st.scale);
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 }

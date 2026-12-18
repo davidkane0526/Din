@@ -75,8 +75,7 @@ impl<'a> Surface<'a> {
                 (pg + (self.bgra[idx + 1] as u32 * inv + 127) / 255).min(255) as u8;
             self.bgra[idx + 2] =
                 (pr + (self.bgra[idx + 2] as u32 * inv + 127) / 255).min(255) as u8;
-            self.bgra[idx + 3] =
-                (a + (self.bgra[idx + 3] as u32 * inv + 127) / 255).min(255) as u8;
+            self.bgra[idx + 3] = (a + (self.bgra[idx + 3] as u32 * inv + 127) / 255).min(255) as u8;
         } else {
             let inv = 255 - a;
             self.bgra[idx] = ((c.b as u32 * a + self.bgra[idx] as u32 * inv + 127) / 255) as u8;

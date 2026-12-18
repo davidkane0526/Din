@@ -33,8 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CYICON, SM_CYSCREEN, SM_CYSMICON,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
     WDA_EXCLUDEFROMCAPTURE, WM_ERASEBKGND, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_SETICON,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 
 use crate::icons::{draw_checkmark_icon, draw_chevron_icon};
@@ -198,11 +198,7 @@ pub(crate) fn toolbar_icon_color(active: bool, disabled: bool) -> Rgba {
     }
 }
 
-pub(crate) fn toolbar_icon_color_themed(
-    active: bool,
-    disabled: bool,
-    palette: &UiPalette,
-) -> Rgba {
+pub(crate) fn toolbar_icon_color_themed(active: bool, disabled: bool, palette: &UiPalette) -> Rgba {
     if active {
         ACCENT
     } else if disabled {
@@ -1296,8 +1292,7 @@ impl FloatingTooltip {
         let mut bgra = vec![0u8; (tip_w as usize) * (tip_h as usize) * 4];
         let mut texts = Vec::with_capacity(4);
         {
-            let mut surface =
-                Surface::new_premultiplied(tip_w as usize, tip_h as usize, &mut bgra);
+            let mut surface = Surface::new_premultiplied(tip_w as usize, tip_h as usize, &mut bgra);
             surface.clear_transparent();
             draw_tooltip_card_themed(
                 &mut surface,
@@ -1337,7 +1332,8 @@ impl FloatingTooltip {
             }
         }
         self.last_label = Some(label);
-        self.material.on_resize(tip_w as u32, tip_h as u32, 96.0 * s);
+        self.material
+            .on_resize(tip_w as u32, tip_h as u32, 96.0 * s);
         self.material.set_visible(true);
     }
 
@@ -1743,7 +1739,11 @@ pub(crate) fn render_popover_menu_layered(
                 text: label.into(),
                 style: TextStyle::UiSemibold,
                 align: TextAlign::Center,
-                color: if selected { WHITE } else { palette.text_primary },
+                color: if selected {
+                    WHITE
+                } else {
+                    palette.text_primary
+                },
             });
         }
     }

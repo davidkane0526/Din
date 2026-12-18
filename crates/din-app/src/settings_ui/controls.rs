@@ -587,11 +587,7 @@ pub(super) fn draw_overlay_layer(
             );
         if active_sb {
             let tr_vis = PhysicalRect::new(thumb.x, track.y, thumb.width, track.height);
-            overlay_surface.fill_rounded_rect(
-                tr_vis,
-                thumb.width as f32 * 0.5,
-                p.scrollbar_track,
-            );
+            overlay_surface.fill_rounded_rect(tr_vis, thumb.width as f32 * 0.5, p.scrollbar_track);
         }
         let thumb_col = if snap.dragging_sb {
             p.scrollbar_thumb_drag

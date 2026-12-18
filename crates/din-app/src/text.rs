@@ -1011,14 +1011,9 @@ impl FontSet {
         }
         if let Some(formats) = &self.dwrite_formats {
             let drawn = with_dwrite(|eng| unsafe {
-                draw_runs_on_d2d_target(
-                    hdc,
-                    runs,
-                    formats,
-                    &eng.dc_rt,
-                    &eng.brush,
-                    || eng.apply_ui_text_mode(),
-                );
+                draw_runs_on_d2d_target(hdc, runs, formats, &eng.dc_rt, &eng.brush, || {
+                    eng.apply_ui_text_mode()
+                });
             });
             if drawn.is_some() {
                 return;
