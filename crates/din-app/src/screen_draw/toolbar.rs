@@ -329,12 +329,12 @@ pub fn toolbar_tooltip_spec(
         },
         ToolbarBtn::ClickThrough => {
             if state.click_through {
-                ("回到绘制模式", &["Tab"])
+                ("光标：正在操作桌面（选一支笔继续画）", &["Esc"])
             } else {
-                ("鼠标穿透（操作桌面）", &["Tab"])
+                ("光标：操作桌面，标注保留", &["Esc"])
             }
         }
-        ToolbarBtn::Tool(DrawTool::Pen) => ("画笔", &["1"]),
+        ToolbarBtn::Tool(DrawTool::Pen) => ("画笔（再按 1 回到光标）", &["1"]),
         ToolbarBtn::Tool(DrawTool::Highlighter) => ("荧光笔", &["2"]),
         ToolbarBtn::Tool(DrawTool::Laser) => ("激光渐隐笔", &["3"]),
         ToolbarBtn::Tool(DrawTool::Shape) => match state.shape_kind {
@@ -372,7 +372,7 @@ pub fn toolbar_tooltip_spec(
         ToolbarBtn::Undo => ("撤销", &["Ctrl+Z"]),
         ToolbarBtn::Redo => ("重做", &["Ctrl+Y"]),
         ToolbarBtn::Clear => ("清空画布", &["C"]),
-        ToolbarBtn::Collapse => ("收起悬浮工具坞", &["Esc"]),
+        ToolbarBtn::Collapse => ("收起为悬浮图标（标注保留）", &[]),
     }
 }
 

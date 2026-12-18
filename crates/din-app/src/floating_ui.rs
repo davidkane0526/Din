@@ -1162,6 +1162,83 @@ impl FloatingTooltip {
             below_y.min((screen_h - tip_h - 4).max(4))
         };
 
+        self.present_card(tip_x, tip_y, tip_w, tip_h, label, keys);
+    }
+
+    /// 是否正在显示提示气泡。
+    pub(crate) fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// 竖向工具坞用：提示气泡贴在按钮侧边（工具坞在屏幕右半时向左弹，否则向右），
+    /// 与按钮垂直居中，不再跑到整条工具坞的上方。
+    pub(crate) fn show_beside_button(
+        &mut self,
+        bar_hwnd: HWND,
+        btn_rect: PhysicalRect,
+        label: &'static str,
+        keys: &'static [&'static str],
+    ) {
+        let mut bar_rc = RECT::default();
+        unsafe {
+            if GetWindowRect(bar_hwnd, &mut bar_rc).is_err() {
+                return;
+            }
+        }
+        let s = self.scale;
+        let t = ToolbarTheme::for_scale(s);
+        let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, s);
+        let mon = unsafe {
+            let hmon = windows::Win32::Graphics::Gdi::MonitorFromWindow(
+                bar_hwnd,
+                windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST,
+            );
+            let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO {
+                cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if windows::Win32::Graphics::Gdi::GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                mi.rcWork
+            } else {
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: GetSystemMetrics(SM_CXSCREEN),
+                    bottom: GetSystemMetrics(SM_CYSCREEN),
+                }
+            }
+        };
+        let gap = t.tooltip_gap;
+        let bar_cx = (bar_rc.left + bar_rc.right) / 2;
+        let mon_cx = (mon.left + mon.right) / 2;
+        let left_x = bar_rc.left - gap - tip_w;
+        let right_x = bar_rc.right + gap;
+        let prefer_left = bar_cx > mon_cx;
+        let tip_x = if prefer_left && left_x >= mon.left + 4 {
+            left_x
+        } else if !prefer_left && right_x + tip_w <= mon.right - 4 {
+            right_x
+        } else if left_x >= mon.left + 4 {
+            left_x
+        } else {
+            right_x.min((mon.right - tip_w - 4).max(mon.left + 4))
+        };
+        let btn_cy = bar_rc.top + btn_rect.y + btn_rect.height as i32 / 2;
+        let tip_y =
+            (btn_cy - tip_h / 2).clamp(mon.top + 4, (mon.bottom - tip_h - 4).max(mon.top + 4));
+        self.present_card(tip_x, tip_y, tip_w, tip_h, label, keys);
+    }
+
+    fn present_card(
+        &mut self,
+        tip_x: i32,
+        tip_y: i32,
+        tip_w: i32,
+        tip_h: i32,
+        label: &'static str,
+        keys: &'static [&'static str],
+    ) {
+        let s = self.scale;
         let palette = active_palette(self.material.is_translucent());
         let mut bgra = vec![0u8; (tip_w as usize) * (tip_h as usize) * 4];
         let mut texts = Vec::with_capacity(4);

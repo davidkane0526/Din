@@ -61,6 +61,9 @@ static REGISTER_CLASSES: Once = Once::new();
 static CONTROLLER_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const TIMER_ANIM: usize = 0x5201;
+/// 工具栏提示气泡的悬停延迟（与 Windows 原生工具提示接近）。
+const TIMER_TIP: usize = 0x5202;
+const TIP_DELAY_MS: u32 = 420;
 const ANIM_INTERVAL_MS: u32 = 16;
 const DRAG_THRESHOLD_PX: i32 = 5;
 
@@ -153,6 +156,8 @@ struct ScreenDrawSession {
     bar_texts: Vec<TextRun>,
     bar_fonts: FontSet,
     hovered_btn: Option<ToolbarBtn>,
+    /// 等待悬停延迟到点后再弹出提示的按钮。
+    tip_pending: Option<ToolbarBtn>,
     tracking_bar: bool,
     dragging_header: bool,
     drag_moved: bool,
@@ -232,6 +237,22 @@ impl ScreenDrawSession {
 
     fn redraw_toolbar(&mut self) {
         self.present_toolbar(None);
+    }
+
+    /// 弹出按钮提示：竖向工具坞与收起图标贴在按钮侧边，横向工具栏弹在上下方。
+    fn show_tip(&mut self, btn: ToolbarBtn) {
+        let Some(rect) = self.bar_layout.rect_of(btn) else {
+            return;
+        };
+        let (label, keys) =
+            toolbar::toolbar_tooltip_spec(btn, &self.state, self.expanded, self.orientation);
+        if !self.expanded || self.orientation == DockOrientation::Vertical {
+            self.tooltip
+                .show_beside_button(self.toolbar_hwnd, rect, label, keys);
+        } else {
+            self.tooltip
+                .show_for_button(self.toolbar_hwnd, rect, label, keys);
+        }
     }
 
     fn present_toolbar(&mut self, pos: Option<(i32, i32)>) {
@@ -406,6 +427,7 @@ pub fn show_floating_dock() {
         bar_texts,
         bar_fonts,
         hovered_btn: None,
+        tip_pending: None,
         tracking_bar: false,
         dragging_header: false,
         drag_moved: false,
@@ -851,6 +873,33 @@ fn apply_orientation_to_active_session(next: DockOrientation, notify_controller:
     }
 }
 
+/// 切到光标（鼠标穿透）：墨迹留在屏幕上，工具栏保持展开，可直接操作桌面。
+/// 已经是光标时不做任何事（与 Epic Pen 的光标按钮一致，不会来回切换）。
+fn enter_cursor_mode() {
+    let already = ACTIVE_SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_none_or(|s| s.canvas.is_none() || s.state.click_through)
+    });
+    if !already {
+        toggle_click_through();
+    }
+}
+
+/// 工具快捷键：按当前正在用的工具的键会回到光标，否则切到该工具。
+fn tool_hotkey(tool: DrawTool) {
+    let same = ACTIVE_SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|s| !s.state.click_through && s.state.tool == tool)
+    });
+    if same {
+        enter_cursor_mode();
+    } else {
+        handle_toolbar_click(ToolbarBtn::Tool(tool));
+    }
+}
+
 pub fn toggle_click_through() {
     let result = ACTIVE_SESSION.with(|slot| {
         let mut guard = slot.borrow_mut();
@@ -983,7 +1032,11 @@ fn handle_toolbar_click(btn: ToolbarBtn) {
         let st = guard.as_mut()?;
         let prev_ct = st.state.click_through;
         match btn {
-            ToolbarBtn::ClickThrough => st.state.toggle_click_through(),
+            ToolbarBtn::ClickThrough => {
+                if !st.state.click_through {
+                    st.state.toggle_click_through();
+                }
+            }
             ToolbarBtn::Tool(DrawTool::Shape) => st.state.activate_or_cycle_shape(),
             ToolbarBtn::Tool(tool) => st.state.select_tool(tool),
             ToolbarBtn::Size(idx) => st.state.select_size(idx),
@@ -1366,20 +1419,19 @@ unsafe extern "system" fn canvas_wnd_proc(
             }
 
             match vk {
-                v if v == VK_ESCAPE.0 => collapse_dock(),
+                // Epic Pen 式：Esc 回到光标（鼠标操作桌面），墨迹与工具栏都保留。
+                v if v == VK_ESCAPE.0 => enter_cursor_mode(),
                 v if v == VK_TAB.0 => toggle_click_through(),
                 v if v == b'Z' as u16 && ctrl && !shift => handle_toolbar_click(ToolbarBtn::Undo),
                 v if (v == b'Y' as u16 && ctrl) || (v == b'Z' as u16 && ctrl && shift) => {
                     handle_toolbar_click(ToolbarBtn::Redo)
                 }
-                v if v == b'1' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Pen)),
-                v if v == b'2' as u16 => {
-                    handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Highlighter))
-                }
-                v if v == b'3' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Laser)),
+                v if v == b'1' as u16 => tool_hotkey(DrawTool::Pen),
+                v if v == b'2' as u16 => tool_hotkey(DrawTool::Highlighter),
+                v if v == b'3' as u16 => tool_hotkey(DrawTool::Laser),
                 v if v == b'4' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Shape)),
-                v if v == b'5' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Text)),
-                v if v == b'6' as u16 => handle_toolbar_click(ToolbarBtn::Tool(DrawTool::Eraser)),
+                v if v == b'5' as u16 => tool_hotkey(DrawTool::Text),
+                v if v == b'6' as u16 => tool_hotkey(DrawTool::Eraser),
                 v if v == b'B' as u16 => handle_toolbar_click(ToolbarBtn::BoardCycle),
                 v if v == b'H' as u16 => handle_toolbar_click(ToolbarBtn::ToggleInkVisible),
                 v if v == b'S' as u16 => handle_toolbar_click(ToolbarBtn::Spotlight),
@@ -1469,19 +1521,22 @@ unsafe extern "system" fn toolbar_wnd_proc(
                 if next_btn != st.hovered_btn {
                     st.hovered_btn = next_btn;
                     st.redraw_toolbar();
-                }
-                if let Some(btn) = next_btn {
-                    if let Some(rect) = st.bar_layout.rect_of(btn) {
-                        let (label, keys) = toolbar::toolbar_tooltip_spec(
-                            btn,
-                            &st.state,
-                            st.expanded,
-                            st.orientation,
-                        );
-                        st.tooltip.show_for_button(hwnd, rect, label, keys);
+                    match next_btn {
+                        // 提示已在显示时，在按钮间移动立即跟随；否则等悬停延迟再弹。
+                        Some(btn) if st.tooltip.is_visible() => {
+                            st.tip_pending = None;
+                            st.show_tip(btn);
+                        }
+                        Some(btn) => {
+                            st.tip_pending = Some(btn);
+                            let _ = SetTimer(hwnd, TIMER_TIP, TIP_DELAY_MS, None);
+                        }
+                        None => {
+                            st.tip_pending = None;
+                            let _ = KillTimer(hwnd, TIMER_TIP);
+                            st.tooltip.hide();
+                        }
                     }
-                } else {
-                    st.tooltip.hide();
                 }
                 None
             });
@@ -1502,6 +1557,8 @@ unsafe extern "system" fn toolbar_wnd_proc(
             ACTIVE_SESSION.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     st.tracking_bar = false;
+                    st.tip_pending = None;
+                    let _ = KillTimer(hwnd, TIMER_TIP);
                     if st.hovered_btn.is_some() {
                         st.hovered_btn = None;
                         st.redraw_toolbar();
@@ -1527,6 +1584,9 @@ unsafe extern "system" fn toolbar_wnd_proc(
                 let Some(st) = guard.as_mut() else {
                     return PressKind::None;
                 };
+                st.tip_pending = None;
+                let _ = KillTimer(hwnd, TIMER_TIP);
+                st.tooltip.hide();
                 if !st.expanded || st.bar_layout.header_rect.contains(pt) {
                     st.dragging_header = true;
                     st.drag_moved = false;
@@ -1589,7 +1649,20 @@ unsafe extern "system" fn toolbar_wnd_proc(
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
-            collapse_dock();
+            enter_cursor_mode();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_TIP => {
+            let _ = KillTimer(hwnd, TIMER_TIP);
+            ACTIVE_SESSION.with(|slot| {
+                if let Some(st) = slot.borrow_mut().as_mut() {
+                    if let Some(btn) = st.tip_pending.take() {
+                        if st.hovered_btn == Some(btn) && !st.dragging_header {
+                            st.show_tip(btn);
+                        }
+                    }
+                }
+            });
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
