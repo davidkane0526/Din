@@ -27,7 +27,7 @@ use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, GetStockObject,
-    InvalidateRect, SetBkColor, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    InvalidateRect, SetBkColor, SetTextColor, UpdateWindow, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT, OUT_DEFAULT_PRECIS,
     PAINTSTRUCT, WHITE_BRUSH,
 };
@@ -38,30 +38,30 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_ESCAPE, VK_MENU, VK_PROCESSKEY, VK_RETURN, VK_SHIFT, VK_SNAPSHOT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, GetClientRect, GetParent, GetSystemMetrics,
-    GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, KillTimer, MoveWindow, PostMessageW,
-    PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowTextW, ShowWindow, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, EN_KILLFOCUS,
-    ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, HTCLIENT, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN,
-    SW_HIDE, SW_SHOW, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
+    BringWindowToTop, CallWindowProcW, CreateWindowExW, DefWindowProcW, GetClientRect, GetParent,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, IsIconic, KillTimer,
+    MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, CS_HREDRAW, CS_VREDRAW,
+    EN_CHANGE, EN_KILLFOCUS, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, HTCLIENT, HWND_NOTOPMOST,
+    HWND_TOPMOST, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
+    SW_RESTORE, SW_SHOW, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT, WM_SIZE, WM_SYSKEYDOWN,
     WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WS_OVERLAPPEDWINDOW,
 };
 
 use crate::canvas::COLOR_PALETTE;
 use crate::config::{apply_auto_start, AnnotationPrefs, AppConfig, DataDirSwitchOutcome};
 use crate::floating_ui::{
-    apply_cursor, apply_window_app_icon, blit_surface_with_overlay_mode, draw_modern_button_themed,
-    mouse_point, track_mouse_leave, window_scale_factor, ButtonStyle, ButtonVariant, CursorKind,
-    WM_MOUSELEAVE,
+    apply_cursor, apply_window_app_icon, blit_surface_with_overlay_mode, mouse_point,
+    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
 };
 use crate::icons::{draw_settings_icon, SettingsIconKind};
 use crate::material_host::{active_palette, set_active_config, MaterialConfig, WindowMaterial};
 use crate::render::Surface;
-use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::{PanelTheme, ACCENT, WHITE};
+use crate::text::FontSet;
+use crate::theme::PanelTheme;
 use crate::updater::{
     cached_available_update, check_latest_release, download_and_install,
     set_cached_available_update, sync_cached_from_check_result, DownloadProgress,
@@ -82,7 +82,6 @@ const TIMER_NOTICE_HIDE: usize = 101;
 const TIMER_RESET_CONFIRM: usize = 102;
 const NOTICE_DURATION_MS: u32 = 3500;
 const RESET_CONFIRM_DURATION_MS: u32 = 3500;
-const UPDATE_BADGE_RED: Rgba = Rgba::new(0xEF, 0x44, 0x44, 0xFF);
 
 pub(super) const UPDATE_SOURCE_OPTIONS: [(&str, &str); 2] =
     [("github", "GitHub"), ("cnb", "CNB 国内源")];
@@ -268,7 +267,7 @@ impl SettingsTab {
             Self::Save => "保存",
             Self::Ocr => "文字识别",
             Self::Shortcuts => "快捷键",
-            Self::ConfigMigration => "配置迁移",
+            Self::ConfigMigration => "备份与重置",
             Self::About => "关于",
         }
     }
@@ -654,11 +653,7 @@ fn open_settings_window_inner(
                 }
             }
         });
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(hwnd);
-            let _ = InvalidateRect(hwnd, None, false);
-        }
+        bring_settings_to_front(hwnd);
         return Ok(());
     }
 
@@ -687,7 +682,9 @@ fn open_settings_window_inner(
             Default::default(),
             SETTINGS_CLASS,
             w!("Din 配置"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
+            // 先隐藏创建：状态、材质、分层模式都就绪后再一次性显示，避免第一次打开时
+            // 窗口还没画好就出现（或落在其他窗口后面），用户只能再点一次。
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x,
             y,
             win_w,
@@ -807,10 +804,30 @@ fn open_settings_window_inner(
         }
     });
 
-    unsafe {
-        let _ = InvalidateRect(hwnd, None, false);
-    }
+    crate::glass_host::prepare_for_show(hwnd);
+    bring_settings_to_front(hwnd);
     Ok(())
+}
+
+/// 显示设置窗口并切到前台（最小化时先还原），随后立即重绘一帧。
+fn bring_settings_to_front(hwnd: HWND) {
+    unsafe {
+        let cmd = if IsIconic(hwnd).as_bool() {
+            SW_RESTORE
+        } else {
+            SW_SHOW
+        };
+        let _ = ShowWindow(hwnd, cmd);
+        let _ = BringWindowToTop(hwnd);
+        if !SetForegroundWindow(hwnd).as_bool() {
+            // 前台锁定时（例如由全局热键唤起）先短暂置顶再取消，保证窗口至少出现在最上层。
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        let _ = InvalidateRect(hwnd, None, false);
+        let _ = UpdateWindow(hwnd);
+    }
 }
 
 fn sync_cached_update_into_state(st: &mut SettingsState) {
@@ -961,7 +978,14 @@ fn persist_config(st: &mut SettingsState, notice: &str, sync_autostart: bool) {
     info!(notice, "settings persisted");
 }
 
-fn draw_tab_icon(surface: &mut Surface<'_>, tab: SettingsTab, cx: f32, cy: f32, s: f32, c: Rgba) {
+pub(super) fn draw_tab_icon(
+    surface: &mut Surface<'_>,
+    tab: SettingsTab,
+    cx: f32,
+    cy: f32,
+    s: f32,
+    c: Rgba,
+) {
     let kind = match tab {
         SettingsTab::System => SettingsIconKind::System,
         SettingsTab::Capture => SettingsIconKind::Capture,
@@ -975,6 +999,37 @@ fn draw_tab_icon(surface: &mut Surface<'_>, tab: SettingsTab, cx: f32, cy: f32, 
     draw_settings_icon(surface, kind, cx, cy, s, c);
 }
 
+/// 设置中心专用的尺寸：比通用面板更紧凑的列表行、更小的圆角与控件。
+pub(super) fn settings_theme(scale: f32) -> PanelTheme {
+    let mut pt = PanelTheme::for_scale(scale);
+    let s = pt.scale;
+    pt.sidebar_w = 0;
+    pt.content_pad = (28.0 * s).round() as i32;
+    pt.card_radius = 8.0 * s;
+    pt.card_pad_x = (18.0 * s).round() as i32;
+    pt.card_pad_y = (2.0 * s).round() as i32;
+    pt.row_h = (52.0 * s).round() as i32;
+    pt.ctrl_radius = 6.0 * s;
+    pt.btn_h = (32.0 * s).round() as i32;
+    pt.dropdown_w = (224.0 * s).round() as i32;
+    pt.dropdown_h = (32.0 * s).round() as i32;
+    pt
+}
+
+/// 顶部分页条的高度（DIP 换算后）。
+pub(super) fn settings_header_h(scale: f32) -> i32 {
+    (60.0 * scale).round() as i32
+}
+
+/// 内容列：居中、最宽 680 DIP。
+fn settings_column(w: i32, pt: PanelTheme) -> (i32, i32) {
+    let s = pt.scale;
+    let max_w = (680.0 * s).round() as i32;
+    let avail = (w - pt.content_pad * 2 - (12.0 * s).round() as i32).max(320);
+    let cw = avail.min(max_w);
+    ((w - cw) / 2, cw)
+}
+
 fn render_settings(st: &mut SettingsState, hdc: HDC) {
     let w = st.width;
     let h = st.height;
@@ -986,16 +1041,13 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         st.bgra.resize(need_bytes, 0);
     }
 
-    let pt = PanelTheme::for_scale(st.scale);
+    let pt = settings_theme(st.scale);
     let s = pt.scale;
     let translucent = st.material.is_translucent();
     let palette = active_palette(translucent);
     let material_status = st.material.status_summary();
-    let side_w = pt.sidebar_w;
-    let header_h = (60.0 * s).round() as i32;
-    let scrollbar_reserve = (12.0 * s).round() as i32;
-    let content_x = side_w + pt.content_pad;
-    let content_w = (w - side_w - pt.content_pad * 2 - scrollbar_reserve).max(320);
+    let header_h = settings_header_h(s);
+    let (content_x, content_w) = settings_column(w, pt);
 
     st.hits.clear();
     let mut texts = Vec::with_capacity(56);
@@ -1009,100 +1061,11 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             Surface::new(w as usize, h as usize, &mut st.bgra)
         };
 
-        // 1. 左右两栏底色与分隔线
-        surface.fill_rect(0, 0, side_w, h, palette.sidebar_bg);
-        surface.fill_rect(side_w, 0, w - side_w, h, palette.canvas_bg);
-        surface.fill_rect(side_w, 0, 1, h, palette.border);
+        // 1. 整窗一层底色（无侧栏），分页条画在第二阶段的吸顶层里。
+        surface.fill_rect(0, 0, w, h, palette.canvas_bg);
 
-        // 2. 左侧导航菜单项
-        let nav_pad = (12.0 * s).round() as i32;
-        let nav_h = (42.0 * s).round() as i32;
-        let nav_gap = (6.0 * s).round() as i32;
-        let nav_w = (side_w - nav_pad * 2).max(60);
-        let mut ny = (16.0 * s).round() as i32;
-        let has_update_badge = st.config.auto_check_update
-            && (st.update_available.is_some() || cached_available_update().is_some());
-        for tab in SettingsTab::ALL {
-            let rect = PhysicalRect::new(nav_pad, ny, nav_w as u32, nav_h as u32);
-            let active = st.tab == tab;
-            let hovered = st.hovered == Some(ControlId::Tab(tab));
-            if active {
-                surface.fill_rounded_rect(rect, 8.0 * s, ACCENT);
-            } else if hovered {
-                surface.fill_rounded_rect(rect, 8.0 * s, palette.hover);
-            }
-            let fg = if active { WHITE } else { palette.text_primary };
-            draw_tab_icon(
-                &mut surface,
-                tab,
-                rect.x as f32 + 22.0 * s,
-                rect.y as f32 + rect.height as f32 * 0.5,
-                s,
-                fg,
-            );
-            texts.push(TextRun {
-                x: rect.x + (40.0 * s).round() as i32,
-                y: rect.y,
-                width: (nav_w - (48.0 * s).round() as i32).max(40),
-                height: nav_h,
-                text: tab.label().into(),
-                style: if active {
-                    TextStyle::UiBodySemibold
-                } else {
-                    TextStyle::UiBody
-                },
-                align: TextAlign::Left,
-                color: fg,
-            });
-            if tab == SettingsTab::About && has_update_badge {
-                let dot_cx = rect.right() as f32 - 16.0 * s;
-                let dot_cy = rect.y as f32 + rect.height as f32 * 0.5;
-                let dot_r = 4.2 * s;
-                if active {
-                    surface.fill_circle(dot_cx, dot_cy, dot_r + 1.5 * s, WHITE);
-                }
-                surface.fill_circle(dot_cx, dot_cy, dot_r, UPDATE_BADGE_RED);
-            }
-            st.hits.push(HitItem {
-                id: ControlId::Tab(tab),
-                rect,
-            });
-            ny += nav_h + nav_gap;
-        }
-
-        // 左下角珊瑚红「恢复所有默认设置」按钮（支持二次点击防误触确认）
-        let reset_h = (38.0 * s).round() as i32;
-        let reset_rect = PhysicalRect::new(
-            nav_pad,
-            (h - nav_pad - reset_h).max(ny + 8),
-            nav_w as u32,
-            reset_h as u32,
-        );
-        let reset_label = if st.confirm_reset {
-            "再次点击确认恢复"
-        } else {
-            "恢复所有默认设置"
-        };
-        draw_modern_button_themed(
-            &mut surface,
-            reset_rect,
-            reset_label,
-            ButtonStyle {
-                variant: ButtonVariant::Danger,
-                hovered: st.hovered == Some(ControlId::ResetDefaults) || st.confirm_reset,
-                disabled: false,
-            },
-            pt,
-            &palette,
-            &mut texts,
-        );
-        st.hits.push(HitItem {
-            id: ControlId::ResetDefaults,
-            rect: reset_rect,
-        });
-
-        // 3. 右侧可滚动内容区（按分页分发渲染）
-        let start_y = header_h + (10.0 * s).round() as i32 - st.scroll_y;
+        // 2. 居中单列的可滚动内容
+        let start_y = header_h + (18.0 * s).round() as i32 - st.scroll_y;
         let content_hit_start = st.hits.len();
         let tab = st.tab;
         let view = TabView {
@@ -1118,6 +1081,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             download_progress: st.download_progress,
             update_status: st.update_status.as_ref(),
             material_status: &material_status,
+            confirm_reset: st.confirm_reset,
         };
         let cy = {
             let mut ctx = PageCtx {
@@ -1141,13 +1105,8 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             st.scroll_y = st.max_scroll;
         }
 
-        // 将可滚动内容区的命中矩形裁切至吸顶标题栏下方视口，防止滚出顶部的控件被误点。
-        let clip_vp = PhysicalRect::new(
-            side_w + 1,
-            header_h,
-            (w - side_w - 1).max(0) as u32,
-            (h - header_h).max(0) as u32,
-        );
+        // 内容区命中矩形裁切到分页条下方，滚出顶部的控件不能被点到。
+        let clip_vp = PhysicalRect::new(0, header_h, w.max(0) as u32, (h - header_h).max(0) as u32);
         let mut idx = content_hit_start;
         while idx < st.hits.len() {
             if let Some(inter) = st.hits[idx].rect.intersect(&clip_vp) {
@@ -1158,7 +1117,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             }
         }
 
-        // 计算右侧可视化自定义滚动条几何（仅当内容超出可视区时显示）。
+        // 右侧细滚动条（内容超出时才显示）。
         if st.max_scroll > 0 {
             let sb_w = (6.0 * s).round().max(5.0) as i32;
             let sb_x = w - sb_w - (5.0 * s).round() as i32;
@@ -1191,17 +1150,17 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         }
     }
 
-    // 4. 第二阶段顶层合成：吸顶标题栏 + 可视化滚动条 + 悬浮下拉选项菜单
+    // 3. 第二阶段顶层：吸顶分页条 + 提示胶囊 + 滚动条 + 下拉菜单
+    let has_update_badge = st.config.auto_check_update
+        && (st.update_available.is_some() || cached_available_update().is_some());
     let snap = OverlaySnapshot {
         width: w,
         height: h,
-        side_w,
         header_h,
-        content_x,
-        content_w,
         scale: s,
         palette,
-        tab_label: st.tab.label(),
+        tab: st.tab,
+        has_update_badge,
         scroll_y: st.scroll_y,
         saved_notice: st.saved_notice.clone(),
         scrollbar_track: st.scrollbar_track,

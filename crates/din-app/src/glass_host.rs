@@ -83,6 +83,7 @@ const PRF_CLIENT: isize = 0x0004;
 const PRF_ERASEBKGND: isize = 0x0008;
 const PRF_CHILDREN: isize = 0x0010;
 
+const DWMWA_TRANSITIONS_FORCEDISABLED: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(3);
 const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
 const DWMWA_BORDER_COLOR: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(34);
 
@@ -160,6 +161,18 @@ pub(crate) fn set_glass_panel(hwnd: HWND, enable: bool) {
     if hwnd.0.is_null() {
         return;
     }
+    // 伴生玻璃是面板背后的另一个窗口，系统的打开/还原/最小化缩放动画只作用在面板本身：
+    // 动画期间面板从小放大，玻璃却一开始就是完整尺寸，看起来就是"两层"。关掉面板的
+    // DWM 过渡动画，让面板和玻璃同时出现、同时消失。
+    unsafe {
+        let disable: i32 = i32::from(enable);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            (&disable as *const i32).cast(),
+            4,
+        );
+    }
     let need_post = PANELS.with(|m| {
         let mut map = m.borrow_mut();
         match map.get_mut(&key(hwnd)) {
@@ -188,6 +201,22 @@ pub(crate) fn set_glass_panel(hwnd: HWND, enable: bool) {
     if need_post {
         unsafe {
             let _ = PostMessageW(hwnd, mode_message(), WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// 立即落地面板的伴生材质模式，并在窗口显示之前提交一次完整画面。
+///
+/// 面板首次打开时调用：先隐藏创建、设好状态与材质，再调用本函数，最后显示。这样窗口一出现
+/// 就是最终样子，不会先闪一下系统标题栏或空白的分层窗口。调用方不能持有面板状态的借用。
+pub(crate) fn prepare_for_show(hwnd: HWND) {
+    if hwnd.0.is_null() {
+        return;
+    }
+    unsafe {
+        sync_mode(hwnd);
+        if is_glass_panel(hwnd) {
+            present(hwnd, window_scale_factor(hwnd));
         }
     }
 }

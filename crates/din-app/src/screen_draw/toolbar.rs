@@ -59,14 +59,14 @@ impl ScreenDrawBarLayout {
         t.icon_scale = s * 1.04;
 
         if !expanded {
-            // 收起时窗口就是 Din 图标本身（40 DIP），不再套白色圆角底框。
-            let size = (40.0 * s).round() as i32;
+            // 收起时窗口就是 Din 图标本身（32 DIP），不再套白色圆角底框。
+            let size = (32.0 * s).round() as i32;
             let full = PhysicalRect::new(0, 0, size as u32, size as u32);
             return Self {
                 orientation,
                 width: size,
                 height: size,
-                radius: 10.0 * s,
+                radius: 8.0 * s,
                 header_rect: full,
                 items: vec![ToolbarHit {
                     btn: ToolbarBtn::ToggleExpand,
@@ -430,10 +430,10 @@ pub fn render_toolbar_themed(
             WHITE,
         );
         if has_active {
-            let dot_x = layout.width as f32 - 6.5 * s;
-            let dot_y = layout.height as f32 - 6.5 * s;
-            surface.fill_circle(dot_x, dot_y, 4.6 * s, WHITE);
-            surface.fill_circle(dot_x, dot_y, 3.2 * s, palette.dock_accent);
+            let dot_x = layout.width as f32 - 5.5 * s;
+            let dot_y = layout.height as f32 - 5.5 * s;
+            surface.fill_circle(dot_x, dot_y, 4.0 * s, WHITE);
+            surface.fill_circle(dot_x, dot_y, 2.8 * s, palette.dock_accent);
         }
         return;
     }
@@ -755,8 +755,8 @@ mod tests {
 
         // Collapsed icon (identical floating icon across orientations)
         let collapsed = ScreenDrawBarLayout::compute(1.0, false, DockOrientation::Horizontal);
-        assert_eq!(collapsed.width, 40);
-        assert_eq!(collapsed.height, 40);
+        assert_eq!(collapsed.width, 32);
+        assert_eq!(collapsed.height, 32);
         let mut cbuf = vec![0u8; collapsed.width as usize * collapsed.height as usize * 4];
         render_toolbar(
             &collapsed,
@@ -768,7 +768,7 @@ mod tests {
         );
         assert!(cbuf.iter().any(|&b| b != 0));
         assert_eq!(
-            collapsed.hit_test(PhysicalPoint::new(20, 20)),
+            collapsed.hit_test(PhysicalPoint::new(16, 16)),
             Some(ToolbarBtn::ToggleExpand)
         );
 

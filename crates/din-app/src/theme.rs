@@ -576,7 +576,6 @@ pub struct PanelTheme {
     pub btn_h: i32,
     pub dropdown_w: i32,
     pub dropdown_h: i32,
-    pub checkbox_sz: i32,
 }
 
 impl PanelTheme {
@@ -594,7 +593,6 @@ impl PanelTheme {
             btn_h: (36.0 * s).round() as i32,
             dropdown_w: (236.0 * s).round() as i32,
             dropdown_h: (36.0 * s).round() as i32,
-            checkbox_sz: (18.0 * s).round() as i32,
         }
     }
 }

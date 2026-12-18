@@ -10,21 +10,22 @@ use din_core::{PhysicalRect, Rgba};
 
 use crate::config::AppConfig;
 use crate::floating_ui::{
-    draw_modern_button_themed, draw_modern_checkbox_themed, draw_modern_dropdown_themed,
-    draw_modern_input_themed, ButtonStyle, ButtonVariant,
+    draw_modern_button_themed, draw_modern_dropdown_themed, draw_modern_input_themed, ButtonStyle,
+    ButtonVariant,
 };
 use crate::icons::{draw_eye_icon, draw_file_icon, draw_folder_icon};
 use crate::render::Surface;
-use crate::text::{TextAlign, TextRun, TextStyle};
-use crate::theme::{PanelTheme, UiPalette, ACCENT, DANGER, WHITE};
+use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
+use crate::theme::{PanelTheme, UiPalette, ACCENT, ACCENT_HOVER, DANGER, WHITE};
 
 use super::{
-    ControlId, DropdownId, HitItem, InputId, NoticeKind, AI_PROTOCOL_OPTIONS,
-    ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS,
-    FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, MATERIAL_BLUR_OPTIONS,
-    MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_TINT_OPTIONS, OCR_OPTIONS,
-    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS,
-    THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    draw_tab_icon, ControlId, DropdownId, HitItem, InputId, NoticeKind, SettingsTab,
+    AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
+    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
+    MATERIAL_BLUR_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_TINT_OPTIONS,
+    OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
+    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
+    WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 输入框行右侧可选附属控件（目前仅用于 API Key 明文显示/隐藏切换）。
@@ -101,25 +102,27 @@ impl PageCtx<'_, '_> {
         );
     }
 
+    /// 分组标题：组上方一行小号次要色文字，贴近下面的分组。
     pub fn draw_section_title(&mut self, y: i32, title: &str) {
         let s = self.scale();
         self.texts.push(TextRun {
-            x: self.content_x,
-            y,
+            x: self.content_x + (4.0 * s).round() as i32,
+            y: y + (14.0 * s).round() as i32,
             width: self.content_w,
-            height: (30.0 * s).round() as i32,
+            height: (24.0 * s).round() as i32,
             text: title.into(),
-            style: TextStyle::UiTitle,
+            style: TextStyle::UiSemibold,
             align: TextAlign::Left,
-            color: self.palette.text_primary,
+            color: self.palette.text_muted,
         });
     }
 
+    /// 开关行：左侧说明文字，右侧拨动开关；整行可点。
     pub fn checkbox_row(
         &mut self,
         row_y: i32,
         label: &str,
-        bold: bool,
+        _bold: bool,
         checked: bool,
         id: ControlId,
         divider_below: bool,
@@ -129,33 +132,68 @@ impl PageCtx<'_, '_> {
         let iw = self.inner_w();
         let row_rect = PhysicalRect::new(ix, row_y, iw as u32, self.pt.row_h as u32);
         let is_hov = self.hovered == Some(id);
-        draw_modern_checkbox_themed(
-            self.surface,
-            ix,
-            row_y + self.pt.row_h / 2,
-            checked,
-            is_hov,
-            self.pt,
-            &self.palette,
+        let sw_w = (40.0 * s).round() as i32;
+        let sw_h = (20.0 * s).round() as i32;
+        let sw = PhysicalRect::new(
+            ix + iw - sw_w,
+            row_y + (self.pt.row_h - sw_h) / 2,
+            sw_w as u32,
+            sw_h as u32,
         );
+        draw_toggle_switch(self.surface, sw, checked, is_hov, s, &self.palette);
         self.texts.push(TextRun {
-            x: ix + self.pt.checkbox_sz + (12.0 * s).round() as i32,
+            x: ix,
             y: row_y,
-            width: (iw - self.pt.checkbox_sz - (16.0 * s).round() as i32).max(100),
+            width: (iw - sw_w - (16.0 * s).round() as i32).max(80),
             height: self.pt.row_h,
             text: label.into(),
-            style: if bold {
-                TextStyle::UiBodySemibold
-            } else {
-                TextStyle::UiBody
-            },
-            align: TextAlign::Left,
+            style: TextStyle::UiBody,
+            align: TextAlign::LeftEllipsis,
             color: self.palette.text_primary,
         });
         self.hits.push(HitItem { id, rect: row_rect });
         if divider_below {
             self.draw_row_divider(row_y, self.pt.row_h);
         }
+    }
+
+    /// 只读状态行：左侧标签，右侧状态点 + 状态文字（与其它行的值右对齐、同字号）。
+    pub fn status_row(&mut self, row_y: i32, label: &str, value: &str, ok: bool) {
+        let s = self.scale();
+        let ix = self.inner_x();
+        let right = ix + self.inner_w();
+        let max_val_w = (self.inner_w() as f32 * 0.62) as i32;
+        let tw = (measure_text_width(value, TextStyle::UiBody, s).ceil() as i32).min(max_val_w);
+        let tx = right - tw;
+        let dot_r = 3.5 * s;
+        let dot_cx = tx as f32 - 8.0 * s - dot_r;
+        let cy = row_y as f32 + self.pt.row_h as f32 * 0.5;
+        let dot_col = if ok {
+            Rgba::new(0x22, 0xC5, 0x5E, 0xFF)
+        } else {
+            Rgba::new(0xF5, 0x9E, 0x0B, 0xFF)
+        };
+        self.surface.fill_circle(dot_cx, cy, dot_r, dot_col);
+        self.texts.push(TextRun {
+            x: ix,
+            y: row_y,
+            width: (dot_cx as i32 - ix - (12.0 * s).round() as i32).max(60),
+            height: self.pt.row_h,
+            text: label.into(),
+            style: TextStyle::UiBody,
+            align: TextAlign::Left,
+            color: self.palette.text_primary,
+        });
+        self.texts.push(TextRun {
+            x: tx,
+            y: row_y,
+            width: tw + 2,
+            height: self.pt.row_h,
+            text: value.into(),
+            style: TextStyle::UiBody,
+            align: TextAlign::LeftEllipsis,
+            color: self.palette.text_muted,
+        });
     }
 
     pub fn dropdown_row(
@@ -496,13 +534,11 @@ impl PageCtx<'_, '_> {
 pub(super) struct OverlaySnapshot<'a> {
     pub width: i32,
     pub height: i32,
-    pub side_w: i32,
     pub header_h: i32,
-    pub content_x: i32,
-    pub content_w: i32,
     pub scale: f32,
     pub palette: UiPalette,
-    pub tab_label: &'static str,
+    pub tab: SettingsTab,
+    pub has_update_badge: bool,
     pub scroll_y: i32,
     pub saved_notice: Option<(NoticeKind, String)>,
     pub scrollbar_track: Option<PhysicalRect>,
@@ -523,55 +559,38 @@ pub(super) fn draw_overlay_layer(
     let s = snap.scale;
     let p = &snap.palette;
 
-    // 1. 吸顶标题栏（含页面标题、分色自动淡出胶囊、滚动底部分隔线；使用 replace_rect 彻底遮盖下方滚动内容）
-    overlay_surface.replace_rect(
-        snap.side_w + 1,
-        0,
-        (snap.width - snap.side_w - 1).max(0),
-        snap.header_h,
-        p.header_bg,
-    );
+    // 1. 吸顶分页条：整条盖住下方滚动内容，居中一组分段式标签。
+    overlay_surface.replace_rect(0, 0, snap.width.max(0), snap.header_h, p.header_bg);
     if snap.scroll_y > 0 {
-        overlay_surface.fill_rect(
-            snap.side_w + 1,
-            snap.header_h - 1,
-            (snap.width - snap.side_w - 1).max(0),
-            1,
-            p.border,
-        );
+        overlay_surface.fill_rect(0, snap.header_h - 1, snap.width.max(0), 1, p.border);
     }
-    let title_h = (34.0 * s).round() as i32;
-    let title_y = (snap.header_h - title_h) / 2;
-    overlay_texts.push(TextRun {
-        x: snap.content_x,
-        y: title_y,
-        width: (snap.content_w / 2).max(120),
-        height: title_h,
-        text: snap.tab_label.into(),
-        style: TextStyle::UiTitle,
-        align: TextAlign::Left,
-        color: p.text_primary,
-    });
+    draw_tab_strip(snap, overlay_surface, overlay_texts, overlay_hits);
+
+    // 保存提示：底部居中的小胶囊，不挡分页条。
     if let Some((kind, notice)) = snap.saved_notice.as_ref() {
-        let nw = (268.0 * s).round().min(snap.content_w as f32 * 0.56) as i32;
-        let nh = (28.0 * s).round() as i32;
-        let nr = PhysicalRect::new(
-            snap.content_x + snap.content_w - nw,
-            (snap.header_h - nh) / 2,
-            nw as u32,
-            nh as u32,
-        );
         let (bg, fg, prefix) = match kind {
             NoticeKind::Success => (p.success_soft, p.success_text, "✓"),
             NoticeKind::Warning => (p.danger_soft, DANGER, "!"),
         };
+        let text = format!("{prefix}  {notice}");
+        let tw = measure_text_width(&text, TextStyle::UiCaption, s).ceil() as i32;
+        let nh = (30.0 * s).round() as i32;
+        let nw = (tw + (32.0 * s).round() as i32).min(snap.width - (32.0 * s).round() as i32);
+        let nr = PhysicalRect::new(
+            (snap.width - nw) / 2,
+            snap.height - nh - (18.0 * s).round() as i32,
+            nw.max(1) as u32,
+            nh as u32,
+        );
+        overlay_surface.fill_rounded_rect(nr, nh as f32 * 0.5, p.dropdown_bg);
         overlay_surface.fill_rounded_rect(nr, nh as f32 * 0.5, bg);
+        overlay_surface.stroke_rounded_rect(nr, nh as f32 * 0.5, 1.0, p.border);
         overlay_texts.push(TextRun {
-            x: nr.x + (10.0 * s).round() as i32,
+            x: nr.x,
             y: nr.y,
-            width: (nw - (20.0 * s).round() as i32).max(40),
+            width: nw,
             height: nh,
-            text: format!("{prefix} {notice}"),
+            text,
             style: TextStyle::UiCaption,
             align: TextAlign::Center,
             color: fg,
@@ -826,6 +845,144 @@ pub(super) fn draw_overlay_layer(
 }
 
 /// 在圆角小色块底部绘制轻量棋盘格（用于展示半透明自定义色板颜色）。
+/// 拨动开关：开为强调色轨道 + 右侧白色圆钮，关为描边轨道 + 左侧灰色圆钮。
+pub(super) fn draw_toggle_switch(
+    surface: &mut Surface<'_>,
+    r: PhysicalRect,
+    on: bool,
+    hovered: bool,
+    s: f32,
+    p: &UiPalette,
+) {
+    let h = r.height as f32;
+    let radius = h * 0.5;
+    let cy = r.y as f32 + radius;
+    if on {
+        surface.fill_rounded_rect(r, radius, if hovered { ACCENT_HOVER } else { ACCENT });
+        let kr = radius - 4.0 * s;
+        surface.fill_circle(r.right() as f32 - radius, cy, kr, WHITE);
+    } else {
+        surface.fill_rounded_rect(r, radius, p.input_bg);
+        surface.stroke_rounded_rect(
+            r,
+            radius,
+            (1.2 * s).max(1.0),
+            if hovered {
+                p.text_muted
+            } else {
+                p.control_border
+            },
+        );
+        let kr = radius - 5.0 * s;
+        surface.fill_circle(r.x as f32 + radius, cy, kr, p.text_muted);
+    }
+}
+
+/// 顶部分段式分页条：浅底轨道 + 当前页白色胶囊，窗口太窄时自动省掉图标。
+fn draw_tab_strip(
+    snap: &OverlaySnapshot<'_>,
+    surface: &mut Surface<'_>,
+    texts: &mut Vec<TextRun>,
+    hits: &mut Vec<HitItem>,
+) {
+    let s = snap.scale;
+    let p = &snap.palette;
+    let tab_h = (32.0 * s).round() as i32;
+    let pad = (3.0 * s).round() as i32;
+    let gap = (2.0 * s).round() as i32;
+    let icon = 16.0 * s;
+    let icon_gap = (6.0 * s).round() as i32;
+    let max_w = snap.width - (24.0 * s).round() as i32;
+
+    let measure = |with_icons: bool, pad_x: i32| -> Vec<i32> {
+        SettingsTab::ALL
+            .iter()
+            .map(|t| {
+                let tw = measure_text_width(t.label(), TextStyle::UiBodySemibold, s).ceil() as i32;
+                let iw = if with_icons {
+                    icon.round() as i32 + icon_gap
+                } else {
+                    0
+                };
+                tw + iw + pad_x * 2
+            })
+            .collect()
+    };
+    let total = |ws: &[i32]| ws.iter().sum::<i32>() + gap * (ws.len() as i32 - 1) + pad * 2;
+    let mut with_icons = true;
+    let mut pad_x = (14.0 * s).round() as i32;
+    let mut widths = measure(true, pad_x);
+    if total(&widths) > max_w {
+        with_icons = false;
+        widths = measure(false, pad_x);
+    }
+    if total(&widths) > max_w {
+        pad_x = (8.0 * s).round() as i32;
+        widths = measure(false, pad_x);
+    }
+    let strip_w = total(&widths);
+    let strip_h = tab_h + pad * 2;
+    let strip = PhysicalRect::new(
+        (snap.width - strip_w) / 2,
+        (snap.header_h - strip_h) / 2,
+        strip_w.max(1) as u32,
+        strip_h as u32,
+    );
+    surface.fill_rounded_rect(strip, strip_h as f32 * 0.5, p.hover);
+
+    let mut x = strip.x + pad;
+    for (tab, tw) in SettingsTab::ALL.iter().copied().zip(widths) {
+        let rect = PhysicalRect::new(x, strip.y + pad, tw as u32, tab_h as u32);
+        let active = snap.tab == tab;
+        let hovered = snap.hovered == Some(ControlId::Tab(tab));
+        if active {
+            surface.fill_rounded_rect(rect, tab_h as f32 * 0.5, p.card_elevated_bg);
+            surface.stroke_rounded_rect(rect, tab_h as f32 * 0.5, 1.0, p.border);
+        } else if hovered {
+            surface.fill_rounded_rect(rect, tab_h as f32 * 0.5, p.hover);
+        }
+        let fg = if active { p.text_primary } else { p.text_muted };
+        let mut tx = rect.x + pad_x;
+        if with_icons {
+            let ic = if active { ACCENT } else { p.text_muted };
+            draw_tab_icon(
+                surface,
+                tab,
+                tx as f32 + icon * 0.5,
+                rect.y as f32 + tab_h as f32 * 0.5,
+                s * 0.9,
+                ic,
+            );
+            tx += icon.round() as i32 + icon_gap;
+        }
+        texts.push(TextRun {
+            x: tx,
+            y: rect.y,
+            width: (rect.right() - tx - pad_x + (4.0 * s).round() as i32).max(10),
+            height: tab_h,
+            text: tab.label().into(),
+            style: if active {
+                TextStyle::UiBodySemibold
+            } else {
+                TextStyle::UiBody
+            },
+            align: TextAlign::Left,
+            color: fg,
+        });
+        if tab == SettingsTab::About && snap.has_update_badge {
+            let r = 3.5 * s;
+            let dcx = rect.right() as f32 - pad_x as f32 * 0.5;
+            let dcy = rect.y as f32 + 9.0 * s;
+            surface.fill_circle(dcx, dcy, r, Rgba::new(0xEF, 0x44, 0x44, 0xFF));
+        }
+        hits.push(HitItem {
+            id: ControlId::Tab(tab),
+            rect,
+        });
+        x += tw + gap;
+    }
+}
+
 pub(super) fn draw_mini_checkerboard(surface: &mut Surface<'_>, rect: PhysicalRect, scale: f32) {
     let cell = (4.0 * scale).round().max(3.0) as i32;
     let dark = Rgba::new(0xD4, 0xD8, 0xE2, 0xFF);

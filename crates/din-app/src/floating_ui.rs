@@ -37,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_POPUP,
 };
 
-use crate::icons::{draw_checkmark_icon, draw_chevron_icon};
+use crate::icons::draw_chevron_icon;
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
@@ -405,38 +405,6 @@ pub(crate) fn draw_panel_card_themed(
 ) {
     surface.fill_rounded_rect(rect, pt.card_radius, palette.card_bg);
     surface.stroke_rounded_rect(rect, pt.card_radius, 1.0, palette.border);
-}
-
-pub(crate) fn draw_modern_checkbox_themed(
-    surface: &mut Surface<'_>,
-    x: i32,
-    cy: i32,
-    checked: bool,
-    hovered: bool,
-    pt: PanelTheme,
-    palette: &UiPalette,
-) {
-    let sz = pt.checkbox_sz;
-    let r = PhysicalRect::new(x, cy - sz / 2, sz as u32, sz as u32);
-    let radius = 4.5 * pt.scale;
-    if checked {
-        surface.fill_rounded_rect(r, radius, if hovered { ACCENT_HOVER } else { ACCENT });
-        let cx = r.x as f32 + sz as f32 * 0.5;
-        let cyf = r.y as f32 + sz as f32 * 0.5;
-        draw_checkmark_icon(surface, cx, cyf, sz as f32 * 0.85, WHITE);
-    } else {
-        surface.fill_rounded_rect(r, radius, palette.input_bg);
-        surface.stroke_rounded_rect(
-            r,
-            radius,
-            (1.2 * pt.scale).max(1.0),
-            if hovered {
-                ACCENT
-            } else {
-                palette.control_border
-            },
-        );
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

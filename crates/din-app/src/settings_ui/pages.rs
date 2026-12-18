@@ -50,6 +50,23 @@ pub(super) struct TabView<'a> {
     pub download_progress: Option<crate::updater::DownloadProgress>,
     pub update_status: Option<&'a (bool, String, Option<String>)>,
     pub material_status: &'a str,
+    pub confirm_reset: bool,
+}
+
+/// 把材质引擎的完整状态压成一行短文字：「已激活 · 持久亚克力」。
+fn short_material_status(full: &str) -> (String, bool) {
+    if let Some(rest) = full.strip_prefix("已激活：") {
+        let name = rest.split('（').next().unwrap_or(rest).trim();
+        return (format!("已激活 · {name}"), true);
+    }
+    if let Some(rest) = full.strip_prefix("已降级：") {
+        let name = rest.split('（').next().unwrap_or(rest).trim();
+        return (format!("已降级 · {name}"), false);
+    }
+    if full.contains("纯色") && full.starts_with("已关闭") {
+        return ("已关闭 · 纯色".to_string(), true);
+    }
+    (full.split('（').next().unwrap_or(full).to_string(), false)
 }
 
 /// 分发绘制当前激活的设置分页，返回内容区底部的逻辑 Y 坐标（用于计算滚动高度）。
@@ -66,7 +83,7 @@ pub(super) fn render_active_tab(
         SettingsTab::Save => render_save_tab(ctx, view, start_y),
         SettingsTab::Ocr => render_ocr_tab(ctx, view, start_y),
         SettingsTab::Shortcuts => render_shortcuts_tab(ctx, view, start_y),
-        SettingsTab::ConfigMigration => render_config_migration_tab(ctx, start_y),
+        SettingsTab::ConfigMigration => render_config_migration_tab(ctx, view, start_y),
         SettingsTab::About => render_about_tab(ctx, view, start_y),
     }
 }
@@ -191,29 +208,8 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     ctx.dropdown_row(ry2, "主题", theme_label, DropdownId::ThemeMode, true);
     ry2 += pt.row_h;
 
-    let ix = ctx.inner_x();
-    let iw = ctx.inner_w();
-    let lbl_w = (120.0 * s).round() as i32;
-    ctx.texts.push(TextRun {
-        x: ix,
-        y: ry2,
-        width: lbl_w,
-        height: pt.row_h,
-        text: "材质引擎状态".into(),
-        style: TextStyle::UiBody,
-        align: TextAlign::Left,
-        color: ctx.palette.text_primary,
-    });
-    ctx.texts.push(TextRun {
-        x: ix + lbl_w + (8.0 * s).round() as i32,
-        y: ry2,
-        width: (iw - lbl_w - (8.0 * s).round() as i32).max(80),
-        height: pt.row_h,
-        text: view.material_status.to_string(),
-        style: TextStyle::UiCaption,
-        align: TextAlign::LeftEllipsis,
-        color: ctx.palette.text_muted,
-    });
+    let (status_text, status_ok) = short_material_status(view.material_status);
+    ctx.status_row(ry2, "材质引擎状态", &status_text, status_ok);
     cy += card2_h + (24.0 * s).round() as i32;
 
     // 卡片 3 / 4：浅色、深色主题各一套材质
@@ -1519,8 +1515,11 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
     cy + card_h
 }
 
-fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, cy: i32) -> i32 {
+fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) -> i32 {
     let pt = ctx.pt;
+    let s = ctx.scale();
+    ctx.draw_section_title(cy, "备份");
+    cy += (42.0 * s).round() as i32;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 2;
     draw_panel_card_themed(
         ctx.surface,
@@ -1552,8 +1551,36 @@ fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, cy: i32) -> i32 {
         ControlId::ImportConfig,
         false,
     );
+    cy += card_h + (24.0 * s).round() as i32;
 
-    cy + card_h
+    ctx.draw_section_title(cy, "重置");
+    cy += (42.0 * s).round() as i32;
+    let card2_h = pt.card_pad_y * 2 + pt.row_h;
+    draw_panel_card_themed(
+        ctx.surface,
+        PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card2_h as u32),
+        pt,
+        &ctx.palette,
+    );
+    ctx.action_row(
+        cy + pt.card_pad_y,
+        if view.confirm_reset {
+            "所有设置都会恢复为默认值，再点一次确认"
+        } else {
+            "把所有设置恢复为默认值"
+        },
+        if view.confirm_reset {
+            "确认恢复"
+        } else {
+            "恢复默认"
+        },
+        108.0,
+        ButtonVariant::Danger,
+        false,
+        ControlId::ResetDefaults,
+        false,
+    );
+    cy + card2_h
 }
 
 fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i32 {
