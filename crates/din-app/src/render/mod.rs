@@ -1293,6 +1293,7 @@ mod tests {
 
         // 5. 激活形状工具（二级样式条 + 滑块弹层 + 活动图形控点 + 标注层）
         let _ = session.trigger_toolbar(ToolbarAction::Tool(ToolKind::Shape));
+        session.canvas.set_shape_kind(ShapeKind::Rect);
         assert_step(
             "activate-shape",
             &session,
