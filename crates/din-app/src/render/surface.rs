@@ -318,16 +318,53 @@ impl<'a> Surface<'a> {
         }
     }
 
-    /// 3 层轻量叠加投影，替代逐像素 sqrt 模糊以保持 120fps 流畅度。
+    /// 柔和投影：按圆角矩形的有向距离解析计算两层（环境光 + 主光）高斯状衰减，
+    /// 边缘连续无台阶；扩散范围随 `offset_y`（调用方已按 DPI 换算）等比放大，
+    /// 浮层自身覆盖的区域不画，避免半透明面板底下透出一层灰。
     pub(crate) fn draw_soft_shadow(&mut self, r: PhysicalRect, radius: f32, offset_y: i32) {
-        for (expand, alpha) in [(6, 16u8), (3, 24u8), (1, 34u8)] {
-            let sr = PhysicalRect::new(
-                r.x - expand,
-                r.y + offset_y - expand / 2,
-                (r.width as i32 + expand * 2).max(0) as u32,
-                (r.height as i32 + expand * 2).max(0) as u32,
-            );
-            self.fill_rounded_rect(sr, radius + expand as f32 * 0.5, Rgba::new(0, 0, 0, alpha));
+        if r.width == 0 || r.height == 0 {
+            return;
+        }
+        let reach = shadow_reach(offset_y);
+        let reach_f = reach as f32;
+        let off = offset_y.max(0) as f32;
+        let rw = r.width as f32;
+        let rh = r.height as f32;
+        let rad = radius.min(rw * 0.5).min(rh * 0.5).max(0.0);
+        let cx = r.x as f32 + rw * 0.5;
+        let cy = r.y as f32 + rh * 0.5;
+        let hx = rw * 0.5 - rad;
+        let hy = rh * 0.5 - rad;
+        // 主光层：略收窄后下移，形成底部更浓、顶部几乎看不见的自然投影。
+        let key_inset = (reach_f * 0.18).min(rw * 0.25);
+        let key_sigma = reach_f * 0.42;
+        let amb_sigma = reach_f * 0.22;
+        let key_a = 0.17f32;
+        let amb_a = 0.07f32;
+
+        let x0 = (r.x - reach).max(0);
+        let y0 = (r.y - reach / 2).max(0);
+        let x1 = (r.right() + reach).min(self.width as i32);
+        let y1 = (r.bottom() + offset_y.max(0) + reach).min(self.height as i32);
+        for py in y0..y1 {
+            let fy = py as f32 + 0.5;
+            for px in x0..x1 {
+                let fx = px as f32 + 0.5;
+                let dx = (fx - cx).abs() - hx;
+                let d_panel = sd_rounded_box(dx, (fy - cy).abs() - hy, rad);
+                let panel_cov = (0.5 - d_panel).clamp(0.0, 1.0);
+                if panel_cov >= 1.0 {
+                    continue;
+                }
+                let d_amb = d_panel;
+                let d_key = sd_rounded_box(dx + key_inset, (fy - cy - off).abs() - hy, rad);
+                let a =
+                    key_a * soft_falloff(d_key, key_sigma) + amb_a * soft_falloff(d_amb, amb_sigma);
+                let a = a * (1.0 - panel_cov);
+                if a > 0.003 {
+                    self.blend_pixel(px, py, Rgba::new(0, 0, 0, 255), a.min(1.0));
+                }
+            }
         }
     }
 
@@ -451,6 +488,19 @@ fn hsv_to_rgba(h: f32, s: f32, v: f32) -> Rgba {
         ((b + m) * 255.0).round() as u8,
         255,
     )
+}
+
+/// 投影最大扩散距离（物理像素），与 `shadow_bounds` 的脏区外扩保持一致。
+#[inline]
+pub(super) fn shadow_reach(offset_y: i32) -> i32 {
+    ((offset_y.max(1) as f32) * 3.4).clamp(7.0, 22.0).ceil() as i32
+}
+
+/// 有向距离 → 覆盖率的平滑衰减（近似高斯模糊后的边缘，erfc 的 tanh 近似）。
+#[inline]
+fn soft_falloff(d: f32, sigma: f32) -> f32 {
+    let t = d / sigma.max(0.5);
+    0.5 - 0.5 * (t * 1.1).tanh()
 }
 
 #[inline]

@@ -269,15 +269,109 @@ impl UiPalette {
     }
 }
 
+/// 截图浮层（主工具栏、二级样式条、弹出菜单、快捷键提示卡、放大镜、尺寸胶囊）共用的
+/// 统一色板：跟随设置里的深浅主题，浅色与深色各一套，保证工具栏和提示面板始终同色系。
+#[derive(Debug, Clone, Copy)]
+pub struct OverlayPalette {
+    pub dark: bool,
+    /// 面板底色（软件亚克力着色，带少量透明度让背后的截图透出来）。
+    pub bg: Rgba,
+    pub border: Rgba,
+    pub divider: Rgba,
+    pub hover: Rgba,
+    pub active: Rgba,
+    pub grip: Rgba,
+    pub icon: Rgba,
+    pub icon_disabled: Rgba,
+    pub key_bg: Rgba,
+    pub key_text: Rgba,
+    pub text_primary: Rgba,
+    pub text_secondary: Rgba,
+    pub text_hint: Rgba,
+    /// 面板内的次级底色（二维码预览框、输入胶囊等）。
+    pub surface: Rgba,
+    pub surface_border: Rgba,
+    pub input_bg: Rgba,
+}
+
+pub const OVERLAY_LIGHT: OverlayPalette = OverlayPalette {
+    dark: false,
+    bg: Rgba::new(0xFB, 0xFC, 0xFD, 0xEE),
+    border: Rgba::new(0x10, 0x18, 0x28, 0x1C),
+    divider: Rgba::new(0x10, 0x18, 0x28, 0x14),
+    hover: Rgba::new(0x10, 0x18, 0x28, 0x0F),
+    active: Rgba::new(0x25, 0x89, 0xFF, 0x1F),
+    grip: Rgba::new(0x10, 0x18, 0x28, 0x3A),
+    icon: Rgba::new(0x2A, 0x2F, 0x37, 0xFF),
+    icon_disabled: Rgba::new(0x10, 0x18, 0x28, 0x3C),
+    key_bg: Rgba::new(0x10, 0x18, 0x28, 0x10),
+    key_text: Rgba::new(0x3B, 0x43, 0x50, 0xFF),
+    text_primary: Rgba::new(0x22, 0x27, 0x30, 0xFF),
+    text_secondary: Rgba::new(0x5A, 0x63, 0x71, 0xFF),
+    text_hint: Rgba::new(0x83, 0x8C, 0x9B, 0xFF),
+    surface: Rgba::new(0x10, 0x18, 0x28, 0x08),
+    surface_border: Rgba::new(0x10, 0x18, 0x28, 0x12),
+    input_bg: Rgba::new(0xFF, 0xFF, 0xFF, 0xFF),
+};
+
+pub const OVERLAY_DARK: OverlayPalette = OverlayPalette {
+    dark: true,
+    bg: Rgba::new(0x1D, 0x20, 0x27, 0xE8),
+    border: Rgba::new(0xFF, 0xFF, 0xFF, 0x1E),
+    divider: Rgba::new(0xFF, 0xFF, 0xFF, 0x14),
+    hover: Rgba::new(0xFF, 0xFF, 0xFF, 0x14),
+    active: Rgba::new(0x3B, 0x95, 0xFF, 0x38),
+    grip: Rgba::new(0xFF, 0xFF, 0xFF, 0x42),
+    icon: Rgba::new(0xEC, 0xEF, 0xF4, 0xFF),
+    icon_disabled: Rgba::new(0xFF, 0xFF, 0xFF, 0x3A),
+    key_bg: Rgba::new(0xFF, 0xFF, 0xFF, 0x18),
+    key_text: Rgba::new(0xDA, 0xDF, 0xE7, 0xFF),
+    text_primary: Rgba::new(0xF1, 0xF3, 0xF7, 0xFF),
+    text_secondary: Rgba::new(0xA8, 0xB0, 0xBD, 0xFF),
+    text_hint: Rgba::new(0x88, 0x91, 0xA0, 0xFF),
+    surface: Rgba::new(0xFF, 0xFF, 0xFF, 0x0C),
+    surface_border: Rgba::new(0xFF, 0xFF, 0xFF, 0x18),
+    input_bg: Rgba::new(0x2B, 0x2F, 0x38, 0xFF),
+};
+
+static OVERLAY_IS_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 切换截图浮层的深浅色板（随材质配置一起同步，见 `material_host::set_active_config`）。
+#[cfg_attr(test, allow(dead_code))]
+pub fn set_overlay_dark(dark: bool) {
+    OVERLAY_IS_DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 当前截图浮层色板。
+#[inline]
+pub fn ov() -> &'static OverlayPalette {
+    if OVERLAY_IS_DARK.load(std::sync::atomic::Ordering::Relaxed) {
+        &OVERLAY_DARK
+    } else {
+        &OVERLAY_LIGHT
+    }
+}
+
+impl OverlayPalette {
+    /// 供提示气泡等沿用 `UiPalette` 接口的组件使用的等价调色板。
+    pub fn ui(&self) -> UiPalette {
+        let mut p = UiPalette::resolve(self.dark, false, 100);
+        p.toolbar_bg = self.bg;
+        p.border = self.border;
+        p.hover = self.hover;
+        p.active_bg = self.active;
+        p.text_primary = self.text_primary;
+        p.key_bg = self.key_bg;
+        p.icon_disabled = self.icon_disabled;
+        p
+    }
+}
+
 /// 全局统一主题色板（主截图工具栏、长截图工具栏、录屏工具栏、放大镜与提示气泡共用）
 pub const ACCENT: Rgba = Rgba::new(0x25, 0x89, 0xFF, 0xFF);
 pub const ACCENT_SOFT: Rgba = Rgba::new(0x25, 0x89, 0xFF, 0x66);
 pub const CONTRAST_OUTLINE: Rgba = Rgba::new(0x00, 0x00, 0x00, 0x8C);
 pub const WHITE: Rgba = Rgba::new(0xFF, 0xFF, 0xFF, 0xFF);
-
-pub const GLASS_BG: Rgba = Rgba::new(0x18, 0x1A, 0x20, 0xE8);
-pub const GLASS_BORDER: Rgba = Rgba::new(0xFF, 0xFF, 0xFF, 0x26);
-pub const GLASS_DIVIDER: Rgba = Rgba::new(0xFF, 0xFF, 0xFF, 0x16);
 
 pub const TOOLBAR_BG: Rgba = Rgba::new(0xFF, 0xFF, 0xFF, 0xFA);
 pub const TOOLBAR_BORDER: Rgba = Rgba::new(0xE2, 0xE6, 0xED, 0xFF);
@@ -302,7 +396,6 @@ pub const PANEL_DIVIDER: Rgba = Rgba::new(0xEE, 0xF0, 0xF4, 0xFF);
 pub const CONTROL_BORDER: Rgba = Rgba::new(0xD8, 0xDE, 0xE8, 0xFF);
 
 pub const TEXT_PRIMARY: Rgba = Rgba::new(0xF5, 0xF7, 0xFA, 0xFF);
-pub const TEXT_SECONDARY: Rgba = Rgba::new(0x9A, 0xA3, 0xB2, 0xFF);
 pub const TEXT_HINT: Rgba = Rgba::new(0x78, 0x82, 0x94, 0xFF);
 pub const TEXT_MUTED: Rgba = Rgba::new(0x52, 0x5B, 0x6A, 0xFF);
 
@@ -356,12 +449,13 @@ pub struct ToolbarTheme {
 impl ToolbarTheme {
     pub fn for_scale(scale: f32) -> Self {
         let s = scale.clamp(1.0, 3.0);
-        let pad_x = (10.0 * s).round() as i32;
-        let pad_y = (6.0 * s).round() as i32;
-        let grip_w = (18.0 * s).round() as i32;
-        let btn_size = (38.0 * s).round() as i32;
-        let gap = (4.0 * s).round() as i32;
-        let divider_w = (12.0 * s).round() as i32;
+        // v0.6.3：整体收紧约 15%，按钮 32、图标约 20 DIP，更接近系统原生浮动工具栏的密度。
+        let pad_x = (6.0 * s).round() as i32;
+        let pad_y = (5.0 * s).round() as i32;
+        let grip_w = (14.0 * s).round() as i32;
+        let btn_size = (32.0 * s).round() as i32;
+        let gap = (2.0 * s).round() as i32;
+        let divider_w = (9.0 * s).round() as i32;
         Self {
             scale: s,
             pad_x,
@@ -371,25 +465,25 @@ impl ToolbarTheme {
             gap,
             divider_w,
             bar_h: pad_y * 2 + btn_size,
-            margin: (10.0 * s).round() as i32,
-            bar_radius: 10.0 * s,
-            btn_radius: 6.0 * s,
+            margin: (8.0 * s).round() as i32,
+            bar_radius: 11.0 * s,
+            btn_radius: 7.0 * s,
             border_width: 1.0,
-            icon_scale: s * 1.24,
-            tooltip_h: (30.0 * s).round() as i32,
-            tooltip_radius: 9.0 * s,
-            tooltip_gap: (8.0 * s).round() as i32,
-            tooltip_pad_x: (10.0 * s).round() as i32,
-            tooltip_key_h: (20.0 * s).round() as i32,
-            tooltip_key_radius: 5.0 * s,
+            icon_scale: s * 1.04,
+            tooltip_h: (26.0 * s).round() as i32,
+            tooltip_radius: 7.0 * s,
+            tooltip_gap: (7.0 * s).round() as i32,
+            tooltip_pad_x: (9.0 * s).round() as i32,
+            tooltip_key_h: (17.0 * s).round() as i32,
+            tooltip_key_radius: 4.0 * s,
             popover_radius: 10.0 * s,
-            popover_pad: (7.0 * s).round() as i32,
-            popover_title_h: (26.0 * s).round() as i32,
-            popover_row_h: (32.0 * s).round() as i32,
-            popover_row_gap: (2.0 * s).round() as i32,
-            popover_arrow_h: 6.5 * s,
-            popover_arrow_half_w: 6.5 * s,
-            popover_shadow_pad: (11.0 * s).round() as i32,
+            popover_pad: (5.0 * s).round() as i32,
+            popover_title_h: (22.0 * s).round() as i32,
+            popover_row_h: (28.0 * s).round() as i32,
+            popover_row_gap: (1.0 * s).round() as i32,
+            popover_arrow_h: 5.5 * s,
+            popover_arrow_half_w: 5.5 * s,
+            popover_shadow_pad: (14.0 * s).round() as i32,
             popover_gap: (4.0 * s).round() as i32,
         }
     }

@@ -84,6 +84,7 @@ pub fn set_active_config(cfg: MaterialConfig) {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         *slot = Some(cfg);
+        crate::theme::set_overlay_dark(cfg.is_dark());
     }
     #[cfg(test)]
     TEST_MATERIAL_CONFIG.with(|slot| slot.set(cfg));

@@ -21,8 +21,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteRenderingParams, IDWriteTextFormat,
     IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_PIXEL_GEOMETRY_RGB,
     DWRITE_RENDERING_MODE_DEFAULT, DWRITE_RENDERING_MODE_NATURAL,
     DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -112,15 +112,17 @@ impl TextStyle {
                 (FONT_SIZE_UI_REGULAR * s).round().max(10.0),
                 DWRITE_FONT_WEIGHT_NORMAL,
             ),
+            // 微软雅黑没有 Medium/Semibold 字重，Semibold 会落到 Bold 显得发粗；
+            // 工具栏、提示卡等小字号改用 Medium（实际落到 Regular），观感更细。
             Self::UiSemibold => (
                 FONT_UI_FAMILY,
                 (FONT_SIZE_UI_SEMIBOLD * s).round().max(10.0),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_WEIGHT_MEDIUM,
             ),
             Self::UiValue => (
                 FONT_UI_FAMILY,
                 (FONT_SIZE_UI_VALUE * s).round().max(11.0),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_WEIGHT_MEDIUM,
             ),
             Self::UiCaption => (
                 FONT_UI_FAMILY,

@@ -165,7 +165,7 @@ impl CaptureSession {
         let scale = monitor.scale_factor().clamp(1.0, 3.0);
 
         let pad = (6.0 * scale).round() as i32;
-        let row_h = (34.0 * scale).round() as i32;
+        let row_h = (30.0 * scale).round() as i32;
         let row_gap = (2.0 * scale).round() as i32;
         let item_w = (158.0 * scale).round() as i32;
         let menu_w = item_w + pad * 2;
@@ -224,7 +224,7 @@ impl CaptureSession {
 
         let pad = (8.0 * scale).round() as i32;
         let gap = (6.0 * scale).round() as i32;
-        let row_h = (32.0 * scale).round() as i32;
+        let row_h = (28.0 * scale).round() as i32;
         let row_gap = (2.0 * scale).round() as i32;
         let preview_h = (30.0 * scale).round() as i32;
         let preview_pad_x = (8.0 * scale).round() as i32;
@@ -344,11 +344,11 @@ impl CaptureSession {
         let mb = monitor.bounds;
         let scale = monitor.scale_factor().clamp(1.0, 3.0);
 
-        let pad_x = (10.0 * scale).round() as i32;
-        let pad_y = (7.0 * scale).round() as i32;
-        let gap = (5.0 * scale).round() as i32;
-        let div_w = (12.0 * scale).round() as i32;
-        let h = (30.0 * scale).round() as i32;
+        let pad_x = (8.0 * scale).round() as i32;
+        let pad_y = (5.0 * scale).round() as i32;
+        let gap = (4.0 * scale).round() as i32;
+        let div_w = (9.0 * scale).round() as i32;
+        let h = (28.0 * scale).round() as i32;
         let sq = h;
 
         let mut specs: Vec<Option<(StyleWidget, i32)>> = Vec::with_capacity(16);

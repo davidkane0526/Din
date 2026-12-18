@@ -4,10 +4,10 @@ use din_core::{PhysicalPoint, PhysicalRect, Rgba};
 
 use crate::canvas::ToolKind;
 use crate::icons::{
-    draw_app_icon, draw_board_icon, draw_chevron_icon, draw_cursor_pointer_icon, draw_eye_icon,
+    draw_board_icon, draw_chevron_icon, draw_cursor_pointer_icon, draw_din_mark, draw_eye_icon,
     draw_highlighter_icon, draw_laser_icon, draw_layout_orientation_icon, draw_line_icon,
     draw_oval_icon, draw_redo_icon, draw_shape_ellipse_icon, draw_spotlight_icon,
-    draw_toolbar_icon_sized, draw_trash_icon, fill_triangle_aa,
+    draw_toolbar_icon_sized, draw_trash_icon, fill_triangle_aa, DIN_MARK_NAVY,
 };
 use crate::render::Surface;
 use crate::session::ToolbarAction;
@@ -59,13 +59,14 @@ impl ScreenDrawBarLayout {
         t.icon_scale = s * 1.04;
 
         if !expanded {
-            let size = (48.0 * s).round() as i32;
+            // 收起时窗口就是 Din 图标本身（40 DIP），不再套白色圆角底框。
+            let size = (40.0 * s).round() as i32;
             let full = PhysicalRect::new(0, 0, size as u32, size as u32);
             return Self {
                 orientation,
                 width: size,
                 height: size,
-                radius: 14.0 * s,
+                radius: 10.0 * s,
                 header_rect: full,
                 items: vec![ToolbarHit {
                     btn: ToolbarBtn::ToggleExpand,
@@ -411,42 +412,33 @@ pub fn render_toolbar_themed(
     );
     surface.clear_transparent();
     let full = PhysicalRect::new(0, 0, layout.width as u32, layout.height as u32);
-    surface.fill_rounded_rect(full, layout.radius, palette.toolbar_bg);
 
     if !expanded {
         let is_hovered = hovered == Some(ToolbarBtn::ToggleExpand);
         let has_active = state.has_persistent_visual();
-        let border_col = if is_hovered || has_active {
-            palette.dock_accent
+        let base = if is_hovered {
+            Rgba::new(0x1A, 0x2D, 0x57, 0xFF)
         } else {
-            palette.border
+            DIN_MARK_NAVY
         };
-        surface.stroke_rounded_rect(full, layout.radius, 1.4 * s, border_col);
-        if is_hovered {
-            let inner = PhysicalRect::new(
-                (3.0 * s).round() as i32,
-                (3.0 * s).round() as i32,
-                (layout.width - (6.0 * s).round() as i32).max(8) as u32,
-                (layout.height - (6.0 * s).round() as i32).max(8) as u32,
-            );
-            surface.fill_rounded_rect(inner, (layout.radius - 2.0 * s).max(4.0), palette.hover);
-        }
-        let icon_sz = (32.0 * s).round() as i32;
-        let ix = (layout.width - icon_sz) / 2;
-        let iy = (layout.height - icon_sz) / 2;
-        draw_app_icon(
+        let inset = (1.0 * s).round() as i32;
+        let side = (layout.width.min(layout.height) - inset * 2).max(8) as u32;
+        draw_din_mark(
             &mut surface,
-            PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
+            PhysicalRect::new(inset, inset, side, side),
+            base,
+            WHITE,
         );
         if has_active {
-            let dot_x = layout.width as f32 - 9.0 * s;
-            let dot_y = layout.height as f32 - 9.0 * s;
-            surface.fill_circle(dot_x, dot_y, 4.2 * s, palette.toolbar_bg);
-            surface.fill_circle(dot_x, dot_y, 3.0 * s, palette.dock_accent);
+            let dot_x = layout.width as f32 - 6.5 * s;
+            let dot_y = layout.height as f32 - 6.5 * s;
+            surface.fill_circle(dot_x, dot_y, 4.6 * s, WHITE);
+            surface.fill_circle(dot_x, dot_y, 3.2 * s, palette.dock_accent);
         }
         return;
     }
 
+    surface.fill_rounded_rect(full, layout.radius, palette.toolbar_bg);
     surface.stroke_rounded_rect(full, layout.radius, 1.2 * s, palette.border);
     match layout.orientation {
         DockOrientation::Vertical => {
@@ -478,9 +470,15 @@ pub fn render_toolbar_themed(
                         let icon_sz = (18.0 * s).round() as i32;
                         let ix = hit.rect.x + (3.0 * s).round() as i32;
                         let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
-                        draw_app_icon(
+                        draw_din_mark(
                             &mut surface,
                             PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
+                            if palette.is_dark {
+                                Rgba::new(0x2A, 0x3F, 0x6E, 0xFF)
+                            } else {
+                                DIN_MARK_NAVY
+                            },
+                            WHITE,
                         );
                         let tx = ix + icon_sz + (4.0 * s).round() as i32;
                         let tw = (hit.rect.right() - tx - (2.0 * s).round() as i32).max(16);
@@ -499,9 +497,15 @@ pub fn render_toolbar_themed(
                         let icon_sz = (20.0 * s).round() as i32;
                         let ix = hit.rect.x + (4.0 * s).round() as i32;
                         let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
-                        draw_app_icon(
+                        draw_din_mark(
                             &mut surface,
                             PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
+                            if palette.is_dark {
+                                Rgba::new(0x2A, 0x3F, 0x6E, 0xFF)
+                            } else {
+                                DIN_MARK_NAVY
+                            },
+                            WHITE,
                         );
                         let chev_x = hit.rect.right() as f32 - 8.5 * s;
                         let chev_y = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
@@ -751,8 +755,8 @@ mod tests {
 
         // Collapsed icon (identical floating icon across orientations)
         let collapsed = ScreenDrawBarLayout::compute(1.0, false, DockOrientation::Horizontal);
-        assert_eq!(collapsed.width, 48);
-        assert_eq!(collapsed.height, 48);
+        assert_eq!(collapsed.width, 40);
+        assert_eq!(collapsed.height, 40);
         let mut cbuf = vec![0u8; collapsed.width as usize * collapsed.height as usize * 4];
         render_toolbar(
             &collapsed,
@@ -764,7 +768,7 @@ mod tests {
         );
         assert!(cbuf.iter().any(|&b| b != 0));
         assert_eq!(
-            collapsed.hit_test(PhysicalPoint::new(24, 24)),
+            collapsed.hit_test(PhysicalPoint::new(20, 20)),
             Some(ToolbarBtn::ToggleExpand)
         );
 

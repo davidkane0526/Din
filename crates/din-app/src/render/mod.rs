@@ -886,10 +886,11 @@ pub fn render_monitor_incremental(
 
 #[inline]
 fn shadow_bounds(r: PhysicalRect, offset_y: i32) -> PhysicalRect {
-    let left = r.x - 8;
-    let top = (r.y + offset_y - 4).min(r.y - 2);
-    let right = r.right() + 8;
-    let bottom = (r.bottom() + offset_y + 10).max(r.bottom() + 2);
+    let reach = surface::shadow_reach(offset_y);
+    let left = r.x - reach;
+    let top = r.y - reach / 2 - 1;
+    let right = r.right() + reach;
+    let bottom = r.bottom() + offset_y.max(0) + reach;
     PhysicalRect::new(
         left,
         top,

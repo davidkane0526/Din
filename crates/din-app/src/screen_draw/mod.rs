@@ -141,6 +141,8 @@ struct ScreenDrawSession {
     canvas: Option<CanvasHost>,
     toolbar_hwnd: HWND,
     material: WindowMaterial,
+    /// 伴生毛玻璃当前是否显示：收起成 Din 图标时整个窗口就是图标本身，不需要背后的玻璃底。
+    glass_shown: bool,
     tooltip: FloatingTooltip,
     expanded: bool,
     orientation: DockOrientation,
@@ -226,6 +228,10 @@ impl ScreenDrawSession {
     }
 
     fn present_toolbar(&mut self, pos: Option<(i32, i32)>) {
+        if self.glass_shown != self.expanded {
+            self.material.set_visible(self.expanded);
+            self.glass_shown = self.expanded;
+        }
         let palette = active_palette(self.material.is_translucent());
         render_toolbar_themed(
             &self.bar_layout,
@@ -375,12 +381,14 @@ pub fn show_floating_dock() {
         bar_layout.height as u32,
         96.0 * scale,
     );
-    material.set_visible(true);
+    // 初始为收起状态（只显示 Din 图标），玻璃底等展开后再显示。
+    material.set_visible(false);
 
     let session = ScreenDrawSession {
         canvas: None,
         toolbar_hwnd,
         material,
+        glass_shown: false,
         tooltip,
         expanded: false,
         orientation,
@@ -426,6 +434,8 @@ pub fn refresh_material_if_open() {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
                 st.material.refresh();
+                // refresh 会按初始可见重新挂载玻璃，交给 present_toolbar 按展开状态重新同步。
+                st.glass_shown = true;
                 st.tooltip.refresh_material();
                 st.present_toolbar(None);
             }

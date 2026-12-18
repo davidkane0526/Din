@@ -7,8 +7,7 @@ use crate::session::{CaptureSession, ResizeHandle};
 use crate::size_editor::{SizeEditorHit, SizeEditorState};
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{
-    ACCENT, ACCENT_SOFT, CONTRAST_OUTLINE, GLASS_BG, GLASS_BORDER, GLASS_DIVIDER, TEXT_HINT,
-    TEXT_PRIMARY, TEXT_SECONDARY, TOOLBAR_BG, TOOLBAR_BORDER, TOOLBAR_ICON, WHITE,
+    ov, ToolbarTheme, ACCENT, ACCENT_SOFT, CONTRAST_OUTLINE, TEXT_PRIMARY as RULER_TEXT, WHITE,
 };
 
 use super::surface::Surface;
@@ -248,7 +247,7 @@ pub(super) fn draw_region_frame(
                 pill_rect,
                 radius,
                 (2.0 * scale).round() as i32,
-                GLASS_BG,
+                ov().bg,
                 scale,
             );
             surface.stroke_rounded_rect(
@@ -258,7 +257,7 @@ pub(super) fn draw_region_frame(
                 if badge_highlighted {
                     ACCENT
                 } else {
-                    GLASS_BORDER
+                    ov().border
                 },
             );
 
@@ -270,7 +269,7 @@ pub(super) fn draw_region_frame(
                 text: label.to_owned(),
                 style: TextStyle::UiSemibold,
                 align: TextAlign::Center,
-                color: TEXT_PRIMARY,
+                color: ov().text_primary,
             });
         }
     }
@@ -338,6 +337,7 @@ pub(super) struct ShortcutGuideLayout {
     col_gap: i32,
     key_col_w: i32,
     desc_col_w: i32,
+    header_h: i32,
 }
 
 pub(super) fn compute_shortcut_guide_layout(
@@ -367,21 +367,23 @@ pub(super) fn compute_shortcut_guide_layout(
         ("Esc / 右键", "取消选区或退出"),
     ];
 
-    let pad_x = (16.0 * scale).round() as i32;
-    let pad_y = (14.0 * scale).round() as i32;
-    let row_h = (25.0 * scale).round() as i32;
-    let row_gap = (8.0 * scale).round() as i32;
-    let pill_h = (23.0 * scale).round() as i32;
-    let pill_pad_x = (9.0 * scale).round() as i32;
-    let pill_min_w = (26.0 * scale).round() as i32;
-    let pill_radius = 6.0 * scale;
-    let col_gap = (12.0 * scale).round() as i32;
+    // v0.6.3：卡片与工具栏同一套色板与圆角，字号降一级、行距收紧，整体更轻。
+    let pad_x = (12.0 * scale).round() as i32;
+    let pad_y = (10.0 * scale).round() as i32;
+    let row_h = (22.0 * scale).round() as i32;
+    let row_gap = (3.0 * scale).round() as i32;
+    let pill_h = (19.0 * scale).round() as i32;
+    let pill_pad_x = (7.0 * scale).round() as i32;
+    let pill_min_w = (22.0 * scale).round() as i32;
+    let pill_radius = 5.0 * scale;
+    let col_gap = (10.0 * scale).round() as i32;
+    let header_h = (26.0 * scale).round() as i32;
 
     let mut pill_widths = [0i32; 13];
     let mut key_col_w = 0i32;
     let mut desc_col_w = 0i32;
     for (i, &(key, desc)) in rows.iter().enumerate() {
-        let kw = (measure_text_width(key, TextStyle::UiSemibold, scale).ceil() as i32
+        let kw = (measure_text_width(key, TextStyle::UiCaption, scale).ceil() as i32
             + pill_pad_x * 2)
             .max(pill_min_w);
         let dw = measure_text_width(desc, TextStyle::UiRegular, scale).ceil() as i32
@@ -392,7 +394,8 @@ pub(super) fn compute_shortcut_guide_layout(
     }
 
     let panel_w = pad_x * 2 + key_col_w + col_gap + desc_col_w;
-    let panel_h = pad_y * 2 + rows.len() as i32 * row_h + (rows.len() as i32 - 1) * row_gap;
+    let panel_h =
+        pad_y * 2 + header_h + rows.len() as i32 * row_h + (rows.len() as i32 - 1) * row_gap;
 
     let mut avoid = Vec::with_capacity(3);
     if let Some(sel) = session.selection.and_then(|s| s.intersect(&mb)) {
@@ -442,6 +445,7 @@ pub(super) fn compute_shortcut_guide_layout(
         col_gap,
         key_col_w,
         desc_col_w,
+        header_h,
     })
 }
 
@@ -465,32 +469,52 @@ pub(super) fn draw_shortcut_guide_with_layout(
     texts: &mut Vec<TextRun>,
 ) {
     let panel_rect = gl.panel_rect;
-    let radius = 12.0 * scale;
-    let card_bg = Rgba::new(0x0E, 0x10, 0x14, 0xE6);
-    let keycap_bg = Rgba::new(0xF6, 0xF7, 0xF9, 0xFF);
+    let pal = ov();
+    let radius = ToolbarTheme::for_scale(scale).bar_radius;
 
     surface.draw_material_panel(
         panel_rect,
         radius,
         (4.0 * scale).round() as i32,
-        card_bg,
+        pal.bg,
         scale,
     );
-    surface.stroke_rounded_rect(panel_rect, radius, 1.0, GLASS_BORDER);
+    surface.stroke_rounded_rect(panel_rect, radius, 1.0, pal.border);
 
-    let key_col_right = panel_rect.x + gl.pad_x + gl.key_col_w;
-    let desc_x = key_col_right + gl.col_gap;
-    let mut y = panel_rect.y + gl.pad_y;
+    // 标题行 + 细分隔线
+    let header_y = panel_rect.y + gl.pad_y - (2.0 * scale).round() as i32;
+    texts.push(TextRun {
+        x: panel_rect.x + gl.pad_x,
+        y: header_y,
+        width: panel_rect.width as i32 - gl.pad_x * 2,
+        height: gl.header_h - (6.0 * scale).round() as i32,
+        text: "快捷键".into(),
+        style: TextStyle::UiCaption,
+        align: TextAlign::Left,
+        color: pal.text_hint,
+    });
+    surface.fill_rect(
+        panel_rect.x + gl.pad_x,
+        panel_rect.y + gl.pad_y + gl.header_h - (5.0 * scale).round() as i32,
+        panel_rect.width as i32 - gl.pad_x * 2,
+        1,
+        pal.divider,
+    );
+
+    let key_col_x = panel_rect.x + gl.pad_x;
+    let desc_x = key_col_x + gl.key_col_w + gl.col_gap;
+    let mut y = panel_rect.y + gl.pad_y + gl.header_h;
 
     for (i, &(key, desc)) in gl.rows.iter().enumerate() {
         let kw = gl.pill_widths[i];
         let pill_rect = PhysicalRect::new(
-            key_col_right - kw,
+            key_col_x,
             y + (gl.row_h - gl.pill_h) / 2,
             kw as u32,
             gl.pill_h as u32,
         );
-        surface.fill_rounded_rect(pill_rect, gl.pill_radius, keycap_bg);
+        surface.fill_rounded_rect(pill_rect, gl.pill_radius, pal.key_bg);
+        surface.stroke_rounded_rect(pill_rect, gl.pill_radius, 1.0, pal.surface_border);
 
         texts.push(TextRun {
             x: pill_rect.x,
@@ -498,9 +522,9 @@ pub(super) fn draw_shortcut_guide_with_layout(
             width: kw,
             height: gl.pill_h,
             text: key.into(),
-            style: TextStyle::UiSemibold,
+            style: TextStyle::UiCaption,
             align: TextAlign::Center,
-            color: TOOLBAR_ICON,
+            color: pal.key_text,
         });
         texts.push(TextRun {
             x: desc_x,
@@ -510,7 +534,7 @@ pub(super) fn draw_shortcut_guide_with_layout(
             text: desc.into(),
             style: TextStyle::UiRegular,
             align: TextAlign::Left,
-            color: TEXT_PRIMARY,
+            color: pal.text_secondary,
         });
         y += gl.row_h + gl.row_gap;
     }
@@ -563,13 +587,13 @@ pub(super) fn draw_magnifier(
     let panel_w = panel_rect.width as i32;
     let px = panel_rect.x;
     let py = panel_rect.y;
-    let radius = 10.0 * scale;
+    let radius = ToolbarTheme::for_scale(scale).bar_radius;
 
     surface.draw_material_panel(
         panel_rect,
         radius,
         (4.0 * scale).round() as i32,
-        GLASS_BG,
+        ov().bg,
         scale,
     );
 
@@ -624,8 +648,8 @@ pub(super) fn draw_magnifier(
         (1.5 * scale).round().max(1.0) as i32,
         ACCENT,
     );
-    surface.stroke_rect(loupe_x, loupe_y, loupe_size, loupe_size, 1, GLASS_BORDER);
-    surface.stroke_rounded_rect(panel_rect, radius, 1.0, GLASS_BORDER);
+    surface.stroke_rect(loupe_x, loupe_y, loupe_size, loupe_size, 1, ov().border);
+    surface.stroke_rounded_rect(panel_rect, radius, 1.0, ov().border);
 
     let info_top = loupe_y + loupe_size + (8.0 * scale).round() as i32;
     let color = session.current_color().unwrap_or_default();
@@ -640,7 +664,11 @@ pub(super) fn draw_magnifier(
         swatch_cy,
         swatch_r,
         1.0,
-        Rgba::new(255, 255, 255, 160),
+        if ov().dark {
+            Rgba::new(255, 255, 255, 160)
+        } else {
+            Rgba::new(0, 0, 0, 70)
+        },
     );
 
     let text_x = px + pad + (swatch_r * 2.0 + 8.0 * scale).round() as i32;
@@ -653,7 +681,7 @@ pub(super) fn draw_magnifier(
         text: color_str,
         style: TextStyle::MonoSemibold,
         align: TextAlign::Left,
-        color: TEXT_PRIMARY,
+        color: ov().text_primary,
     });
 
     let coord_y = info_top + (20.0 * scale).round() as i32;
@@ -665,11 +693,11 @@ pub(super) fn draw_magnifier(
         text: format!("POS  {}, {}", session.cursor.x, session.cursor.y),
         style: TextStyle::MonoRegular,
         align: TextAlign::Left,
-        color: TEXT_SECONDARY,
+        color: ov().text_secondary,
     });
 
     let div_y = coord_y + (21.0 * scale).round() as i32;
-    surface.fill_rect(px + pad, div_y, panel_w - pad * 2, 1, GLASS_DIVIDER);
+    surface.fill_rect(px + pad, div_y, panel_w - pad * 2, 1, ov().divider);
 
     texts.push(TextRun {
         x: px + pad,
@@ -679,7 +707,7 @@ pub(super) fn draw_magnifier(
         text: "Shift 切换 · C 取色 · Ctrl+S 保存".into(),
         style: TextStyle::UiCaption,
         align: TextAlign::Center,
-        color: TEXT_HINT,
+        color: ov().text_hint,
     });
 }
 
@@ -739,7 +767,7 @@ pub(super) fn draw_pixel_ruler(
                     text: x.to_string(),
                     style: TextStyle::MonoRegular,
                     align: TextAlign::Left,
-                    color: TEXT_PRIMARY,
+                    color: RULER_TEXT,
                 });
             }
             x += 10;
@@ -779,7 +807,7 @@ pub(super) fn draw_pixel_ruler(
                     text: y.to_string(),
                     style: TextStyle::MonoRegular,
                     align: TextAlign::Left,
-                    color: TEXT_PRIMARY,
+                    color: RULER_TEXT,
                 });
             }
             y += 10;
@@ -822,7 +850,7 @@ pub(super) fn draw_pixel_ruler(
                     text: x.to_string(),
                     style: TextStyle::MonoRegular,
                     align: TextAlign::Left,
-                    color: TEXT_PRIMARY,
+                    color: RULER_TEXT,
                 });
             }
             x += 10;
@@ -883,8 +911,8 @@ pub(super) fn draw_size_editor(
     let panel = to_local(layout.panel_rect);
     let radius = 9.0 * s;
 
-    surface.draw_material_panel(panel, radius, (4.0 * s).round() as i32, TOOLBAR_BG, s);
-    surface.stroke_rounded_rect(panel, radius, 1.0, TOOLBAR_BORDER);
+    surface.draw_material_panel(panel, radius, (4.0 * s).round() as i32, ov().bg, s);
+    surface.stroke_rounded_rect(panel, radius, 1.0, ov().border);
 
     // W × H 中间的乘号
     let times_l = to_local(layout.times_rect);
@@ -906,7 +934,7 @@ pub(super) fn draw_size_editor(
         panel.y + div_pad_y,
         1,
         (panel.height as i32 - div_pad_y * 2).max(4),
-        TOOLBAR_BORDER,
+        ov().border,
     );
 
     let input_r = 5.5 * s;
@@ -995,7 +1023,7 @@ pub(super) fn draw_size_editor(
                         text: raw[..sel_start].to_owned(),
                         style: TextStyle::MonoRegular,
                         align: TextAlign::Left,
-                        color: TOOLBAR_ICON,
+                        color: ov().icon,
                     });
                 }
                 texts.push(TextRun {
@@ -1017,7 +1045,7 @@ pub(super) fn draw_size_editor(
                         text: raw[sel_end..].to_owned(),
                         style: TextStyle::MonoRegular,
                         align: TextAlign::Left,
-                        color: TOOLBAR_ICON,
+                        color: ov().icon,
                     });
                 }
             } else {
@@ -1030,7 +1058,7 @@ pub(super) fn draw_size_editor(
                         text: raw.to_owned(),
                         style: TextStyle::MonoRegular,
                         align: TextAlign::Left,
-                        color: TOOLBAR_ICON,
+                        color: ov().icon,
                     });
                 }
                 let caret_x = (tx
@@ -1054,7 +1082,7 @@ pub(super) fn draw_size_editor(
                 text: raw.to_owned(),
                 style: TextStyle::MonoRegular,
                 align: TextAlign::Left,
-                color: TOOLBAR_ICON,
+                color: ov().icon,
             });
         }
     }

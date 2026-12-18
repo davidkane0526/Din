@@ -217,7 +217,7 @@ pub(crate) fn draw_tooltip_card(
     with_shadow: bool,
     texts: &mut Vec<TextRun>,
 ) {
-    let light = UiPalette::resolve(false, false, 100);
+    let palette = crate::theme::ov().ui();
     draw_tooltip_card_themed(
         surface,
         tip_rect,
@@ -225,7 +225,7 @@ pub(crate) fn draw_tooltip_card(
         keys,
         scale,
         with_shadow,
-        &light,
+        &palette,
         texts,
     );
 }

@@ -19,9 +19,7 @@ use crate::session::{
 };
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{
-    ToolbarTheme, ACCENT, ACCENT_SOFT, DANGER, GLASS_BG, GLASS_BORDER, SUCCESS_GREEN, SUCCESS_SOFT,
-    TEXT_HINT, TEXT_PRIMARY, TOOLBAR_ACTIVE, TOOLBAR_BG, TOOLBAR_BORDER, TOOLBAR_GRIP,
-    TOOLBAR_HOVER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED, WHITE,
+    ov, ToolbarTheme, ACCENT, ACCENT_SOFT, DANGER, SUCCESS_GREEN, SUCCESS_SOFT, WHITE,
 };
 
 use super::color_picker::draw_swatch_checkerboard;
@@ -437,10 +435,10 @@ pub(super) fn draw_toolbar(
         bar_local,
         radius,
         (3.0 * scale).round() as i32,
-        TOOLBAR_BG,
+        ov().bg,
         scale,
     );
-    surface.stroke_rounded_rect(bar_local, radius, theme.border_width, TOOLBAR_BORDER);
+    surface.stroke_rounded_rect(bar_local, radius, theme.border_width, ov().border);
 
     // 左侧 6 点抓手装饰。
     let grip_cx = bar_local.x as f32 + 12.0 * scale;
@@ -451,7 +449,7 @@ pub(super) fn draw_toolbar(
     let div_y = bar_local.y + (9.0 * scale).round() as i32;
     let div_h = (bar_local.height as i32 - (18.0 * scale).round() as i32).max(4);
     for div_gx in layout.dividers {
-        surface.fill_rect(div_gx - mb.x, div_y, 1, div_h, TOOLBAR_BORDER);
+        surface.fill_rect(div_gx - mb.x, div_y, 1, div_h, ov().border);
     }
 
     let mut hovered_btn = None;
@@ -474,9 +472,9 @@ pub(super) fn draw_toolbar(
         let hovered = session.hovered_action == Some(btn.action);
 
         if active {
-            surface.fill_rounded_rect(local, btn_radius, TOOLBAR_ACTIVE);
+            surface.fill_rounded_rect(local, btn_radius, ov().active);
         } else if hovered && !disabled {
-            surface.fill_rounded_rect(local, btn_radius, TOOLBAR_HOVER);
+            surface.fill_rounded_rect(local, btn_radius, ov().hover);
         }
         if hovered {
             hovered_btn = Some((btn.action, local));
@@ -485,9 +483,9 @@ pub(super) fn draw_toolbar(
         let icon_color = if active {
             ACCENT
         } else if disabled {
-            TOOLBAR_ICON_DISABLED
+            ov().icon_disabled
         } else {
-            TOOLBAR_ICON
+            ov().icon
         };
         let cx = local.x as f32 + local.width as f32 * 0.5;
         let cy = local.y as f32 + local.height as f32 * 0.5;
@@ -505,7 +503,7 @@ pub(super) fn draw_toolbar(
         let is_open = session.toolbar_menu == ToolbarMenu::Qr;
         let hovered = session.hovered_action == Some(ToolbarAction::QrCode);
         let bg = if is_open {
-            TOOLBAR_ACTIVE
+            ov().active
         } else if hovered {
             ACCENT_SOFT
         } else {
@@ -547,9 +545,9 @@ pub(super) fn draw_toolbar(
         let is_open = session.toolbar_menu == menu_kind;
         let chev_hovered = session.hovered_action == Some(toggle_action);
         if is_open {
-            surface.fill_rounded_rect(chev_local, btn_radius, TOOLBAR_ACTIVE);
+            surface.fill_rounded_rect(chev_local, btn_radius, ov().active);
         } else if chev_hovered {
-            surface.fill_rounded_rect(chev_local, btn_radius, TOOLBAR_HOVER);
+            surface.fill_rounded_rect(chev_local, btn_radius, ov().hover);
             hovered_btn = Some((toggle_action, chev_local));
         }
         draw_chevron_icon(
@@ -558,7 +556,7 @@ pub(super) fn draw_toolbar(
             chev_local.y as f32 + chev_local.height as f32 * 0.5,
             scale * 0.92,
             is_open,
-            if is_open { ACCENT } else { TEXT_HINT },
+            if is_open { ACCENT } else { ov().text_hint },
         );
     }
 
@@ -575,10 +573,10 @@ pub(super) fn draw_toolbar(
             menu_local,
             menu_radius,
             (3.5 * scale).round() as i32,
-            TOOLBAR_BG,
+            ov().bg,
             scale,
         );
-        surface.stroke_rounded_rect(menu_local, menu_radius, theme.border_width, TOOLBAR_BORDER);
+        surface.stroke_rounded_rect(menu_local, menu_radius, theme.border_width, ov().border);
 
         let group_tool = match menu.kind {
             ToolbarMenu::ArrowGroup => session.arrow_group_tool,
@@ -594,12 +592,12 @@ pub(super) fn draw_toolbar(
                 Some(ToolbarAction::SelectArrowGroupTool(k) | ToolbarAction::SelectTextGroupTool(k)) if k == kind
             );
             if is_active {
-                surface.fill_rounded_rect(lr, 8.0 * scale, TOOLBAR_ACTIVE);
+                surface.fill_rounded_rect(lr, 8.0 * scale, ov().active);
             } else if is_hov {
-                surface.fill_rounded_rect(lr, 8.0 * scale, TOOLBAR_HOVER);
+                surface.fill_rounded_rect(lr, 8.0 * scale, ov().hover);
             }
 
-            let icon_color = if is_active { ACCENT } else { TOOLBAR_ICON };
+            let icon_color = if is_active { ACCENT } else { ov().icon };
             let icon_cx = lr.x as f32 + 19.0 * scale;
             let icon_cy = lr.y as f32 + lr.height as f32 * 0.5;
             draw_toolbar_icon(
@@ -636,7 +634,7 @@ pub(super) fn draw_toolbar(
                 text: shortcut.into(),
                 style: TextStyle::UiCaption,
                 align: TextAlign::Center,
-                color: TEXT_HINT,
+                color: ov().text_hint,
             });
         }
         return;
@@ -653,15 +651,10 @@ pub(super) fn draw_toolbar(
                 menu_local,
                 menu_radius,
                 (3.5 * scale).round() as i32,
-                TOOLBAR_BG,
+                ov().bg,
                 scale,
             );
-            surface.stroke_rounded_rect(
-                menu_local,
-                menu_radius,
-                theme.border_width,
-                TOOLBAR_BORDER,
-            );
+            surface.stroke_rounded_rect(menu_local, menu_radius, theme.border_width, ov().border);
 
             if let (Some(hr), Some(pr), Some(cr), Some(nr)) = (
                 qr_menu.header_rect,
@@ -681,14 +674,14 @@ pub(super) fn draw_toolbar(
                     text: "识别到二维码".into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Left,
-                    color: TEXT_HINT,
+                    color: ov().text_hint,
                 });
                 let pager_r = 5.0 * scale;
                 if session.hovered_action == Some(ToolbarAction::QrPrev) {
-                    surface.fill_rounded_rect(pl, pager_r, TOOLBAR_HOVER);
+                    surface.fill_rounded_rect(pl, pager_r, ov().hover);
                 }
                 if session.hovered_action == Some(ToolbarAction::QrNext) {
-                    surface.fill_rounded_rect(nl, pager_r, TOOLBAR_HOVER);
+                    surface.fill_rounded_rect(nl, pager_r, ov().hover);
                 }
                 texts.push(TextRun {
                     x: pl.x,
@@ -698,7 +691,7 @@ pub(super) fn draw_toolbar(
                     text: "‹".into(),
                     style: TextStyle::UiSemibold,
                     align: TextAlign::Center,
-                    color: TOOLBAR_ICON,
+                    color: ov().icon,
                 });
                 texts.push(TextRun {
                     x: cl.x,
@@ -708,7 +701,7 @@ pub(super) fn draw_toolbar(
                     text: format!("{}/{}", session.qr_index + 1, session.qr_results.len()),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
-                    color: Rgba::new(0x64, 0x74, 0x8B, 0xFF),
+                    color: ov().text_secondary,
                 });
                 texts.push(TextRun {
                     x: nl.x,
@@ -718,14 +711,14 @@ pub(super) fn draw_toolbar(
                     text: "›".into(),
                     style: TextStyle::UiSemibold,
                     align: TextAlign::Center,
-                    color: TOOLBAR_ICON,
+                    color: ov().icon,
                 });
             }
 
             let box_l = to_local(qr_menu.preview_box);
             let txt_l = to_local(qr_menu.preview_text);
-            surface.fill_rounded_rect(box_l, 7.0 * scale, Rgba::new(0xF8, 0xFA, 0xFC, 0xFF));
-            surface.stroke_rounded_rect(box_l, 7.0 * scale, 1.0, Rgba::new(0xE2, 0xE8, 0xF0, 0xFF));
+            surface.fill_rounded_rect(box_l, 7.0 * scale, ov().surface);
+            surface.stroke_rounded_rect(box_l, 7.0 * scale, 1.0, ov().surface_border);
             let preview = truncate_single_line(
                 &qr.text,
                 (txt_l.width as f32 - 2.0).max(24.0),
@@ -740,7 +733,7 @@ pub(super) fn draw_toolbar(
                 text: preview,
                 style: TextStyle::UiCaption,
                 align: TextAlign::Left,
-                color: Rgba::new(0x33, 0x41, 0x55, 0xFF),
+                color: ov().text_primary,
             });
 
             let row_r = 7.0 * scale;
@@ -753,7 +746,7 @@ pub(super) fn draw_toolbar(
             if session.qr_copied {
                 surface.fill_rounded_rect(copy_l, row_r, SUCCESS_SOFT);
             } else if copy_hov {
-                surface.fill_rounded_rect(copy_l, row_r, TOOLBAR_HOVER);
+                surface.fill_rounded_rect(copy_l, row_r, ov().hover);
             }
             let copy_icx = copy_l.x as f32 + icon_off_x;
             let copy_icy = copy_l.y as f32 + copy_l.height as f32 * 0.5;
@@ -766,15 +759,15 @@ pub(super) fn draw_toolbar(
                     copy_icx,
                     copy_icy,
                     scale * 0.96,
-                    TOOLBAR_ICON,
+                    ov().icon,
                 );
             }
             let (copy_text, copy_fg, copy_style) = if session.qr_copied {
                 ("已复制", SUCCESS_GREEN, TextStyle::UiSemibold)
             } else if qr.is_url {
-                ("复制链接", TOOLBAR_ICON, TextStyle::UiRegular)
+                ("复制链接", ov().icon, TextStyle::UiRegular)
             } else {
-                ("复制内容", TOOLBAR_ICON, TextStyle::UiRegular)
+                ("复制内容", ov().icon, TextStyle::UiRegular)
             };
             texts.push(TextRun {
                 x: copy_l.x + label_off_x,
@@ -792,7 +785,7 @@ pub(super) fn draw_toolbar(
                 let open_l = to_local(open_r);
                 let open_hov = session.hovered_action == Some(ToolbarAction::QrOpenUrl);
                 if open_hov {
-                    surface.fill_rounded_rect(open_l, row_r, TOOLBAR_ACTIVE);
+                    surface.fill_rounded_rect(open_l, row_r, ov().active);
                 }
                 draw_external_link_icon(
                     surface,
@@ -884,15 +877,15 @@ pub(super) fn draw_style_bar(
         bar_local,
         radius,
         (2.5 * scale).round() as i32,
-        TOOLBAR_BG,
+        ov().bg,
         scale,
     );
-    surface.stroke_rounded_rect(bar_local, radius, 1.0, TOOLBAR_BORDER);
+    surface.stroke_rounded_rect(bar_local, radius, 1.0, ov().border);
 
     let div_y = bar_local.y + (8.0 * scale).round() as i32;
     let div_h = (bar_local.height as i32 - (16.0 * scale).round() as i32).max(4);
     for dx in layout.dividers {
-        surface.fill_rect(dx - mb.x, div_y, 1, div_h, TOOLBAR_BORDER);
+        surface.fill_rect(dx - mb.x, div_y, 1, div_h, ov().border);
     }
 
     for item in layout.items {
@@ -910,26 +903,26 @@ pub(super) fn draw_style_bar(
             StyleWidget::ShapeRect => {
                 let active = session.canvas.shape_kind == ShapeKind::Rect;
                 let c = if active {
-                    surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_ACTIVE);
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
                     ACCENT
                 } else {
                     if is_hovered {
-                        surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_HOVER);
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
                     }
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_shape_rect_icon(surface, cx, cy, scale, c);
             }
             StyleWidget::ShapeEllipse => {
                 let active = session.canvas.shape_kind == ShapeKind::Ellipse;
                 let c = if active {
-                    surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_ACTIVE);
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
                     ACCENT
                 } else {
                     if is_hovered {
-                        surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_HOVER);
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
                     }
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_shape_ellipse_icon(surface, cx, cy, scale, c);
             }
@@ -945,7 +938,7 @@ pub(super) fn draw_style_bar(
                     let mcy = by as f32 + box_sz as f32 * 0.5;
                     draw_checkmark_icon(surface, mcx, mcy, box_sz as f32 * 0.85, WHITE);
                 } else {
-                    surface.stroke_rounded_rect(box_rc, 4.0 * scale, 1.4 * scale, TOOLBAR_GRIP);
+                    surface.stroke_rounded_rect(box_rc, 4.0 * scale, 1.4 * scale, ov().grip);
                 }
                 texts.push(TextRun {
                     x: bx + box_sz as i32 + (4.0 * scale).round() as i32,
@@ -956,11 +949,11 @@ pub(super) fn draw_style_bar(
                     text: "填充".into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Left,
-                    color: if filled { ACCENT } else { TOOLBAR_ICON },
+                    color: if filled { ACCENT } else { ov().icon },
                 });
             }
             StyleWidget::LineStylePill => {
-                surface.fill_rounded_rect(local, local.height as f32 * 0.5, TOOLBAR_HOVER);
+                surface.fill_rounded_rect(local, local.height as f32 * 0.5, ov().hover);
                 draw_line_style_preview(
                     surface,
                     local.x as f32 + 10.0 * scale,
@@ -968,7 +961,7 @@ pub(super) fn draw_style_bar(
                     cy,
                     session.canvas.line_style,
                     (1.6 * scale).max(1.4),
-                    TOOLBAR_ICON,
+                    ov().icon,
                 );
                 draw_chevron(
                     surface,
@@ -979,7 +972,7 @@ pub(super) fn draw_style_bar(
                 );
             }
             StyleWidget::ArrowStylePill => {
-                surface.fill_rounded_rect(local, local.height as f32 * 0.5, TOOLBAR_HOVER);
+                surface.fill_rounded_rect(local, local.height as f32 * 0.5, ov().hover);
                 draw_arrow_style_preview(
                     surface,
                     local.x as f32 + 10.0 * scale,
@@ -987,7 +980,7 @@ pub(super) fn draw_style_bar(
                     cy,
                     session.canvas.arrow_style,
                     (1.6 * scale).max(1.4),
-                    TOOLBAR_ICON,
+                    ov().icon,
                 );
                 draw_chevron(
                     surface,
@@ -1002,7 +995,7 @@ pub(super) fn draw_style_bar(
                 let icon_color = if active || is_hovered {
                     ACCENT
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_thickness_icon(
                     surface,
@@ -1018,9 +1011,9 @@ pub(super) fn draw_style_bar(
                     vrc,
                     6.0 * scale,
                     if active || is_hovered {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     },
                 );
                 texts.push(TextRun {
@@ -1031,7 +1024,7 @@ pub(super) fn draw_style_bar(
                     text: format!("{}", session.canvas.current_size_value()),
                     style: TextStyle::UiValue,
                     align: TextAlign::Center,
-                    color: if active { ACCENT } else { TOOLBAR_ICON },
+                    color: if active { ACCENT } else { ov().icon },
                 });
             }
             StyleWidget::CornerRadiusBtn => {
@@ -1040,7 +1033,7 @@ pub(super) fn draw_style_bar(
                 let icon_color = if active || is_hovered {
                     ACCENT
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_corner_radius_icon(
                     surface,
@@ -1056,9 +1049,9 @@ pub(super) fn draw_style_bar(
                     vrc,
                     6.0 * scale,
                     if active || is_hovered {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     },
                 );
                 texts.push(TextRun {
@@ -1069,45 +1062,45 @@ pub(super) fn draw_style_bar(
                     text: format!("{}", session.canvas.shape_corner_radius),
                     style: TextStyle::UiValue,
                     align: TextAlign::Center,
-                    color: if active { ACCENT } else { TOOLBAR_ICON },
+                    color: if active { ACCENT } else { ov().icon },
                 });
             }
             StyleWidget::TextBold => {
                 let active = session.canvas.text_bold;
                 let c = if active {
-                    surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_ACTIVE);
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
                     ACCENT
                 } else {
                     if is_hovered {
-                        surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_HOVER);
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
                     }
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_text_bold_icon(surface, cx, cy, scale, c);
             }
             StyleWidget::TextItalic => {
                 let active = session.canvas.text_italic;
                 let c = if active {
-                    surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_ACTIVE);
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
                     ACCENT
                 } else {
                     if is_hovered {
-                        surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_HOVER);
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
                     }
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_text_italic_icon(surface, cx, cy, scale, c);
             }
             StyleWidget::TextOutline => {
                 let active = session.canvas.text_outline;
                 let c = if active {
-                    surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_ACTIVE);
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
                     ACCENT
                 } else {
                     if is_hovered {
-                        surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_HOVER);
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
                     }
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_text_outline_icon(surface, cx, cy, scale, c);
             }
@@ -1117,9 +1110,9 @@ pub(super) fn draw_style_bar(
                     local,
                     local.height as f32 * 0.5,
                     if active || is_hovered {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     },
                 );
                 texts.push(TextRun {
@@ -1130,7 +1123,7 @@ pub(super) fn draw_style_bar(
                     text: format!("{}", session.canvas.current_size_value()),
                     style: TextStyle::UiValue,
                     align: TextAlign::Center,
-                    color: if active { ACCENT } else { TOOLBAR_ICON },
+                    color: if active { ACCENT } else { ov().icon },
                 });
                 draw_chevron(
                     surface,
@@ -1146,18 +1139,18 @@ pub(super) fn draw_style_bar(
                     local,
                     6.0 * scale,
                     if editing {
-                        WHITE
+                        ov().input_bg
                     } else if is_hovered {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     },
                 );
                 surface.stroke_rounded_rect(
                     local,
                     6.0 * scale,
                     if editing { 1.4 } else { 1.0 },
-                    if editing { ACCENT } else { TOOLBAR_BORDER },
+                    if editing { ACCENT } else { ov().border },
                 );
                 let display = if editing {
                     format!("{}|", session.canvas.watermark_text)
@@ -1175,9 +1168,9 @@ pub(super) fn draw_style_bar(
                     style: TextStyle::UiCaption,
                     align: TextAlign::LeftEllipsis,
                     color: if session.canvas.watermark_text.is_empty() && !editing {
-                        TEXT_HINT
+                        ov().text_hint
                     } else {
-                        TOOLBAR_ICON
+                        ov().icon
                     },
                 });
             }
@@ -1187,7 +1180,7 @@ pub(super) fn draw_style_bar(
                 let icon_color = if active || is_hovered {
                     ACCENT
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_opacity_icon(
                     surface,
@@ -1203,9 +1196,9 @@ pub(super) fn draw_style_bar(
                     vrc,
                     6.0 * scale,
                     if active || is_hovered {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     },
                 );
                 texts.push(TextRun {
@@ -1216,18 +1209,14 @@ pub(super) fn draw_style_bar(
                     text: format!("{}%", session.canvas.watermark_opacity),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
-                    color: if active { ACCENT } else { TOOLBAR_ICON },
+                    color: if active { ACCENT } else { ov().icon },
                 });
             }
             StyleWidget::WatermarkAnglePill => {
                 surface.fill_rounded_rect(
                     local,
                     local.height as f32 * 0.5,
-                    if is_hovered {
-                        TOOLBAR_ACTIVE
-                    } else {
-                        TOOLBAR_HOVER
-                    },
+                    if is_hovered { ov().active } else { ov().hover },
                 );
                 texts.push(TextRun {
                     x: local.x,
@@ -1237,7 +1226,7 @@ pub(super) fn draw_style_bar(
                     text: format!("{}°", session.canvas.watermark_angle),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
-                    color: if is_hovered { ACCENT } else { TOOLBAR_ICON },
+                    color: if is_hovered { ACCENT } else { ov().icon },
                 });
             }
             StyleWidget::WatermarkSpacingBtn => {
@@ -1246,7 +1235,7 @@ pub(super) fn draw_style_bar(
                 let icon_color = if active || is_hovered {
                     ACCENT
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_spacing_icon(
                     surface,
@@ -1262,9 +1251,9 @@ pub(super) fn draw_style_bar(
                     vrc,
                     6.0 * scale,
                     if active || is_hovered {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     },
                 );
                 texts.push(TextRun {
@@ -1275,11 +1264,11 @@ pub(super) fn draw_style_bar(
                     text: format!("{}", session.canvas.watermark_spacing),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
-                    color: if active { ACCENT } else { TOOLBAR_ICON },
+                    color: if active { ACCENT } else { ov().icon },
                 });
             }
             StyleWidget::StepPreview => {
-                surface.fill_circle(cx, cy, 12.0 * scale, TOOLBAR_ICON);
+                surface.fill_circle(cx, cy, 12.0 * scale, ov().icon);
                 texts.push(TextRun {
                     x: local.x,
                     y: local.y,
@@ -1296,13 +1285,13 @@ pub(super) fn draw_style_bar(
             }
             StyleWidget::StepInc => {
                 if is_hovered {
-                    surface.fill_rounded_rect(local, 5.0 * scale, TOOLBAR_HOVER);
+                    surface.fill_rounded_rect(local, 5.0 * scale, ov().hover);
                 }
                 draw_chevron(surface, cx, cy, scale, true);
             }
             StyleWidget::StepDec => {
                 if is_hovered {
-                    surface.fill_rounded_rect(local, 5.0 * scale, TOOLBAR_HOVER);
+                    surface.fill_rounded_rect(local, 5.0 * scale, ov().hover);
                 }
                 draw_chevron(surface, cx, cy, scale, false);
             }
@@ -1312,9 +1301,9 @@ pub(super) fn draw_style_bar(
                     local,
                     local.height as f32 * 0.5,
                     if open || is_hovered {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     },
                 );
                 texts.push(TextRun {
@@ -1340,7 +1329,7 @@ pub(super) fn draw_style_bar(
                 let icon_color = if active || is_hovered {
                     ACCENT
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_thickness_icon(
                     surface,
@@ -1356,9 +1345,9 @@ pub(super) fn draw_style_bar(
                     vrc,
                     6.0 * scale,
                     if active || is_hovered {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     },
                 );
                 texts.push(TextRun {
@@ -1369,7 +1358,7 @@ pub(super) fn draw_style_bar(
                     text: format!("{}", session.canvas.step_size),
                     style: TextStyle::UiValue,
                     align: TextAlign::Center,
-                    color: if active { ACCENT } else { TOOLBAR_ICON },
+                    color: if active { ACCENT } else { ov().icon },
                 });
             }
             StyleWidget::ModeRect => {
@@ -1379,13 +1368,13 @@ pub(super) fn draw_style_bar(
                     _ => false,
                 };
                 let c = if active {
-                    surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_ACTIVE);
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
                     ACCENT
                 } else {
                     if is_hovered {
-                        surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_HOVER);
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
                     }
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_mode_rect_icon(surface, cx, cy, scale, c);
             }
@@ -1396,18 +1385,18 @@ pub(super) fn draw_style_bar(
                     _ => false,
                 };
                 let c = if active {
-                    surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_ACTIVE);
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().active);
                     ACCENT
                 } else {
                     if is_hovered {
-                        surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_HOVER);
+                        surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
                     }
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_mode_brush_icon(surface, cx, cy, scale, c);
             }
             StyleWidget::MosaicEffectPill => {
-                surface.fill_rounded_rect(local, local.height as f32 * 0.5, TOOLBAR_HOVER);
+                surface.fill_rounded_rect(local, local.height as f32 * 0.5, ov().hover);
                 texts.push(TextRun {
                     x: local.x + (8.0 * scale).round() as i32,
                     y: local.y,
@@ -1416,7 +1405,7 @@ pub(super) fn draw_style_bar(
                     text: session.canvas.mosaic_effect.label().into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
-                    color: TOOLBAR_ICON,
+                    color: ov().icon,
                 });
                 draw_chevron(
                     surface,
@@ -1431,7 +1420,7 @@ pub(super) fn draw_style_bar(
             }
             StyleWidget::ClearAllBtn => {
                 if is_hovered {
-                    surface.fill_rounded_rect(local, 6.0 * scale, TOOLBAR_HOVER);
+                    surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);
                 }
                 texts.push(TextRun {
                     x: local.x,
@@ -1466,7 +1455,7 @@ pub(super) fn draw_style_bar(
                 if active_color == WHITE
                     || (active_color.r > 240 && active_color.g > 240 && active_color.b > 240)
                 {
-                    surface.stroke_rounded_rect(inner, inner_r, 1.0, TOOLBAR_BORDER);
+                    surface.stroke_rounded_rect(inner, inner_r, 1.0, ov().border);
                 }
             }
             StyleWidget::ColorSwatch(i) => {
@@ -1476,7 +1465,7 @@ pub(super) fn draw_style_bar(
                 }
                 surface.fill_rounded_rect(local, swatch_r, color);
                 if color == WHITE || (color.r > 240 && color.g > 240 && color.b > 240) {
-                    surface.stroke_rounded_rect(local, swatch_r, 1.0, TOOLBAR_BORDER);
+                    surface.stroke_rounded_rect(local, swatch_r, 1.0, ov().border);
                 }
                 if session.canvas.active_display_color() == color {
                     surface.stroke_rounded_rect(local, swatch_r, (1.8 * scale).max(1.5), ACCENT);
@@ -1489,7 +1478,7 @@ pub(super) fn draw_style_bar(
 }
 
 pub(crate) fn draw_chevron(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, up: bool) {
-    draw_chevron_icon(surface, cx, cy, scale, up, TEXT_HINT);
+    draw_chevron_icon(surface, cx, cy, scale, up, ov().text_hint);
 }
 
 fn draw_slider_track(
@@ -1504,7 +1493,7 @@ fn draw_slider_track(
     let ty = rect.y + (rect.height as i32 - track_h) / 2;
     let tw = rect.width as i32;
     let bg = PhysicalRect::new(rect.x, ty, tw as u32, track_h as u32);
-    surface.fill_rounded_rect(bg, track_h as f32 * 0.5, TOOLBAR_HOVER);
+    surface.fill_rounded_rect(bg, track_h as f32 * 0.5, ov().hover);
 
     let frac = (value.clamp(min, max) - min) as f32 / (max - min).max(1) as f32;
     let fill_w = ((tw as f32 * frac).round() as i32).max(track_h);
@@ -1648,10 +1637,10 @@ fn draw_style_popup(
                 local_pop,
                 radius,
                 (3.0 * scale).round() as i32,
-                TOOLBAR_BG,
+                ov().bg,
                 scale,
             );
-            surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
+            surface.stroke_rounded_rect(local_pop, radius, 1.0, ov().border);
             for (style, gr) in items {
                 let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
                 let sel = session.canvas.line_style == style;
@@ -1659,7 +1648,7 @@ fn draw_style_popup(
                     surface.fill_rounded_rect(lr, 6.0 * scale, ACCENT);
                     WHITE
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_line_style_preview(
                     surface,
@@ -1679,10 +1668,10 @@ fn draw_style_popup(
                 local_pop,
                 radius,
                 (3.0 * scale).round() as i32,
-                TOOLBAR_BG,
+                ov().bg,
                 scale,
             );
-            surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
+            surface.stroke_rounded_rect(local_pop, radius, 1.0, ov().border);
             for (style, gr) in items {
                 let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
                 let sel = session.canvas.arrow_style == style;
@@ -1690,7 +1679,7 @@ fn draw_style_popup(
                     surface.fill_rounded_rect(lr, 6.0 * scale, ACCENT);
                     WHITE
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 draw_arrow_style_preview(
                     surface,
@@ -1710,10 +1699,10 @@ fn draw_style_popup(
                 local_pop,
                 radius,
                 (3.0 * scale).round() as i32,
-                TOOLBAR_BG,
+                ov().bg,
                 scale,
             );
-            surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
+            surface.stroke_rounded_rect(local_pop, radius, 1.0, ov().border);
             for (fmt, gr) in items {
                 let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
                 let sel = session.canvas.step_format == fmt;
@@ -1721,7 +1710,7 @@ fn draw_style_popup(
                     surface.fill_rounded_rect(lr, 6.0 * scale, ACCENT);
                     WHITE
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 texts.push(TextRun {
                     x: lr.x + (10.0 * scale).round() as i32,
@@ -1742,10 +1731,10 @@ fn draw_style_popup(
                 local_pop,
                 radius,
                 (3.0 * scale).round() as i32,
-                TOOLBAR_BG,
+                ov().bg,
                 scale,
             );
-            surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
+            surface.stroke_rounded_rect(local_pop, radius, 1.0, ov().border);
             for (ef, gr) in items {
                 let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
                 let sel = session.canvas.mosaic_effect == ef;
@@ -1753,7 +1742,7 @@ fn draw_style_popup(
                     surface.fill_rounded_rect(lr, 6.0 * scale, ACCENT);
                     WHITE
                 } else {
-                    TOOLBAR_ICON
+                    ov().icon
                 };
                 texts.push(TextRun {
                     x: lr.x + (10.0 * scale).round() as i32,
@@ -1788,10 +1777,10 @@ fn draw_style_popup(
                 local_pop,
                 radius,
                 (3.0 * scale).round() as i32,
-                TOOLBAR_BG,
+                ov().bg,
                 scale,
             );
-            surface.stroke_rounded_rect(local_pop, radius, 1.0, TOOLBAR_BORDER);
+            surface.stroke_rounded_rect(local_pop, radius, 1.0, ov().border);
             draw_popover_caret(
                 surface,
                 local_pop,
@@ -1808,7 +1797,7 @@ fn draw_style_popup(
                 text: title.into(),
                 style: TextStyle::UiCaption,
                 align: TextAlign::Left,
-                color: TOOLBAR_ICON,
+                color: ov().icon,
             });
 
             let local_track = PhysicalRect::new(
@@ -1832,7 +1821,7 @@ fn draw_style_popup(
                 text: format!("{display_val}"),
                 style: TextStyle::UiValue,
                 align: TextAlign::Center,
-                color: TOOLBAR_ICON,
+                color: ov().icon,
             });
 
             if !presets.is_empty() {
@@ -1852,16 +1841,16 @@ fn draw_style_popup(
                     let bg = if is_active {
                         ACCENT
                     } else if is_hov {
-                        TOOLBAR_ACTIVE
+                        ov().active
                     } else {
-                        TOOLBAR_HOVER
+                        ov().hover
                     };
                     let tc = if is_active {
                         WHITE
                     } else if is_hov {
                         ACCENT
                     } else {
-                        TOOLBAR_ICON
+                        ov().icon
                     };
                     surface.fill_rounded_rect(lr, 6.0 * scale, bg);
                     texts.push(TextRun {
@@ -1885,7 +1874,7 @@ fn draw_style_popup(
                 text: "也可以用滚轮调整。".into(),
                 style: TextStyle::UiCaption,
                 align: TextAlign::Left,
-                color: TEXT_HINT,
+                color: ov().text_hint,
             });
         }
     }
@@ -1918,12 +1907,12 @@ fn draw_popover_caret(
             y,
             (span * 2 + 1).max(1),
             1,
-            TOOLBAR_BG,
+            ov().bg,
         );
     }
     let tip_y = (base_y + dir * tip_h) as f32;
-    surface.draw_line_aa(cx - half_w, base_y as f32, cx, tip_y, 1.0, TOOLBAR_BORDER);
-    surface.draw_line_aa(cx + half_w, base_y as f32, cx, tip_y, 1.0, TOOLBAR_BORDER);
+    surface.draw_line_aa(cx - half_w, base_y as f32, cx, tip_y, 1.0, ov().border);
+    surface.draw_line_aa(cx + half_w, base_y as f32, cx, tip_y, 1.0, ov().border);
 }
 
 /// 绘制活动图形的 8 点蓝色方框缩放控点、矩形圆角控点，以及折线绘制/二次编辑时的顶点圆形控点。
@@ -2078,10 +2067,10 @@ pub(super) fn draw_active_shape_handles(
                     br,
                     6.0 * scale,
                     (2.0 * scale).round() as i32,
-                    GLASS_BG,
+                    ov().bg,
                     scale,
                 );
-                surface.stroke_rounded_rect(br, 6.0 * scale, 1.0, GLASS_BORDER);
+                surface.stroke_rounded_rect(br, 6.0 * scale, 1.0, ov().border);
                 texts.push(TextRun {
                     x: br.x,
                     y: br.y,
@@ -2090,7 +2079,7 @@ pub(super) fn draw_active_shape_handles(
                     text: badge,
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
-                    color: TEXT_PRIMARY,
+                    color: ov().text_primary,
                 });
             }
         }
@@ -2139,7 +2128,7 @@ pub(crate) fn draw_toolbar_grip(surface: &mut Surface<'_>, cx: f32, cy: f32, sca
                 cx + col * 2.2 * scale,
                 cy + row * 4.2 * scale,
                 1.1 * scale,
-                TOOLBAR_GRIP,
+                ov().grip,
             );
         }
     }
