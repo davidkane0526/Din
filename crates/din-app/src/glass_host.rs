@@ -26,7 +26,8 @@ use din_core::{PhysicalRect, Rgba};
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWINDOWATTRIBUTE,
+    DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
+    DWMWA_NCRENDERING_POLICY, DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
@@ -538,6 +539,17 @@ unsafe fn set_dwm_corner(hwnd: HWND, glass: bool) {
         4,
     );
     let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, (&border as *const u32).cast(), 4);
+    if !glass {
+        // DKMaterial 挂载伴生玻璃时会关掉宿主的 DWM 非客户区渲染，带系统标题栏的窗口在
+        // 解除挂载时它不会恢复；切回 Mica / 纯色等标准窗口前在这里恢复，否则阴影与标题栏消失。
+        let policy: u32 = 0; // DWMNCRP_USEWINDOWSTYLE
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            (&policy as *const u32).cast(),
+            4,
+        );
+    }
 }
 
 /// 32 位自顶向下 DIB 及其内存 DC。
