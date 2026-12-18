@@ -120,7 +120,7 @@ fn prepare_pixels(frame: &CapturedFrame, scale: f32) -> (Vec<u8>, u32, u32) {
     let src = &frame.bgra;
     if (scale - 1.0).abs() < f32::EPSILON {
         let mut out = src.clone();
-        for px in out.chunks_exact_mut(4) {
+        for px in out.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
         return (out, w, h);
@@ -372,6 +372,6 @@ mod tests {
         assert_eq!(px[3], 255);
         let (px2, w2, h2) = prepare_pixels(&frame, 2.0);
         assert_eq!((w2, h2), (4, 2));
-        assert!(px2.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(px2.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 }
