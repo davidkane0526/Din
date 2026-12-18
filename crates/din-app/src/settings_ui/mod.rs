@@ -1061,48 +1061,58 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             Surface::new(w as usize, h as usize, &mut st.bgra)
         };
 
-        // 1. 整窗一层底色（无侧栏），分页条画在第二阶段的吸顶层里。
-        surface.fill_rect(0, 0, w, h, palette.canvas_bg);
-
-        // 2. 居中单列的可滚动内容
-        let start_y = header_h + (18.0 * s).round() as i32 - st.scroll_y;
         let content_hit_start = st.hits.len();
         let tab = st.tab;
-        let view = TabView {
-            config: &st.config,
-            active_hotkeys: &st.active_hotkeys,
-            recording_hotkey: st.recording_hotkey,
-            show_ai_api_key: st.show_ai_api_key,
-            ai_testing: st.ai_testing,
-            ai_test_status: st.ai_test_status.as_ref(),
-            update_checking: st.update_checking,
-            update_installing: st.update_installing,
-            update_available: st.update_available.as_ref().map(|(tag, _)| tag.as_str()),
-            download_progress: st.download_progress,
-            update_status: st.update_status.as_ref(),
-            material_status: &material_status,
-            confirm_reset: st.confirm_reset,
-        };
-        let cy = {
-            let mut ctx = PageCtx {
-                surface: &mut surface,
-                texts: &mut texts,
-                hits: &mut st.hits,
-                pt,
-                palette,
-                content_x,
-                content_w,
-                hovered: st.hovered,
-                open_dropdown: st.open_dropdown,
-                focused_input: st.focused_input,
-            };
-            render_active_tab(tab, &mut ctx, &view, start_y)
-        };
+        // 窗口变大或换页后滚动位置可能超出新的内容高度：先按当前位置画一遍，
+        // 超出就夹紧后重画一次，避免整页空白。
+        let mut pass = 0;
+        loop {
+            pass += 1;
+            st.hits.truncate(content_hit_start);
+            texts.clear();
+            // 1. 整窗一层底色（无侧栏），分页条画在第二阶段的吸顶层里。
+            surface.fill_rect(0, 0, w, h, palette.canvas_bg);
 
-        let total_content_h = cy + st.scroll_y + (28.0 * s).round() as i32;
-        st.max_scroll = (total_content_h - h).max(0);
-        if st.scroll_y > st.max_scroll {
-            st.scroll_y = st.max_scroll;
+            // 2. 居中单列的可滚动内容
+            let start_y = header_h + (18.0 * s).round() as i32 - st.scroll_y;
+            let view = TabView {
+                config: &st.config,
+                active_hotkeys: &st.active_hotkeys,
+                recording_hotkey: st.recording_hotkey,
+                show_ai_api_key: st.show_ai_api_key,
+                ai_testing: st.ai_testing,
+                ai_test_status: st.ai_test_status.as_ref(),
+                update_checking: st.update_checking,
+                update_installing: st.update_installing,
+                update_available: st.update_available.as_ref().map(|(tag, _)| tag.as_str()),
+                download_progress: st.download_progress,
+                update_status: st.update_status.as_ref(),
+                material_status: &material_status,
+                confirm_reset: st.confirm_reset,
+            };
+            let cy = {
+                let mut ctx = PageCtx {
+                    surface: &mut surface,
+                    texts: &mut texts,
+                    hits: &mut st.hits,
+                    pt,
+                    palette,
+                    content_x,
+                    content_w,
+                    hovered: st.hovered,
+                    open_dropdown: st.open_dropdown,
+                    focused_input: st.focused_input,
+                };
+                render_active_tab(tab, &mut ctx, &view, start_y)
+            };
+
+            let total_content_h = cy + st.scroll_y + (28.0 * s).round() as i32;
+            st.max_scroll = (total_content_h - h).max(0);
+            if st.scroll_y > st.max_scroll && pass < 2 {
+                st.scroll_y = st.max_scroll;
+                continue;
+            }
+            break;
         }
 
         // 内容区命中矩形裁切到分页条下方，滚出顶部的控件不能被点到。
