@@ -1,5 +1,23 @@
 # 更新日志
 
+## [v0.6.0] - 2026-12-18 — DKMaterial 原生毛玻璃材质、新点阵图标与安装版发布
+
+### ✨ 新特性与升级
+- **静态集成 [DKMaterial](https://github.com/davidkane0526/DKMaterial) 原生背景材质引擎**：
+  - 将 `DKMaterial` 作为子模块静态编入单文件 `din.exe`，保持便携分发与内置热更新能力。
+  - 覆盖全部独立面板（设置中心、截图历史、OCR 翻译、录屏完成）与全部悬浮工具栏/气泡（屏幕画笔工具坞、长截图工具栏、录屏工具栏、桌面通知 Toast / 胶囊 Pill、`FloatingTooltip` 及弹出菜单）。
+  - 在「设置 → 系统 → 外观与材质 (DKMaterial)」开放材质模式（桌面亚克力 / Mica / Mica Alt / 持久亚克力 / 光学液态玻璃 / Aero / 透明混合 / 纯色）、深浅色主题（浅色 / 深色 / 跟随系统）、模糊半径与背景不透明度设置，支持实时生效与引擎状态回读。
+- **全新 Din 点阵大头针图标**：基于新版 SVG（`assets/icon.svg`）重新栅格化生成 `assets/icon.png`（256×256）及 7 档分辨率（16–256）`assets/icon.ico`。
+- **新增 Windows 安装版（Inno Setup）**：
+  - 新增 `installer/din.iss` 与 `scripts/build_installer.ps1`，在 CI 与发版流水线中同步构建 `Din-Setup-v0.6.0-x64.exe` 安装包。
+  - 支持免管理员用户态安装（兼容内置热更新原子替换）、安装前自动关闭驻留进程、开始菜单/桌面快捷方式、可选开机自启及完整卸载清理。
+
+### 📦 下载与校验
+- GitHub Releases：`https://github.com/davidkane0526/Din/releases/tag/v0.6.0`
+- 产物清单：
+  - `Din-Setup-v0.6.0-x64.exe` / `Din-Setup-v0.6.0-x64.exe.sha256`（Windows x64 安装版及校验文件）
+  - `din.exe` / `din.exe.sha256`（Windows x64 单文件便携版及校验文件）
+
 ## [v0.5.0] - 2026-12-17 — Din 品牌升级与 Epic Pen 风格桌面悬浮画笔
 
 ### ✨ 新特性与升级

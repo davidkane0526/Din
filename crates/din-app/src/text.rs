@@ -7,7 +7,8 @@ use din_core::{PhysicalRect, Rgba};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
+    D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
@@ -175,6 +176,9 @@ struct DwriteEngine {
     dwrite: IDWriteFactory,
     dc_rt: ID2D1DCRenderTarget,
     brush: ID2D1SolidColorBrush,
+    /// 供半透明玻璃/分层窗口使用的预乘 Alpha DC 渲染目标（灰度抗锯齿，不破坏背景 Alpha）。
+    dc_rt_premul: Option<ID2D1DCRenderTarget>,
+    brush_premul: Option<ID2D1SolidColorBrush>,
     /// 不透明桌面 UI（设置中心/工具栏/历史/提示）专用的原生 ClearType 渲染参数：
     /// 保留水平 3× 子像素清晰度与纵向像素网格对齐，消除 100%~150% DPI 下中文横画发糊问题。
     ui_params: Option<IDWriteRenderingParams>,
@@ -207,6 +211,26 @@ impl DwriteEngine {
                 minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
             };
             let dc_rt = d2d.CreateDCRenderTarget(&props).ok()?;
+            let premul_props = D2D1_RENDER_TARGET_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                ..props
+            };
+            let dc_rt_premul = d2d.CreateDCRenderTarget(&premul_props).ok();
+            let brush_premul = dc_rt_premul.as_ref().and_then(|rt| {
+                rt.CreateSolidColorBrush(
+                    &D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    None,
+                )
+                .ok()
+            });
 
             // 优先继承系统 ClearType 校准参数（与 Windows 11 原生设置 / PixPin 一致）；
             // 若系统参数获取失败，回退至标准 RGB ClearType + DEFAULT 网格对齐模式。
@@ -288,6 +312,8 @@ impl DwriteEngine {
                 dwrite,
                 dc_rt,
                 brush,
+                dc_rt_premul,
+                brush_premul,
                 ui_params,
                 canvas_text_crisp,
                 canvas_text_smooth,
@@ -306,6 +332,13 @@ impl DwriteEngine {
             .SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
         if let Some(params) = &self.ui_params {
             self.dc_rt.SetTextRenderingParams(params);
+        }
+    }
+
+    unsafe fn apply_premul_text_mode(&self, rt: &ID2D1DCRenderTarget) {
+        rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        if let Some(params) = &self.canvas_text_crisp {
+            rt.SetTextRenderingParams(params);
         }
     }
 
@@ -978,48 +1011,14 @@ impl FontSet {
         }
         if let Some(formats) = &self.dwrite_formats {
             let drawn = with_dwrite(|eng| unsafe {
-                let dc_size = dc_bitmap_size(hdc);
-                let clusters = cluster_run_bounds(runs, dc_size);
-                let mut wide: Vec<u16> = Vec::with_capacity(64);
-
-                for (subrect, indices) in clusters {
-                    if eng.dc_rt.BindDC(hdc, &subrect).is_err() {
-                        continue;
-                    }
-                    eng.apply_ui_text_mode();
-                    eng.dc_rt.BeginDraw();
-                    let mut current_color: Option<Rgba> = None;
-                    for idx in indices {
-                        let run = &runs[idx];
-                        if current_color != Some(run.color) {
-                            eng.brush.SetColor(&rgba_to_d2d(run.color));
-                            current_color = Some(run.color);
-                        }
-                        wide.clear();
-                        wide.extend(run.text.encode_utf16());
-                        let fmt = &formats[run.style.index()][run.align.index()];
-                        let layout_rect = D2D_RECT_F {
-                            left: (run.x - subrect.left) as f32,
-                            top: (run.y - subrect.top) as f32,
-                            right: (run.x + run.width - subrect.left) as f32,
-                            bottom: (run.y + run.height - subrect.top) as f32,
-                        };
-                        let options = if run.align == TextAlign::LeftEllipsis {
-                            D2D1_DRAW_TEXT_OPTIONS_CLIP
-                        } else {
-                            D2D1_DRAW_TEXT_OPTIONS_NONE
-                        };
-                        eng.dc_rt.DrawText(
-                            &wide,
-                            fmt,
-                            &layout_rect,
-                            &eng.brush,
-                            options,
-                            DWRITE_MEASURING_MODE_NATURAL,
-                        );
-                    }
-                    let _ = eng.dc_rt.EndDraw(None, None);
-                }
+                draw_runs_on_d2d_target(
+                    hdc,
+                    runs,
+                    formats,
+                    &eng.dc_rt,
+                    &eng.brush,
+                    || eng.apply_ui_text_mode(),
+                );
             });
             if drawn.is_some() {
                 return;
@@ -1029,6 +1028,82 @@ impl FontSet {
         if let Some(fonts) = &self.gdi_fallback {
             draw_runs_gdi(hdc, fonts, runs);
         }
+    }
+
+    /// 将文本以预乘 Alpha + 灰度抗锯齿绘制到半透明 32 位 DIB 上，避免 ClearType 清零背景 Alpha 导致文字发虚或透明破洞。
+    pub fn draw_runs_premultiplied(&self, hdc: HDC, runs: &[TextRun]) {
+        if runs.is_empty() {
+            return;
+        }
+        if let Some(formats) = &self.dwrite_formats {
+            let drawn = with_dwrite(|eng| {
+                let (Some(rt), Some(brush)) = (&eng.dc_rt_premul, &eng.brush_premul) else {
+                    return false;
+                };
+                unsafe {
+                    draw_runs_on_d2d_target(hdc, runs, formats, rt, brush, || {
+                        eng.apply_premul_text_mode(rt);
+                    });
+                }
+                true
+            });
+            if matches!(drawn, Some(true)) {
+                return;
+            }
+        }
+        self.draw_runs(hdc, runs);
+    }
+}
+
+unsafe fn draw_runs_on_d2d_target(
+    hdc: HDC,
+    runs: &[TextRun],
+    formats: &[[IDWriteTextFormat; 3]; TextStyle::COUNT],
+    rt: &ID2D1DCRenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    configure_mode: impl Fn(),
+) {
+    let dc_size = dc_bitmap_size(hdc);
+    let clusters = cluster_run_bounds(runs, dc_size);
+    let mut wide: Vec<u16> = Vec::with_capacity(64);
+
+    for (subrect, indices) in clusters {
+        if rt.BindDC(hdc, &subrect).is_err() {
+            continue;
+        }
+        configure_mode();
+        rt.BeginDraw();
+        let mut current_color: Option<Rgba> = None;
+        for idx in indices {
+            let run = &runs[idx];
+            if current_color != Some(run.color) {
+                brush.SetColor(&rgba_to_d2d(run.color));
+                current_color = Some(run.color);
+            }
+            wide.clear();
+            wide.extend(run.text.encode_utf16());
+            let fmt = &formats[run.style.index()][run.align.index()];
+            let layout_rect = D2D_RECT_F {
+                left: (run.x - subrect.left) as f32,
+                top: (run.y - subrect.top) as f32,
+                right: (run.x + run.width - subrect.left) as f32,
+                bottom: (run.y + run.height - subrect.top) as f32,
+            };
+            let options = if run.align == TextAlign::LeftEllipsis {
+                D2D1_DRAW_TEXT_OPTIONS_CLIP
+            } else {
+                D2D1_DRAW_TEXT_OPTIONS_NONE
+            };
+            rt.DrawText(
+                &wide,
+                fmt,
+                &layout_rect,
+                brush,
+                options,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+        let _ = rt.EndDraw(None, None);
     }
 }
 

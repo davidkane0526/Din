@@ -18,12 +18,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use din_core::{PhysicalPoint, PhysicalRect};
-use din_platform::PlatformError;
+use din_platform::{PlatformError, SurfaceRole};
 use din_recorder::{AudioSource, RecordFormat};
 use tracing::info;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -35,17 +35,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_rounded_window_region, begin_window_drag, compute_floating_bar_pos,
-    compute_popover_placement, mouse_point, track_mouse_leave, window_scale_factor, CursorKind,
-    FloatingTooltip, GlobalEscGuard, HollowFrameWindow, PopoverPlacement, WM_MOUSELEAVE,
+    apply_cursor, begin_window_drag, compute_floating_bar_pos, compute_popover_placement,
+    mouse_point, track_mouse_leave, window_scale_factor, CursorKind, FloatingTooltip,
+    GlobalEscGuard, HollowFrameWindow, PopoverPlacement, WM_MOUSELEAVE,
 };
+use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::FontSet;
 use crate::theme::{ACCENT, DANGER};
 
 use self::hud_render::{HudGlyphCache, InputHudOverlay};
 use self::hud_state::{InputHudShared, LowLevelInputHook};
 use self::layout::{
-    render_record_bar, render_record_popup, RecordBarLayout, RecordBarRenderView, RecordBtn,
+    present_record_bar, render_record_popup, RecordBarLayout, RecordBarRenderView, RecordBtn,
     RecordPhase, RecordPopupKind, DELAY_PRESETS, FPS_PRESETS,
 };
 use self::worker::{RecorderWorker, WorkerParams};
@@ -72,6 +73,7 @@ struct RecordSessionState {
     rect: PhysicalRect,
     frame: HollowFrameWindow,
     bar_hwnd: HWND,
+    material: WindowMaterial,
     popup_hwnd: HWND,
     tooltip: FloatingTooltip,
     esc_guard: GlobalEscGuard,
@@ -123,6 +125,20 @@ impl RecordSessionState {
             active_popup: self.active_popup,
         }
     }
+
+    fn present_bar(&mut self, pos: Option<(i32, i32)>) {
+        let view = self.render_view();
+        let palette = active_palette(self.material.is_translucent());
+        present_record_bar(
+            self.bar_hwnd,
+            pos,
+            &self.layout,
+            &view,
+            &palette,
+            &mut self.bar_bgra,
+            &self.fonts,
+        );
+    }
 }
 
 thread_local! {
@@ -165,7 +181,7 @@ pub fn spawn_record_session(rect: PhysicalRect) -> Result<(), PlatformError> {
 
     let bar_hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             RECORD_BAR_CLASS,
             w!("Din 区域录屏"),
             WS_POPUP | WS_VISIBLE,
@@ -179,12 +195,9 @@ pub fn spawn_record_session(rect: PhysicalRect) -> Result<(), PlatformError> {
             None,
         )?
     };
-    apply_rounded_window_region(
-        bar_hwnd,
-        layout.width,
-        layout.m.bar_h,
-        layout.m.bar_radius.round() as i32,
-    );
+    let mut material = WindowMaterial::new_floating(bar_hwnd, SurfaceRole::Menu, 10.0, 24.0, false);
+    material.on_resize(layout.width as u32, layout.m.bar_h as u32, 96.0 * scale);
+    material.set_visible(true);
 
     let popup_hwnd = unsafe {
         CreateWindowExW(
@@ -229,10 +242,11 @@ pub fn spawn_record_session(rect: PhysicalRect) -> Result<(), PlatformError> {
         .position(|&f| f == saved.record_fps)
         .unwrap_or(2);
 
-    let state = RecordSessionState {
+    let mut state = RecordSessionState {
         rect,
         frame,
         bar_hwnd,
+        material,
         popup_hwnd,
         tooltip,
         esc_guard,
@@ -260,12 +274,12 @@ pub fn spawn_record_session(rect: PhysicalRect) -> Result<(), PlatformError> {
         tracking_popup: false,
     };
     state.sync_hud_exclusions();
+    state.present_bar(Some((bar_x, bar_y)));
 
     ACTIVE_RECORD.with(|slot| *slot.borrow_mut() = Some(state));
 
     unsafe {
         SetTimer(bar_hwnd, TIMER_HUD, HUD_REFRESH_MS, None);
-        let _ = InvalidateRect(bar_hwnd, None, false);
     }
 
     info!(
@@ -303,7 +317,8 @@ fn save_record_prefs(state: &RecordSessionState) {
 fn close_active_record() {
     crate::countdown::hide();
     let old = ACTIVE_RECORD.with(|slot| slot.borrow_mut().take());
-    if let Some(state) = old {
+    if let Some(mut state) = old {
+        state.material.set_visible(false);
         unsafe {
             let _ = KillTimer(state.bar_hwnd, TIMER_HUD);
             let _ = KillTimer(state.bar_hwnd, TIMER_TICK);
@@ -314,6 +329,22 @@ fn close_active_record() {
         drop(state);
         crate::memory::reclaim_after_transient_close();
     }
+}
+
+/// 若区域录屏悬浮工具栏当前已显示，则同步最新全局材质与深浅主题配置并重绘。
+pub fn refresh_material_if_open() {
+    ACTIVE_RECORD.with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(state) = guard.as_mut() {
+                state.material.refresh();
+                state.tooltip.refresh_material();
+                state.present_bar(None);
+                if state.active_popup.is_some() {
+                    render_active_popup(state);
+                }
+            }
+        }
+    });
 }
 
 fn hwnd_screen_rect(hwnd: HWND) -> PhysicalRect {
@@ -380,9 +411,7 @@ fn set_active_popup(state: &mut RecordSessionState, next: Option<RecordPopupKind
         }
     }
     state.sync_hud_exclusions();
-    unsafe {
-        let _ = InvalidateRect(state.bar_hwnd, None, false);
-    }
+    state.present_bar(None);
 }
 
 fn begin_recording_now(state: &mut RecordSessionState) {
@@ -415,8 +444,8 @@ fn begin_recording_now(state: &mut RecordSessionState) {
     state.frame.set_color(DANGER);
     unsafe {
         SetTimer(state.bar_hwnd, TIMER_TICK, 1000, None);
-        let _ = InvalidateRect(state.bar_hwnd, None, false);
     }
+    state.present_bar(None);
 }
 
 unsafe extern "system" fn record_popup_wnd_proc(
@@ -508,13 +537,7 @@ unsafe extern "system" fn bar_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            ACTIVE_RECORD.with(|slot| {
-                if let Some(state) = slot.borrow_mut().as_mut() {
-                    let view = state.render_view();
-                    render_record_bar(&state.layout, &view, &mut state.bar_bgra, &state.fonts, hdc);
-                }
-            });
+            let _hdc = BeginPaint(hwnd, &mut ps);
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
@@ -569,7 +592,7 @@ unsafe extern "system" fn bar_wnd_proc(
                         } else {
                             state.tooltip.hide();
                         }
-                        let _ = InvalidateRect(hwnd, None, false);
+                        state.present_bar(None);
                     }
                 }
             });
@@ -582,7 +605,7 @@ unsafe extern "system" fn bar_wnd_proc(
                     state.hovering_grip = false;
                     state.tooltip.hide();
                     if state.hovered.take().is_some() {
-                        let _ = InvalidateRect(hwnd, None, false);
+                        state.present_bar(None);
                     }
                 }
             });
@@ -683,9 +706,7 @@ fn handle_bar_click(hwnd: HWND, pt: din_core::PhysicalPoint) {
                         );
                         state.tooltip.show_for_button(hwnd, btn.rect, label, keys);
                     }
-                    unsafe {
-                        let _ = InvalidateRect(hwnd, None, false);
-                    }
+                    state.present_bar(None);
                 }
             });
         }
@@ -707,8 +728,8 @@ fn handle_bar_click(hwnd: HWND, pt: din_core::PhysicalPoint) {
                                 pending_countdown = Some((delay, record_rect_center(state)));
                                 unsafe {
                                     SetTimer(state.bar_hwnd, TIMER_TICK, 1000, None);
-                                    let _ = InvalidateRect(state.bar_hwnd, None, false);
                                 }
+                                state.present_bar(None);
                             }
                         }
                         RecordPhase::Countdown(_) => {
@@ -716,9 +737,7 @@ fn handle_bar_click(hwnd: HWND, pt: din_core::PhysicalPoint) {
                                 let _ = KillTimer(state.bar_hwnd, TIMER_TICK);
                             }
                             state.phase = RecordPhase::Idle;
-                            unsafe {
-                                let _ = InvalidateRect(state.bar_hwnd, None, false);
-                            }
+                            state.present_bar(None);
                         }
                         RecordPhase::Recording | RecordPhase::Paused => {
                             stopping_worker = state.worker.take();
@@ -746,9 +765,7 @@ fn handle_bar_click(hwnd: HWND, pt: din_core::PhysicalPoint) {
                                 w.set_paused(true);
                             }
                             state.frame.set_color(ACCENT);
-                            unsafe {
-                                let _ = InvalidateRect(state.bar_hwnd, None, false);
-                            }
+                            state.present_bar(None);
                         }
                         RecordPhase::Paused => {
                             state.phase = RecordPhase::Recording;
@@ -756,9 +773,7 @@ fn handle_bar_click(hwnd: HWND, pt: din_core::PhysicalPoint) {
                                 w.set_paused(false);
                             }
                             state.frame.set_color(DANGER);
-                            unsafe {
-                                let _ = InvalidateRect(state.bar_hwnd, None, false);
-                            }
+                            state.present_bar(None);
                         }
                         _ => {}
                     }
@@ -811,9 +826,7 @@ fn handle_bar_timer(timer_id: usize) {
                     RecordPhase::Countdown(sec) if sec > 1 => {
                         state.phase = RecordPhase::Countdown(sec - 1);
                         pending_countdown = Some((sec - 1, record_rect_center(state)));
-                        unsafe {
-                            let _ = InvalidateRect(state.bar_hwnd, None, false);
-                        }
+                        state.present_bar(None);
                     }
                     RecordPhase::Countdown(_) => {
                         hide_countdown = true;
@@ -824,9 +837,7 @@ fn handle_bar_timer(timer_id: usize) {
                     }
                     RecordPhase::Recording => {
                         state.elapsed_secs += 1;
-                        unsafe {
-                            let _ = InvalidateRect(state.bar_hwnd, None, false);
-                        }
+                        state.present_bar(None);
                     }
                     _ => {}
                 }

@@ -30,6 +30,7 @@ fn main() {
                 "winhttp.dll",
                 "comdlg32.dll",
                 "imm32.dll",
+                "CoreMessaging.dll",
             ];
             println!("cargo:rustc-link-lib=delayimp");
             println!("cargo:rustc-link-arg-bin=din=/IGNORE:4199");

@@ -8,6 +8,7 @@ pub(crate) struct Surface<'a> {
     pub(super) width: usize,
     pub(super) height: usize,
     pub(super) bgra: &'a mut [u8],
+    pub(super) premultiplied: bool,
 }
 
 impl<'a> Surface<'a> {
@@ -16,7 +17,22 @@ impl<'a> Surface<'a> {
             width,
             height,
             bgra,
+            premultiplied: false,
         }
+    }
+
+    pub(crate) fn new_premultiplied(width: usize, height: usize, bgra: &'a mut [u8]) -> Self {
+        Self {
+            width,
+            height,
+            bgra,
+            premultiplied: true,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_transparent(&mut self) {
+        self.bgra.fill(0);
     }
 
     #[inline]
@@ -49,6 +65,18 @@ impl<'a> Surface<'a> {
             self.bgra[idx + 1] = c.g;
             self.bgra[idx + 2] = c.r;
             self.bgra[idx + 3] = 255;
+        } else if self.premultiplied {
+            let pb = (c.b as u32 * a + 127) / 255;
+            let pg = (c.g as u32 * a + 127) / 255;
+            let pr = (c.r as u32 * a + 127) / 255;
+            let inv = 255 - a;
+            self.bgra[idx] = (pb + (self.bgra[idx] as u32 * inv + 127) / 255).min(255) as u8;
+            self.bgra[idx + 1] =
+                (pg + (self.bgra[idx + 1] as u32 * inv + 127) / 255).min(255) as u8;
+            self.bgra[idx + 2] =
+                (pr + (self.bgra[idx + 2] as u32 * inv + 127) / 255).min(255) as u8;
+            self.bgra[idx + 3] =
+                (a + (self.bgra[idx + 3] as u32 * inv + 127) / 255).min(255) as u8;
         } else {
             let inv = 255 - a;
             self.bgra[idx] = ((c.b as u32 * a + self.bgra[idx] as u32 * inv + 127) / 255) as u8;
@@ -57,6 +85,36 @@ impl<'a> Surface<'a> {
             self.bgra[idx + 2] =
                 ((c.r as u32 * a + self.bgra[idx + 2] as u32 * inv + 127) / 255) as u8;
             self.bgra[idx + 3] = 255;
+        }
+    }
+
+    /// 直接覆写矩形区域像素（不做 SrcOver 混合），用于半透明吸顶标题栏/底栏彻底遮盖下方滚动内容。
+    pub(crate) fn replace_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgba) {
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let x1 = (x + w).min(self.width as i32);
+        let y1 = (y + h).min(self.height as i32);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+
+        let px_val = if self.premultiplied {
+            let a = c.a as u32;
+            [
+                ((c.b as u32 * a + 127) / 255) as u8,
+                ((c.g as u32 * a + 127) / 255) as u8,
+                ((c.r as u32 * a + 127) / 255) as u8,
+                c.a,
+            ]
+        } else {
+            [c.b, c.g, c.r, 255]
+        };
+        for py in y0..y1 {
+            let row_start = (py as usize * self.width + x0 as usize) * 4;
+            let row = &mut self.bgra[row_start..row_start + (x1 - x0) as usize * 4];
+            for px in row.as_chunks_mut::<4>().0 {
+                *px = px_val;
+            }
         }
     }
 
@@ -75,6 +133,25 @@ impl<'a> Surface<'a> {
                 let row = &mut self.bgra[row_start..row_start + (x1 - x0) as usize * 4];
                 for px in row.as_chunks_mut::<4>().0 {
                     *px = [c.b, c.g, c.r, 255];
+                }
+            }
+        } else if self.premultiplied {
+            if c.a == 0 {
+                return;
+            }
+            let a = c.a as u32;
+            let pb = (c.b as u32 * a + 127) / 255;
+            let pg = (c.g as u32 * a + 127) / 255;
+            let pr = (c.r as u32 * a + 127) / 255;
+            let inv = 255 - a;
+            for py in y0..y1 {
+                let row_start = (py as usize * self.width + x0 as usize) * 4;
+                let row = &mut self.bgra[row_start..row_start + (x1 - x0) as usize * 4];
+                for px in row.as_chunks_mut::<4>().0 {
+                    px[0] = (pb + (px[0] as u32 * inv + 127) / 255).min(255) as u8;
+                    px[1] = (pg + (px[1] as u32 * inv + 127) / 255).min(255) as u8;
+                    px[2] = (pr + (px[2] as u32 * inv + 127) / 255).min(255) as u8;
+                    px[3] = (a + (px[3] as u32 * inv + 127) / 255).min(255) as u8;
                 }
             }
         } else {
@@ -445,6 +522,23 @@ mod tests {
                 fast_stroke, ref_stroke,
                 "stroke_rounded_rect mismatch for r={radius}"
             );
+        }
+    }
+
+    #[test]
+    fn premultiplied_surface_preserves_alpha_invariant() {
+        let mut buf = vec![0xFFu8; 8 * 8 * 4];
+        let mut surf = Surface::new_premultiplied(8, 8, &mut buf);
+        surf.clear_transparent();
+        assert!(buf.iter().all(|&b| b == 0));
+
+        surf.fill_rect(0, 0, 8, 8, Rgba::new(200, 100, 50, 128));
+        surf.blend_pixel(2, 2, Rgba::new(255, 255, 255, 200), 0.5);
+        surf.replace_rect(0, 0, 4, 2, Rgba::new(120, 180, 240, 160));
+
+        for px in buf.chunks_exact(4) {
+            let a = px[3];
+            assert!(px[0] <= a && px[1] <= a && px[2] <= a);
         }
     }
 }

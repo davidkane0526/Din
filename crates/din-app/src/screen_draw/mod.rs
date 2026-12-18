@@ -12,14 +12,14 @@ use std::sync::Once;
 use std::time::Instant;
 
 use din_core::{PhysicalPoint, PhysicalRect};
-use din_platform::enumerate_monitors;
+use din_platform::{enumerate_monitors, SurfaceRole};
 use tracing::{error, info};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint, GetDC,
-    InvalidateRect, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT,
+    ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::Ime::{
@@ -43,15 +43,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_rounded_window_region, blit_surface_with_texts,
-    exclude_window_from_capture, mouse_point, track_mouse_leave, CursorKind, FloatingTooltip,
-    WM_MOUSELEAVE,
+    apply_cursor, exclude_window_from_capture, mouse_point, present_layered_premultiplied,
+    track_mouse_leave, CursorKind, FloatingTooltip, WM_MOUSELEAVE,
 };
+use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::{FontSet, TextRun};
 
 use self::render::{composite_dynamic_frame, render_static_layer};
 use self::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState};
-use self::toolbar::{render_toolbar, ScreenDrawBarLayout, ToolbarBtn};
+use self::toolbar::{render_toolbar_themed, ScreenDrawBarLayout, ToolbarBtn};
 
 pub const WM_DOCK_LAYOUT_CHANGED: u32 = WM_USER + 143;
 
@@ -140,6 +140,7 @@ struct CanvasHost {
 struct ScreenDrawSession {
     canvas: Option<CanvasHost>,
     toolbar_hwnd: HWND,
+    material: WindowMaterial,
     tooltip: FloatingTooltip,
     expanded: bool,
     orientation: DockOrientation,
@@ -221,17 +222,29 @@ impl ScreenDrawSession {
     }
 
     fn redraw_toolbar(&mut self) {
-        render_toolbar(
+        self.present_toolbar(None);
+    }
+
+    fn present_toolbar(&mut self, pos: Option<(i32, i32)>) {
+        let palette = active_palette(self.material.is_translucent());
+        render_toolbar_themed(
             &self.bar_layout,
             &self.state,
             self.expanded,
             self.hovered_btn,
+            &palette,
             &mut self.bar_bgra,
             &mut self.bar_texts,
         );
-        unsafe {
-            let _ = InvalidateRect(self.toolbar_hwnd, None, false);
-        }
+        present_layered_premultiplied(
+            self.toolbar_hwnd,
+            pos,
+            self.bar_layout.width,
+            self.bar_layout.height,
+            &self.bar_bgra,
+            &self.bar_fonts,
+            &self.bar_texts,
+        );
     }
 }
 
@@ -304,7 +317,7 @@ pub fn show_floating_dock() {
 
     let toolbar_hwnd = match unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             TOOLBAR_CLASS,
             w!("Din 屏幕画笔"),
             WS_POPUP | WS_VISIBLE,
@@ -325,29 +338,45 @@ pub fn show_floating_dock() {
         }
     };
     let _ = exclude_window_from_capture(toolbar_hwnd);
-    apply_rounded_window_region(
+    let mut material = WindowMaterial::new_floating(
         toolbar_hwnd,
-        bar_layout.width,
-        bar_layout.height,
-        bar_layout.radius.round() as i32,
+        SurfaceRole::Menu,
+        bar_layout.radius / scale,
+        26.0,
+        true,
     );
 
     let bar_len = bar_layout.width as usize * bar_layout.height as usize * 4;
     let state = ScreenDrawState::new(bounds, scale);
     let mut bar_bgra = vec![0u8; bar_len];
     let mut bar_texts = Vec::new();
-    render_toolbar(
+    let palette = active_palette(material.is_translucent());
+    render_toolbar_themed(
         &bar_layout,
         &state,
         false,
         None,
+        &palette,
         &mut bar_bgra,
         &mut bar_texts,
     );
+    let bar_fonts = FontSet::new(scale);
+    present_layered_premultiplied(
+        toolbar_hwnd,
+        Some((bar_x, bar_y)),
+        bar_layout.width,
+        bar_layout.height,
+        &bar_bgra,
+        &bar_fonts,
+        &bar_texts,
+    );
+    material.on_resize(bar_layout.width as u32, bar_layout.height as u32, 96.0 * scale);
+    material.set_visible(true);
 
     let session = ScreenDrawSession {
         canvas: None,
         toolbar_hwnd,
+        material,
         tooltip,
         expanded: false,
         orientation,
@@ -356,7 +385,7 @@ pub fn show_floating_dock() {
         bar_layout,
         bar_bgra,
         bar_texts,
-        bar_fonts: FontSet::new(scale),
+        bar_fonts,
         hovered_btn: None,
         tracking_bar: false,
         dragging_header: false,
@@ -370,15 +399,13 @@ pub fn show_floating_dock() {
     ACTIVE_SESSION.with(|slot| {
         *slot.borrow_mut() = Some(session);
     });
-    unsafe {
-        let _ = InvalidateRect(toolbar_hwnd, None, false);
-    }
     info!("floating screen draw dock shown");
 }
 
 pub fn hide_floating_dock() {
     let taken = ACTIVE_SESSION.with(|slot| slot.borrow_mut().take());
     if let Some(mut session) = taken {
+        session.material.set_visible(false);
         session.tooltip.hide();
         destroy_canvas_host(session.canvas.take());
         unsafe {
@@ -387,6 +414,19 @@ pub fn hide_floating_dock() {
         }
         info!("floating screen draw dock hidden");
     }
+}
+
+/// 若悬浮画笔工具坞当前已显示，则同步最新全局材质与深浅主题配置并重绘。
+pub fn refresh_material_if_open() {
+    ACTIVE_SESSION.with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(st) = guard.as_mut() {
+                st.material.refresh();
+                st.tooltip.refresh_material();
+                st.present_toolbar(None);
+            }
+        }
+    });
 }
 
 pub fn set_dock_visible(visible: bool) {
@@ -559,7 +599,7 @@ fn expand_dock() {
         );
         st.bar_fonts = FontSet::new(scale);
         st.present_canvas();
-        st.redraw_toolbar();
+        st.material.set_corner_radius_dip(st.bar_layout.radius / scale);
 
         let (target_x, target_y) = match st.orientation {
             DockOrientation::Vertical => (
@@ -604,12 +644,17 @@ fn expand_dock() {
         ))
     });
 
-    if let Some((canvas_hwnd, bar_hwnd, x, y, w, h, r)) = prep {
+    if let Some((canvas_hwnd, bar_hwnd, x, y, w, h, _r)) = prep {
         sync_canvas_click_through(canvas_hwnd, bar_hwnd, false);
         unsafe {
             let _ = SetWindowPos(bar_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
-        apply_rounded_window_region(bar_hwnd, w, h, r);
+        ACTIVE_SESSION.with(|slot| {
+            if let Some(st) = slot.borrow_mut().as_mut() {
+                st.present_toolbar(Some((x, y)));
+                st.material.on_resize(w as u32, h as u32, 96.0 * st.state.scale);
+            }
+        });
         ensure_topmost_order(canvas_hwnd, bar_hwnd);
         unsafe {
             let _ = SetFocus(canvas_hwnd);
@@ -655,7 +700,7 @@ fn collapse_dock() {
         } else {
             st.canvas.take()
         };
-        st.redraw_toolbar();
+        st.material.set_corner_radius_dip(st.bar_layout.radius / st.state.scale);
 
         let b = st.state.bounds;
         let (raw_x, raw_y) = if let Some(anchor) = st.collapsed_anchor.take() {
@@ -685,7 +730,7 @@ fn collapse_dock() {
         ))
     });
 
-    if let Some((dropped, kept_canvas, bar_hwnd, x, y, w, h, r)) = prep {
+    if let Some((dropped, kept_canvas, bar_hwnd, x, y, w, h, _r)) = prep {
         destroy_canvas_host(dropped);
         if let Some(ch_hwnd) = kept_canvas {
             sync_canvas_click_through(ch_hwnd, bar_hwnd, true);
@@ -693,7 +738,12 @@ fn collapse_dock() {
         unsafe {
             let _ = SetWindowPos(bar_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
-        apply_rounded_window_region(bar_hwnd, w, h, r);
+        ACTIVE_SESSION.with(|slot| {
+            if let Some(st) = slot.borrow_mut().as_mut() {
+                st.present_toolbar(Some((x, y)));
+                st.material.on_resize(w as u32, h as u32, 96.0 * st.state.scale);
+            }
+        });
         sync_anim_timer();
     }
 }
@@ -722,8 +772,9 @@ fn apply_orientation_to_active_session(next: DockOrientation, notify_controller:
             st.bar_layout.width as usize * st.bar_layout.height as usize * 4,
             0,
         );
-        st.redraw_toolbar();
+        st.material.set_corner_radius_dip(st.bar_layout.radius / st.state.scale);
         if !st.expanded {
+            st.present_toolbar(None);
             return None;
         }
         let mut rc = RECT::default();
@@ -754,11 +805,16 @@ fn apply_orientation_to_active_session(next: DockOrientation, notify_controller:
             st.bar_layout.radius.round() as i32,
         ))
     });
-    if let Some((canvas_hwnd, bar_hwnd, x, y, w, h, r)) = prep {
+    if let Some((canvas_hwnd, bar_hwnd, x, y, w, h, _r)) = prep {
         unsafe {
             let _ = SetWindowPos(bar_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
-        apply_rounded_window_region(bar_hwnd, w, h, r);
+        ACTIVE_SESSION.with(|slot| {
+            if let Some(st) = slot.borrow_mut().as_mut() {
+                st.present_toolbar(Some((x, y)));
+                st.material.on_resize(w as u32, h as u32, 96.0 * st.state.scale);
+            }
+        });
         if let Some(ch) = canvas_hwnd {
             ensure_topmost_order(ch, bar_hwnd);
         }
@@ -1352,19 +1408,7 @@ unsafe extern "system" fn toolbar_wnd_proc(
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            ACTIVE_SESSION.with(|slot| {
-                if let Some(st) = slot.borrow().as_ref() {
-                    blit_surface_with_texts(
-                        hdc,
-                        st.bar_layout.width,
-                        st.bar_layout.height,
-                        &st.bar_bgra,
-                        &st.bar_fonts,
-                        &st.bar_texts,
-                    );
-                }
-            });
+            let _hdc = BeginPaint(hwnd, &mut ps);
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }

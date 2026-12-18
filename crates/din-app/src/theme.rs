@@ -1,4 +1,283 @@
 use din_core::Rgba;
+use din_platform::is_system_dark_mode;
+
+/// 界面深浅外观模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeMode {
+    Light,
+    Dark,
+    System,
+}
+
+impl ThemeMode {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "dark" => Self::Dark,
+            "system" => Self::System,
+            _ => Self::Light,
+        }
+    }
+
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Light => "浅色",
+            Self::Dark => "深色",
+            Self::System => "跟随系统",
+        }
+    }
+
+    pub fn resolve_dark(self) -> bool {
+        match self {
+            Self::Light => false,
+            Self::Dark => true,
+            Self::System => is_system_dark_mode(),
+        }
+    }
+}
+
+/// 窗口与悬浮栏共享的运行时动态调色板（兼顾浅色/深色与纯色/毛玻璃透明合成）。
+#[derive(Debug, Clone, Copy)]
+pub struct UiPalette {
+    pub is_dark: bool,
+    pub translucent: bool,
+    pub canvas_bg: Rgba,
+    pub sidebar_bg: Rgba,
+    pub header_bg: Rgba,
+    pub card_bg: Rgba,
+    pub card_elevated_bg: Rgba,
+    pub toolbar_bg: Rgba,
+    pub dropdown_bg: Rgba,
+    pub input_bg: Rgba,
+    pub border: Rgba,
+    pub control_border: Rgba,
+    pub divider: Rgba,
+    pub hover: Rgba,
+    pub active_bg: Rgba,
+    pub grip: Rgba,
+    pub text_primary: Rgba,
+    pub text_muted: Rgba,
+    pub text_hint: Rgba,
+    pub icon_disabled: Rgba,
+    pub key_bg: Rgba,
+    pub pill_bg: Rgba,
+    pub pill_border: Rgba,
+    pub pill_text: Rgba,
+    pub scrollbar_track: Rgba,
+    pub scrollbar_thumb: Rgba,
+    pub scrollbar_thumb_hover: Rgba,
+    pub scrollbar_thumb_drag: Rgba,
+    pub danger_soft: Rgba,
+    pub success_soft: Rgba,
+    pub success_text: Rgba,
+    pub dock_accent: Rgba,
+    pub dock_active_bg: Rgba,
+    pub edit_bg_colorref: u32,
+    pub edit_fg_colorref: u32,
+}
+
+#[inline]
+fn scale_alpha(min_a: u8, max_a: u8, opacity_pct: u32) -> u8 {
+    let clamped = opacity_pct.clamp(15, 95);
+    let t = (clamped - 15) as f32 / 80.0;
+    (min_a as f32 + (max_a - min_a) as f32 * t)
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
+#[inline]
+const fn rgba_to_colorref(c: Rgba) -> u32 {
+    (c.r as u32) | ((c.g as u32) << 8) | ((c.b as u32) << 16)
+}
+
+impl UiPalette {
+    pub fn resolve(is_dark: bool, translucent: bool, opacity_pct: u32) -> Self {
+        if !translucent {
+            if !is_dark {
+                let input_bg = WHITE;
+                let text_primary = TOOLBAR_ICON;
+                return Self {
+                    is_dark: false,
+                    translucent: false,
+                    canvas_bg: PANEL_CANVAS_BG,
+                    sidebar_bg: WHITE,
+                    header_bg: PANEL_CANVAS_BG,
+                    card_bg: WHITE,
+                    card_elevated_bg: WHITE,
+                    toolbar_bg: TOOLBAR_BG,
+                    dropdown_bg: WHITE,
+                    input_bg,
+                    border: TOOLBAR_BORDER,
+                    control_border: CONTROL_BORDER,
+                    divider: PANEL_DIVIDER,
+                    hover: TOOLBAR_HOVER,
+                    active_bg: TOOLBAR_ACTIVE,
+                    grip: TOOLBAR_GRIP,
+                    text_primary,
+                    text_muted: TEXT_MUTED,
+                    text_hint: TEXT_HINT,
+                    icon_disabled: TOOLBAR_ICON_DISABLED,
+                    key_bg: TOOLTIP_KEY_BG,
+                    pill_bg: Rgba::new(0x22, 0x22, 0x26, 0xFF),
+                    pill_border: Rgba::new(0xFF, 0xFF, 0xFF, 0x28),
+                    pill_text: WHITE,
+                    scrollbar_track: Rgba::new(0xCB, 0xD5, 0xE1, 0x60),
+                    scrollbar_thumb: Rgba::new(0x94, 0xA3, 0xB8, 0x92),
+                    scrollbar_thumb_hover: Rgba::new(0x64, 0x74, 0x8B, 0xC8),
+                    scrollbar_thumb_drag: Rgba::new(0x47, 0x55, 0x69, 0xDC),
+                    danger_soft: DANGER_SOFT,
+                    success_soft: SUCCESS_SOFT,
+                    success_text: SUCCESS_TEXT,
+                    dock_accent: ACCENT,
+                    dock_active_bg: TOOLBAR_ACTIVE,
+                    edit_bg_colorref: rgba_to_colorref(input_bg),
+                    edit_fg_colorref: rgba_to_colorref(text_primary),
+                };
+            }
+
+            let input_bg = Rgba::new(0x1D, 0x21, 0x2A, 0xFF);
+            let text_primary = Rgba::new(0xF1, 0xF5, 0xF9, 0xFF);
+            return Self {
+                is_dark: true,
+                translucent: false,
+                canvas_bg: Rgba::new(0x18, 0x1B, 0x22, 0xFF),
+                sidebar_bg: Rgba::new(0x1E, 0x22, 0x2B, 0xFF),
+                header_bg: Rgba::new(0x18, 0x1B, 0x22, 0xFF),
+                card_bg: Rgba::new(0x24, 0x29, 0x34, 0xFF),
+                card_elevated_bg: Rgba::new(0x2A, 0x30, 0x3D, 0xFF),
+                toolbar_bg: Rgba::new(0x18, 0x1D, 0x27, 0xFA),
+                dropdown_bg: Rgba::new(0x27, 0x2C, 0x38, 0xFF),
+                input_bg,
+                border: Rgba::new(0x35, 0x3C, 0x4B, 0xFF),
+                control_border: Rgba::new(0x42, 0x4B, 0x5C, 0xFF),
+                divider: Rgba::new(0x2D, 0x34, 0x42, 0xFF),
+                hover: Rgba::new(0x2F, 0x36, 0x46, 0xFF),
+                active_bg: Rgba::new(0x1C, 0x3B, 0x63, 0xFF),
+                grip: Rgba::new(0x5B, 0x65, 0x78, 0xFF),
+                text_primary,
+                text_muted: Rgba::new(0x94, 0xA3, 0xB8, 0xFF),
+                text_hint: Rgba::new(0x88, 0x95, 0xAA, 0xFF),
+                icon_disabled: Rgba::new(0x52, 0x5D, 0x70, 0xFF),
+                key_bg: Rgba::new(0x32, 0x3A, 0x49, 0xFF),
+                pill_bg: Rgba::new(0x22, 0x25, 0x2F, 0xFF),
+                pill_border: Rgba::new(0xFF, 0xFF, 0xFF, 0x2C),
+                pill_text: WHITE,
+                scrollbar_track: Rgba::new(0xFF, 0xFF, 0xFF, 0x1E),
+                scrollbar_thumb: Rgba::new(0x94, 0xA3, 0xB8, 0x80),
+                scrollbar_thumb_hover: Rgba::new(0xCB, 0xD5, 0xE1, 0xB4),
+                scrollbar_thumb_drag: Rgba::new(0xE2, 0xE8, 0xF0, 0xD8),
+                danger_soft: Rgba::new(0x4A, 0x1E, 0x22, 0xFF),
+                success_soft: Rgba::new(0x18, 0x3F, 0x29, 0xFF),
+                success_text: Rgba::new(0x4A, 0xDE, 0x80, 0xFF),
+                dock_accent: Rgba::new(0x22, 0xD3, 0xEE, 0xFF),
+                dock_active_bg: Rgba::new(0x10, 0x39, 0x4A, 0xFF),
+                edit_bg_colorref: rgba_to_colorref(input_bg),
+                edit_fg_colorref: rgba_to_colorref(text_primary),
+            };
+        }
+
+        if !is_dark {
+            let canvas_a = scale_alpha(55, 195, opacity_pct);
+            let sidebar_a = scale_alpha(95, 225, opacity_pct);
+            let header_a = scale_alpha(120, 232, opacity_pct);
+            let card_a = scale_alpha(115, 230, opacity_pct);
+            let toolbar_a = scale_alpha(95, 224, opacity_pct);
+            let pill_a = scale_alpha(135, 232, opacity_pct);
+            let input_bg = Rgba::new(0xFF, 0xFF, 0xFF, 0xEB);
+            let text_primary = TOOLBAR_ICON;
+            Self {
+                is_dark: false,
+                translucent: true,
+                canvas_bg: Rgba::new(0xF5, 0xF7, 0xFA, canvas_a),
+                sidebar_bg: Rgba::new(0xFF, 0xFF, 0xFF, sidebar_a),
+                header_bg: Rgba::new(0xF5, 0xF7, 0xFA, header_a),
+                card_bg: Rgba::new(0xFF, 0xFF, 0xFF, card_a),
+                card_elevated_bg: Rgba::new(0xFF, 0xFF, 0xFF, 0xEE),
+                toolbar_bg: Rgba::new(0xFF, 0xFF, 0xFF, toolbar_a),
+                dropdown_bg: Rgba::new(0xFF, 0xFF, 0xFF, 0xF2),
+                input_bg,
+                border: Rgba::new(0xD0, 0xD7, 0xE2, 0xC0),
+                control_border: Rgba::new(0xC6, 0xCF, 0xDC, 0xD4),
+                divider: Rgba::new(0x1F, 0x23, 0x29, 0x18),
+                hover: Rgba::new(0x1F, 0x23, 0x29, 0x14),
+                active_bg: Rgba::new(0x25, 0x89, 0xFF, 0x24),
+                grip: Rgba::new(0x8E, 0x97, 0xA8, 0xCC),
+                text_primary,
+                text_muted: TEXT_MUTED,
+                text_hint: Rgba::new(0x64, 0x6E, 0x80, 0xFF),
+                icon_disabled: Rgba::new(0xA6, 0xAE, 0xBC, 0xFF),
+                key_bg: Rgba::new(0x1F, 0x23, 0x29, 0x18),
+                pill_bg: Rgba::new(0x1C, 0x20, 0x28, pill_a),
+                pill_border: Rgba::new(0xFF, 0xFF, 0xFF, 0x30),
+                pill_text: WHITE,
+                scrollbar_track: Rgba::new(0x1F, 0x23, 0x29, 0x18),
+                scrollbar_thumb: Rgba::new(0x64, 0x74, 0x8B, 0x8A),
+                scrollbar_thumb_hover: Rgba::new(0x47, 0x55, 0x69, 0xC0),
+                scrollbar_thumb_drag: Rgba::new(0x33, 0x41, 0x55, 0xDC),
+                danger_soft: Rgba::new(0xFD, 0xE2, 0xE2, 0xDC),
+                success_soft: Rgba::new(0xDF, 0xF7, 0xE6, 0xDC),
+                success_text: SUCCESS_TEXT,
+                dock_accent: ACCENT,
+                dock_active_bg: Rgba::new(0x25, 0x89, 0xFF, 0x26),
+                edit_bg_colorref: rgba_to_colorref(Rgba::new(0xFF, 0xFF, 0xFF, 0xFF)),
+                edit_fg_colorref: rgba_to_colorref(text_primary),
+            }
+        } else {
+            let canvas_a = scale_alpha(65, 200, opacity_pct);
+            let sidebar_a = scale_alpha(95, 225, opacity_pct);
+            let header_a = scale_alpha(125, 235, opacity_pct);
+            let card_a = scale_alpha(110, 220, opacity_pct);
+            let toolbar_a = scale_alpha(95, 224, opacity_pct);
+            let pill_a = scale_alpha(120, 228, opacity_pct);
+            let input_bg = Rgba::new(0x1A, 0x1E, 0x27, 0xE6);
+            let text_primary = Rgba::new(0xF5, 0xF7, 0xFA, 0xFF);
+            Self {
+                is_dark: true,
+                translucent: true,
+                canvas_bg: Rgba::new(0x14, 0x18, 0x21, canvas_a),
+                sidebar_bg: Rgba::new(0x1A, 0x1E, 0x28, sidebar_a),
+                header_bg: Rgba::new(0x16, 0x1A, 0x23, header_a),
+                card_bg: Rgba::new(0x22, 0x27, 0x34, card_a),
+                card_elevated_bg: Rgba::new(0x28, 0x2E, 0x3D, 0xEC),
+                toolbar_bg: Rgba::new(0x16, 0x1B, 0x25, toolbar_a),
+                dropdown_bg: Rgba::new(0x24, 0x29, 0x36, 0xF2),
+                input_bg,
+                border: Rgba::new(0xFF, 0xFF, 0xFF, 0x2A),
+                control_border: Rgba::new(0xFF, 0xFF, 0xFF, 0x36),
+                divider: Rgba::new(0xFF, 0xFF, 0xFF, 0x1A),
+                hover: Rgba::new(0xFF, 0xFF, 0xFF, 0x1C),
+                active_bg: Rgba::new(0x25, 0x89, 0xFF, 0x3A),
+                grip: Rgba::new(0x94, 0xA3, 0xB8, 0xB0),
+                text_primary,
+                text_muted: Rgba::new(0xAE, 0xBA, 0xCC, 0xFF),
+                text_hint: Rgba::new(0x94, 0xA3, 0xB8, 0xFF),
+                icon_disabled: Rgba::new(0x64, 0x74, 0x8B, 0xFF),
+                key_bg: Rgba::new(0xFF, 0xFF, 0xFF, 0x24),
+                pill_bg: Rgba::new(0x1A, 0x1E, 0x27, pill_a),
+                pill_border: Rgba::new(0xFF, 0xFF, 0xFF, 0x2E),
+                pill_text: WHITE,
+                scrollbar_track: Rgba::new(0xFF, 0xFF, 0xFF, 0x1E),
+                scrollbar_thumb: Rgba::new(0xCB, 0xD5, 0xE1, 0x80),
+                scrollbar_thumb_hover: Rgba::new(0xE2, 0xE8, 0xF0, 0xB4),
+                scrollbar_thumb_drag: Rgba::new(0xF8, 0xFA, 0xFC, 0xDC),
+                danger_soft: Rgba::new(0x5B, 0x22, 0x27, 0xD4),
+                success_soft: Rgba::new(0x1B, 0x48, 0x2E, 0xD4),
+                success_text: Rgba::new(0x4A, 0xDE, 0x80, 0xFF),
+                dock_accent: Rgba::new(0x22, 0xD3, 0xEE, 0xFF),
+                dock_active_bg: Rgba::new(0x10, 0x39, 0x4A, 0xCC),
+                edit_bg_colorref: rgba_to_colorref(Rgba::new(0x1A, 0x1E, 0x27, 0xFF)),
+                edit_fg_colorref: rgba_to_colorref(text_primary),
+            }
+        }
+    }
+}
 
 /// 全局统一主题色板（主截图工具栏、长截图工具栏、录屏工具栏、放大镜与提示气泡共用）
 pub const ACCENT: Rgba = Rgba::new(0x25, 0x89, 0xFF, 0xFF);
@@ -160,5 +439,34 @@ impl PanelTheme {
             dropdown_h: (36.0 * s).round() as i32,
             checkbox_sz: (18.0 * s).round() as i32,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_preserves_opaque_primary_text_and_scales_glass_alpha() {
+        let light_low = UiPalette::resolve(false, true, 15);
+        let light_high = UiPalette::resolve(false, true, 95);
+        assert_eq!(light_low.text_primary.a, 255);
+        assert_eq!(light_high.text_primary.a, 255);
+        assert!(light_low.canvas_bg.a < light_high.canvas_bg.a);
+        assert!(light_low.toolbar_bg.a < light_high.toolbar_bg.a);
+
+        let dark_solid = UiPalette::resolve(true, false, 68);
+        assert!(dark_solid.is_dark);
+        assert!(!dark_solid.translucent);
+        assert_eq!(dark_solid.canvas_bg.a, 255);
+        assert_eq!(dark_solid.text_primary.a, 255);
+    }
+
+    #[test]
+    fn theme_mode_round_trip() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
+            assert_eq!(ThemeMode::from_key(mode.as_key()), mode);
+        }
+        assert_eq!(ThemeMode::from_key("unexpected"), ThemeMode::Light);
     }
 }

@@ -9,32 +9,31 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 
-use din_core::{PhysicalRect, Rgba};
+use din_core::PhysicalRect;
+use din_platform::SurfaceRole;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, KillTimer, PostMessageW,
     RegisterClassW, SetTimer, ShowWindow, SystemParametersInfoW, CS_HREDRAW, CS_VREDRAW,
     SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SW_SHOWNOACTIVATE,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEMOVE,
-    WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_rounded_window_region, blit_surface_with_texts, mouse_point,
-    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
+    apply_cursor, mouse_point, present_layered_premultiplied, track_mouse_leave,
+    window_scale_factor, CursorKind, WM_MOUSELEAVE,
 };
 use crate::icons::{draw_checkmark_icon, draw_toolbar_icon_sized};
+use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
 use crate::session::ToolbarAction;
 use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::{
-    ACCENT, SUCCESS_GREEN, SUCCESS_SOFT, TEXT_HINT, TEXT_MUTED, TOOLBAR_BG, TOOLBAR_BORDER,
-    TOOLBAR_HOVER, TOOLBAR_ICON, WHITE,
-};
+use crate::theme::{ACCENT, SUCCESS_GREEN};
 
 const TOAST_CLASS: windows::core::PCWSTR = w!("Din.FloatingToastWindow");
 const TIMER_DISMISS: usize = 1;
@@ -56,6 +55,7 @@ impl ToastAction {
 
 struct ToastState {
     hwnd: HWND,
+    material: WindowMaterial,
     width: i32,
     height: i32,
     scale: f32,
@@ -83,12 +83,33 @@ thread_local! {
 /// 关闭当前正在显示的桌面提示卡片（如有）。
 pub fn close_toast() {
     let old = ACTIVE_TOAST.with(|slot| slot.borrow_mut().take());
-    if let Some(st) = old {
+    if let Some(mut st) = old {
+        st.material.set_visible(false);
         unsafe {
             let _ = KillTimer(st.hwnd, TIMER_DISMISS);
             let _ = DestroyWindow(st.hwnd);
         }
     }
+}
+
+/// 若桌面通知卡片或胶囊提示当前正在显示，则同步最新全局材质与深浅主题配置并重绘。
+pub fn refresh_material_if_open() {
+    ACTIVE_TOAST.with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(st) = guard.as_mut() {
+                st.material.refresh();
+                present_toast(st, None);
+            }
+        }
+    });
+    ACTIVE_PILL.with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(st) = guard.as_mut() {
+                st.material.refresh();
+                present_pill(st, None);
+            }
+        }
+    });
 }
 
 /// 在主屏右下角弹出非阻塞通知卡片；若提供 `reveal_path`，点击卡片可在资源管理器中选中文件。
@@ -158,7 +179,7 @@ fn show_toast_positioned(
 
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             TOAST_CLASS,
             w!("Din 通知"),
             WS_POPUP,
@@ -175,11 +196,10 @@ fn show_toast_positioned(
         return;
     };
 
-    let radius = (11.0 * scale).round() as i32;
-    apply_rounded_window_region(hwnd, width, height, radius);
-
-    let state = ToastState {
+    let material = WindowMaterial::new_floating(hwnd, SurfaceRole::Tooltip, 11.0, 24.0, false);
+    let mut state = ToastState {
         hwnd,
+        material,
         width,
         height,
         scale,
@@ -192,13 +212,17 @@ fn show_toast_positioned(
         close_hovered: false,
         tracking: false,
     };
-    ACTIVE_TOAST.with(|slot| *slot.borrow_mut() = Some(state));
+    present_toast(&mut state, Some((x, y)));
 
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = InvalidateRect(hwnd, None, false);
         SetTimer(hwnd, TIMER_DISMISS, dismiss_ms, None);
     }
+    state
+        .material
+        .on_resize(width as u32, height as u32, 96.0 * scale);
+    state.material.set_visible(true);
+    ACTIVE_TOAST.with(|slot| *slot.borrow_mut() = Some(state));
 }
 
 fn primary_work_area() -> RECT {
@@ -230,25 +254,26 @@ fn reveal_in_explorer(path: &Path) {
     let _ = Command::new("explorer.exe").arg(arg).spawn();
 }
 
-fn render_toast(st: &mut ToastState, hdc: HDC) {
+fn present_toast(st: &mut ToastState, pos: Option<(i32, i32)>) {
     let w = st.width;
     let h = st.height;
     let s = st.scale;
     let radius = 11.0 * s;
+    let palette = active_palette(st.material.is_translucent());
     let full = PhysicalRect::new(0, 0, w as u32, h as u32);
     let clickable = st.action.is_clickable();
     let action_hovered = st.hovered && !st.close_hovered && clickable;
     let border_color = if action_hovered {
         ACCENT
     } else {
-        TOOLBAR_BORDER
+        palette.border
     };
     let close_rect = close_button_rect(w, s);
 
     {
-        let mut surface = Surface::new(w as usize, h as usize, &mut st.bgra);
-        surface.fill_rect(0, 0, w, h, WHITE);
-        surface.fill_rounded_rect(full, radius, TOOLBAR_BG);
+        let mut surface = Surface::new_premultiplied(w as usize, h as usize, &mut st.bgra);
+        surface.clear_transparent();
+        surface.fill_rounded_rect(full, radius, palette.toolbar_bg);
         surface.stroke_rounded_rect(full, radius, (1.2 * s).max(1.0), border_color);
 
         let badge_d = 32.0 * s;
@@ -261,7 +286,11 @@ fn render_toast(st: &mut ToastState, hdc: HDC) {
                     bx,
                     by,
                     badge_d * 0.5,
-                    din_core::Rgba::new(0xE8, 0xF3, 0xFF, 0xFF),
+                    if palette.is_dark {
+                        din_core::Rgba::new(0x1D, 0x35, 0x57, 0xFF)
+                    } else {
+                        din_core::Rgba::new(0xE8, 0xF3, 0xFF, 0xFF)
+                    },
                 );
                 let aw = 1.8 * s;
                 let top_y = by - 6.0 * s;
@@ -277,20 +306,20 @@ fn render_toast(st: &mut ToastState, hdc: HDC) {
                 );
             }
             _ => {
-                surface.fill_circle(bx, by, badge_d * 0.5, SUCCESS_SOFT);
+                surface.fill_circle(bx, by, badge_d * 0.5, palette.success_soft);
                 draw_checkmark_icon(&mut surface, bx, by, 14.0 * s, SUCCESS_GREEN);
             }
         }
 
         if st.close_hovered {
-            surface.fill_rounded_rect(close_rect, 6.0 * s, TOOLBAR_HOVER);
+            surface.fill_rounded_rect(close_rect, 6.0 * s, palette.hover);
         }
         let close_cx = close_rect.x as f32 + close_rect.width as f32 * 0.5;
         let close_cy = close_rect.y as f32 + close_rect.height as f32 * 0.5;
         let close_fg = if st.close_hovered {
-            TOOLBAR_ICON
+            palette.text_primary
         } else {
-            TEXT_HINT
+            palette.text_hint
         };
         draw_toolbar_icon_sized(
             &mut surface,
@@ -315,7 +344,11 @@ fn render_toast(st: &mut ToastState, hdc: HDC) {
     let sub_y = (35.0 * s).round() as i32;
     let sub_h = (20.0 * s).round() as i32;
 
-    let sub_color = if action_hovered { ACCENT } else { TEXT_MUTED };
+    let sub_color = if action_hovered {
+        ACCENT
+    } else {
+        palette.text_muted
+    };
 
     let mut texts = vec![TextRun {
         x: text_x,
@@ -325,7 +358,7 @@ fn render_toast(st: &mut ToastState, hdc: HDC) {
         text: st.title.clone(),
         style: TextStyle::UiBodySemibold,
         align: TextAlign::LeftEllipsis,
-        color: TOOLBAR_ICON,
+        color: palette.text_primary,
     }];
     if has_subtitle {
         texts.push(TextRun {
@@ -339,7 +372,7 @@ fn render_toast(st: &mut ToastState, hdc: HDC) {
             color: sub_color,
         });
     }
-    blit_surface_with_texts(hdc, w, h, &st.bgra, &st.fonts, &texts);
+    present_layered_premultiplied(st.hwnd, pos, w, h, &st.bgra, &st.fonts, &texts);
 }
 
 unsafe extern "system" fn toast_wnd_proc(
@@ -352,12 +385,7 @@ unsafe extern "system" fn toast_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            ACTIVE_TOAST.with(|slot| {
-                if let Some(st) = slot.borrow_mut().as_mut() {
-                    render_toast(st, hdc);
-                }
-            });
+            let _hdc = BeginPaint(hwnd, &mut ps);
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
@@ -381,7 +409,7 @@ unsafe extern "system" fn toast_wnd_proc(
                         dirty = true;
                     }
                     if dirty {
-                        let _ = InvalidateRect(hwnd, None, false);
+                        present_toast(st, None);
                     }
                 }
             });
@@ -395,7 +423,7 @@ unsafe extern "system" fn toast_wnd_proc(
                         st.hovered = false;
                         st.close_hovered = false;
                         SetTimer(hwnd, TIMER_DISMISS, 2200, None);
-                        let _ = InvalidateRect(hwnd, None, false);
+                        present_toast(st, None);
                     }
                 }
             });
@@ -463,6 +491,7 @@ static REGISTER_PILL: Once = Once::new();
 
 struct PillState {
     hwnd: HWND,
+    material: WindowMaterial,
     width: i32,
     height: i32,
     scale: f32,
@@ -477,7 +506,8 @@ thread_local! {
 
 fn close_pill() {
     let old = ACTIVE_PILL.with(|slot| slot.borrow_mut().take());
-    if let Some(st) = old {
+    if let Some(mut st) = old {
+        st.material.set_visible(false);
         unsafe {
             let _ = KillTimer(st.hwnd, PILL_TIMER);
             let _ = DestroyWindow(st.hwnd);
@@ -520,7 +550,7 @@ pub fn show_pill_toast_ms(text: String, ms: u32) {
 
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             PILL_CLASS,
             w!("Din 提示"),
             WS_POPUP,
@@ -537,9 +567,10 @@ pub fn show_pill_toast_ms(text: String, ms: u32) {
         return;
     };
 
-    apply_rounded_window_region(hwnd, width, height, (height / 2).max(1));
-    let state = PillState {
+    let material = WindowMaterial::new_floating(hwnd, SurfaceRole::Tooltip, 21.0, 22.0, false);
+    let mut state = PillState {
         hwnd,
+        material,
         width,
         height,
         scale,
@@ -547,12 +578,16 @@ pub fn show_pill_toast_ms(text: String, ms: u32) {
         fonts: FontSet::new(scale),
         bgra: vec![0u8; (width as usize) * (height as usize) * 4],
     };
-    ACTIVE_PILL.with(|slot| *slot.borrow_mut() = Some(state));
+    present_pill(&mut state, Some((x, y)));
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = InvalidateRect(hwnd, None, false);
         SetTimer(hwnd, PILL_TIMER, ms.max(200), None);
     }
+    state
+        .material
+        .on_resize(width as u32, height as u32, 96.0 * scale);
+    state.material.set_visible(true);
+    ACTIVE_PILL.with(|slot| *slot.borrow_mut() = Some(state));
 }
 
 /// 立即关闭胶囊提示（如保存完成、结果窗即将弹出时）。
@@ -560,21 +595,21 @@ pub fn hide_pill() {
     close_pill();
 }
 
-fn render_pill(st: &mut PillState, hdc: HDC) {
+fn present_pill(st: &mut PillState, pos: Option<(i32, i32)>) {
     let w = st.width;
     let h = st.height;
     let s = st.scale;
     if st.bgra.len() < (w as usize) * (h as usize) * 4 {
         st.bgra = vec![0u8; (w as usize) * (h as usize) * 4];
     }
+    let palette = active_palette(st.material.is_translucent());
     {
-        let mut surface = Surface::new(w as usize, h as usize, &mut st.bgra);
-        // 深色中性底：在浅色和深色背景上都清晰，也不会像白卡片那样抢眼。
-        surface.fill_rounded_rect(
-            PhysicalRect::new(0, 0, w as u32, h as u32),
-            h as f32 * 0.5,
-            Rgba::new(0x22, 0x22, 0x26, 0xFF),
-        );
+        let mut surface = Surface::new_premultiplied(w as usize, h as usize, &mut st.bgra);
+        surface.clear_transparent();
+        let rect = PhysicalRect::new(0, 0, w as u32, h as u32);
+        let r = h as f32 * 0.5;
+        surface.fill_rounded_rect(rect, r, palette.pill_bg);
+        surface.stroke_rounded_rect(rect, r, (1.0 * s).max(1.0), palette.pill_border);
     }
     let texts = vec![TextRun {
         x: 0,
@@ -584,9 +619,9 @@ fn render_pill(st: &mut PillState, hdc: HDC) {
         text: st.text.clone(),
         style: TextStyle::UiBodySemibold,
         align: TextAlign::Center,
-        color: WHITE,
+        color: palette.pill_text,
     }];
-    blit_surface_with_texts(hdc, w, h, &st.bgra, &st.fonts, &texts);
+    present_layered_premultiplied(st.hwnd, pos, w, h, &st.bgra, &st.fonts, &texts);
 }
 
 unsafe extern "system" fn pill_wnd_proc(
@@ -599,12 +634,7 @@ unsafe extern "system" fn pill_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            ACTIVE_PILL.with(|slot| {
-                if let Some(st) = slot.borrow_mut().as_mut() {
-                    render_pill(st, hdc);
-                }
-            });
+            let _hdc = BeginPaint(hwnd, &mut ps);
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }

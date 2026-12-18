@@ -5,6 +5,7 @@ use std::ptr::null_mut;
 use std::sync::OnceLock;
 
 use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_platform::SurfaceRole;
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -30,18 +31,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTCAPTION, HTTRANSPARENT,
     HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IMAGE_ICON,
     LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CYICON, SM_CYSCREEN, SM_CYSMICON,
-    SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WM_ERASEBKGND,
-    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_SETICON, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
+    WDA_EXCLUDEFROMCAPTURE, WM_ERASEBKGND, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_SETICON,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::icons::draw_checkmark_icon;
-use crate::render::{draw_chevron, draw_toolbar_grip, Surface};
+use crate::icons::{draw_checkmark_icon, draw_chevron_icon};
+use crate::material_host::{active_palette, WindowMaterial};
+use crate::render::{draw_toolbar_grip, Surface};
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::{
-    PanelTheme, ToolbarTheme, ACCENT, ACCENT_HOVER, CONTROL_BORDER, DANGER_BTN_BG,
-    DANGER_BTN_HOVER, TEXT_HINT, TOOLBAR_ACTIVE, TOOLBAR_BG, TOOLBAR_BORDER, TOOLBAR_HOVER,
-    TOOLBAR_ICON, TOOLBAR_ICON_DISABLED, TOOLTIP_KEY_BG, WHITE,
+    PanelTheme, ToolbarTheme, UiPalette, ACCENT, ACCENT_HOVER, DANGER_BTN_BG, DANGER_BTN_HOVER,
+    TOOLBAR_ACTIVE, TOOLBAR_BG, TOOLBAR_BORDER, TOOLBAR_HOVER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED,
+    WHITE,
 };
 
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -124,6 +127,34 @@ pub(crate) fn draw_toolbar_shell(
     draw_toolbar_grip(surface, grip_cx, cy, t.scale);
 }
 
+/// 按当前运行时调色板绘制支持半透明预乘合成的圆角工具栏底板与左侧 6 点抓手。
+pub(crate) fn draw_toolbar_shell_themed(
+    surface: &mut Surface<'_>,
+    width: i32,
+    height: i32,
+    grip_rect: PhysicalRect,
+    t: ToolbarTheme,
+    palette: &UiPalette,
+) {
+    let full = PhysicalRect::new(0, 0, width as u32, height as u32);
+    surface.clear_transparent();
+    surface.fill_rounded_rect(full, t.bar_radius, palette.toolbar_bg);
+    surface.stroke_rounded_rect(full, t.bar_radius, t.border_width, palette.border);
+
+    let grip_cx = grip_rect.x as f32 + grip_rect.width as f32 * 0.5;
+    let cy = height as f32 * 0.5;
+    for col in [-1.0f32, 1.0] {
+        for row in [-1.0f32, 0.0, 1.0] {
+            surface.fill_circle(
+                grip_cx + col * 2.2 * t.scale,
+                cy + row * 4.2 * t.scale,
+                1.1 * t.scale,
+                palette.grip,
+            );
+        }
+    }
+}
+
 /// 统一绘制工具栏按钮激活/悬停圆角底色。
 pub(crate) fn draw_toolbar_button_bg(
     surface: &mut Surface<'_>,
@@ -140,6 +171,22 @@ pub(crate) fn draw_toolbar_button_bg(
     }
 }
 
+pub(crate) fn draw_toolbar_button_bg_themed(
+    surface: &mut Surface<'_>,
+    rect: PhysicalRect,
+    active: bool,
+    hovered: bool,
+    disabled: bool,
+    t: ToolbarTheme,
+    palette: &UiPalette,
+) {
+    if active {
+        surface.fill_rounded_rect(rect, t.btn_radius, palette.active_bg);
+    } else if hovered && !disabled {
+        surface.fill_rounded_rect(rect, t.btn_radius, palette.hover);
+    }
+}
+
 /// 统一计算工具栏按钮图标前景色。
 pub(crate) fn toolbar_icon_color(active: bool, disabled: bool) -> Rgba {
     if active {
@@ -151,11 +198,37 @@ pub(crate) fn toolbar_icon_color(active: bool, disabled: bool) -> Rgba {
     }
 }
 
+pub(crate) fn toolbar_icon_color_themed(
+    active: bool,
+    disabled: bool,
+    palette: &UiPalette,
+) -> Rgba {
+    if active {
+        ACCENT
+    } else if disabled {
+        palette.icon_disabled
+    } else {
+        palette.text_primary
+    }
+}
+
 /// 统一绘制工具栏竖向分组分隔线。
 pub(crate) fn draw_toolbar_divider(surface: &mut Surface<'_>, x: i32, bar_h: i32, scale: f32) {
     let div_y = (9.0 * scale).round() as i32;
     let div_h = (bar_h - (18.0 * scale).round() as i32).max(4);
     surface.fill_rect(x, div_y, 1, div_h, TOOLBAR_BORDER);
+}
+
+pub(crate) fn draw_toolbar_divider_themed(
+    surface: &mut Surface<'_>,
+    x: i32,
+    bar_h: i32,
+    scale: f32,
+    palette: &UiPalette,
+) {
+    let div_y = (9.0 * scale).round() as i32;
+    let div_h = (bar_h - (18.0 * scale).round() as i32).max(4);
+    surface.fill_rect(x, div_y, 1, div_h, palette.divider);
 }
 
 /// 使用 DirectWrite 精确测量白底圆角按键提示气泡的物理像素尺寸。
@@ -190,6 +263,30 @@ pub(crate) fn draw_tooltip_card(
     with_shadow: bool,
     texts: &mut Vec<TextRun>,
 ) {
+    let light = UiPalette::resolve(false, false, 100);
+    draw_tooltip_card_themed(
+        surface,
+        tip_rect,
+        label,
+        keys,
+        scale,
+        with_shadow,
+        &light,
+        texts,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_tooltip_card_themed(
+    surface: &mut Surface<'_>,
+    tip_rect: PhysicalRect,
+    label: &str,
+    keys: &[&str],
+    scale: f32,
+    with_shadow: bool,
+    palette: &UiPalette,
+    texts: &mut Vec<TextRun>,
+) {
     let t = ToolbarTheme::for_scale(scale);
     let (_, _, label_w, key_widths) = measure_tooltip(label, keys, scale);
     let pad_x = t.tooltip_pad_x;
@@ -200,8 +297,8 @@ pub(crate) fn draw_tooltip_card(
     if with_shadow {
         surface.draw_soft_shadow(tip_rect, tip_radius, (2.5 * t.scale).round() as i32);
     }
-    surface.fill_rounded_rect(tip_rect, tip_radius, TOOLBAR_BG);
-    surface.stroke_rounded_rect(tip_rect, tip_radius, t.border_width, TOOLBAR_BORDER);
+    surface.fill_rounded_rect(tip_rect, tip_radius, palette.toolbar_bg);
+    surface.stroke_rounded_rect(tip_rect, tip_radius, t.border_width, palette.border);
 
     let mut cx = tip_rect.x + pad_x;
     texts.push(TextRun {
@@ -212,7 +309,7 @@ pub(crate) fn draw_tooltip_card(
         text: label.into(),
         style: TextStyle::UiRegular,
         align: TextAlign::Center,
-        color: TOOLBAR_ICON,
+        color: palette.text_primary,
     });
     cx += label_w;
 
@@ -221,7 +318,7 @@ pub(crate) fn draw_tooltip_card(
         cx += gap;
         let kw = key_widths[i];
         let krc = PhysicalRect::new(cx, key_y, kw as u32, key_h as u32);
-        surface.fill_rounded_rect(krc, t.tooltip_key_radius, TOOLTIP_KEY_BG);
+        surface.fill_rounded_rect(krc, t.tooltip_key_radius, palette.key_bg);
         texts.push(TextRun {
             x: krc.x,
             y: krc.y,
@@ -230,7 +327,7 @@ pub(crate) fn draw_tooltip_card(
             text: (*key).into(),
             style: TextStyle::UiCaption,
             align: TextAlign::Center,
-            color: TOOLBAR_ICON,
+            color: palette.text_primary,
         });
         cx += kw;
     }
@@ -359,8 +456,18 @@ pub(crate) fn apply_window_app_icon(hwnd: HWND) {
 
 /// 绘制统一风格的面板白色圆角卡片容器。
 pub(crate) fn draw_panel_card(surface: &mut Surface<'_>, rect: PhysicalRect, pt: PanelTheme) {
-    surface.fill_rounded_rect(rect, pt.card_radius, WHITE);
-    surface.stroke_rounded_rect(rect, pt.card_radius, 1.0, TOOLBAR_BORDER);
+    let light = UiPalette::resolve(false, false, 100);
+    draw_panel_card_themed(surface, rect, pt, &light);
+}
+
+pub(crate) fn draw_panel_card_themed(
+    surface: &mut Surface<'_>,
+    rect: PhysicalRect,
+    pt: PanelTheme,
+    palette: &UiPalette,
+) {
+    surface.fill_rounded_rect(rect, pt.card_radius, palette.card_bg);
+    surface.stroke_rounded_rect(rect, pt.card_radius, 1.0, palette.border);
 }
 
 /// 绘制现代化蓝色圆角复选框（选中时填充强调蓝并绘制抗锯齿白色对勾）。
@@ -372,6 +479,19 @@ pub(crate) fn draw_modern_checkbox(
     hovered: bool,
     pt: PanelTheme,
 ) {
+    let light = UiPalette::resolve(false, false, 100);
+    draw_modern_checkbox_themed(surface, x, cy, checked, hovered, pt, &light);
+}
+
+pub(crate) fn draw_modern_checkbox_themed(
+    surface: &mut Surface<'_>,
+    x: i32,
+    cy: i32,
+    checked: bool,
+    hovered: bool,
+    pt: PanelTheme,
+    palette: &UiPalette,
+) {
     let sz = pt.checkbox_sz;
     let r = PhysicalRect::new(x, cy - sz / 2, sz as u32, sz as u32);
     let radius = 4.5 * pt.scale;
@@ -381,12 +501,16 @@ pub(crate) fn draw_modern_checkbox(
         let cyf = r.y as f32 + sz as f32 * 0.5;
         draw_checkmark_icon(surface, cx, cyf, sz as f32 * 0.85, WHITE);
     } else {
-        surface.fill_rounded_rect(r, radius, WHITE);
+        surface.fill_rounded_rect(r, radius, palette.input_bg);
         surface.stroke_rounded_rect(
             r,
             radius,
             (1.2 * pt.scale).max(1.0),
-            if hovered { ACCENT } else { CONTROL_BORDER },
+            if hovered {
+                ACCENT
+            } else {
+                palette.control_border
+            },
         );
     }
 }
@@ -401,11 +525,26 @@ pub(crate) fn draw_modern_dropdown(
     pt: PanelTheme,
     texts: &mut Vec<TextRun>,
 ) {
-    surface.fill_rounded_rect(rect, pt.ctrl_radius, WHITE);
+    let light = UiPalette::resolve(false, false, 100);
+    draw_modern_dropdown_themed(surface, rect, label, open, hovered, pt, &light, texts);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_modern_dropdown_themed(
+    surface: &mut Surface<'_>,
+    rect: PhysicalRect,
+    label: &str,
+    open: bool,
+    hovered: bool,
+    pt: PanelTheme,
+    palette: &UiPalette,
+    texts: &mut Vec<TextRun>,
+) {
+    surface.fill_rounded_rect(rect, pt.ctrl_radius, palette.input_bg);
     let border = if open || hovered {
         ACCENT
     } else {
-        CONTROL_BORDER
+        palette.control_border
     };
     surface.stroke_rounded_rect(rect, pt.ctrl_radius, if open { 1.4 } else { 1.0 }, border);
     let pad = (12.0 * pt.scale).round() as i32;
@@ -417,14 +556,15 @@ pub(crate) fn draw_modern_dropdown(
         text: label.into(),
         style: TextStyle::UiBody,
         align: TextAlign::LeftEllipsis,
-        color: TOOLBAR_ICON,
+        color: palette.text_primary,
     });
-    draw_chevron(
+    draw_chevron_icon(
         surface,
         rect.right() as f32 - 15.0 * pt.scale,
         rect.y as f32 + rect.height as f32 * 0.5,
         pt.scale * 1.15,
         open,
+        palette.text_hint,
     );
 }
 
@@ -451,10 +591,23 @@ pub(crate) fn draw_modern_button(
     pt: PanelTheme,
     texts: &mut Vec<TextRun>,
 ) {
+    let light = UiPalette::resolve(false, false, 100);
+    draw_modern_button_themed(surface, rect, label, style, pt, &light, texts);
+}
+
+pub(crate) fn draw_modern_button_themed(
+    surface: &mut Surface<'_>,
+    rect: PhysicalRect,
+    label: &str,
+    style: ButtonStyle,
+    pt: PanelTheme,
+    palette: &UiPalette,
+    texts: &mut Vec<TextRun>,
+) {
     let (bg, border, fg) = match style.variant {
         ButtonVariant::Primary => {
             if style.disabled {
-                (TOOLBAR_HOVER, None, TOOLBAR_ICON_DISABLED)
+                (palette.hover, None, palette.icon_disabled)
             } else if style.hovered {
                 (ACCENT_HOVER, None, WHITE)
             } else {
@@ -463,16 +616,24 @@ pub(crate) fn draw_modern_button(
         }
         ButtonVariant::Secondary => {
             if style.disabled {
-                (TOOLBAR_HOVER, Some(TOOLBAR_BORDER), TOOLBAR_ICON_DISABLED)
+                (palette.hover, Some(palette.border), palette.icon_disabled)
             } else if style.hovered {
-                (TOOLBAR_HOVER, Some(CONTROL_BORDER), TOOLBAR_ICON)
+                (
+                    palette.hover,
+                    Some(palette.control_border),
+                    palette.text_primary,
+                )
             } else {
-                (WHITE, Some(CONTROL_BORDER), TOOLBAR_ICON)
+                (
+                    palette.card_bg,
+                    Some(palette.control_border),
+                    palette.text_primary,
+                )
             }
         }
         ButtonVariant::Danger => {
             if style.disabled {
-                (TOOLBAR_HOVER, None, TOOLBAR_ICON_DISABLED)
+                (palette.hover, None, palette.icon_disabled)
             } else if style.hovered {
                 (DANGER_BTN_HOVER, None, WHITE)
             } else {
@@ -507,13 +668,28 @@ pub(crate) fn draw_modern_input(
     pt: PanelTheme,
     texts: &mut Vec<TextRun>,
 ) {
-    surface.fill_rounded_rect(rect, pt.ctrl_radius, WHITE);
+    let light = UiPalette::resolve(false, false, 100);
+    draw_modern_input_themed(surface, rect, value, focused, hovered, pt, &light, texts);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_modern_input_themed(
+    surface: &mut Surface<'_>,
+    rect: PhysicalRect,
+    value: &str,
+    focused: bool,
+    hovered: bool,
+    pt: PanelTheme,
+    palette: &UiPalette,
+    texts: &mut Vec<TextRun>,
+) {
+    surface.fill_rounded_rect(rect, pt.ctrl_radius, palette.input_bg);
     let border = if focused {
         ACCENT
     } else if hovered {
-        TEXT_HINT
+        palette.text_hint
     } else {
-        CONTROL_BORDER
+        palette.control_border
     };
     surface.stroke_rounded_rect(
         rect,
@@ -531,7 +707,7 @@ pub(crate) fn draw_modern_input(
             text: value.to_string(),
             style: TextStyle::UiBody,
             align: TextAlign::LeftEllipsis,
-            color: TOOLBAR_ICON,
+            color: palette.text_primary,
         });
     }
 }
@@ -545,7 +721,29 @@ pub(crate) fn blit_surface_with_texts(
     fonts: &FontSet,
     texts: &[TextRun],
 ) {
-    blit_surface_with_overlay(hdc, width, height, bgra, fonts, texts, |_, _| {});
+    blit_surface_with_overlay_mode(hdc, width, height, bgra, fonts, texts, false, |_, _| {});
+}
+
+/// 按窗口是否启用透明合成选择 ClearType（纯色）或预乘灰度抗锯齿（毛玻璃）贴图模式。
+pub(crate) fn blit_surface_with_texts_mode(
+    hdc: HDC,
+    width: i32,
+    height: i32,
+    bgra: &[u8],
+    fonts: &FontSet,
+    texts: &[TextRun],
+    translucent: bool,
+) {
+    blit_surface_with_overlay_mode(
+        hdc,
+        width,
+        height,
+        bgra,
+        fonts,
+        texts,
+        translucent,
+        |_, _| {},
+    );
 }
 
 /// 两阶段合成双缓冲：先绘制底层像素与文本，再在顶层绘制悬浮下拉/弹层像素与文本，彻底杜绝底层文字透出遮挡。
@@ -556,6 +754,31 @@ pub(crate) fn blit_surface_with_overlay<F>(
     bgra: &[u8],
     fonts: &FontSet,
     base_texts: &[TextRun],
+    draw_overlay: F,
+) where
+    F: FnOnce(&mut Surface<'_>, &mut Vec<TextRun>),
+{
+    blit_surface_with_overlay_mode(
+        hdc,
+        width,
+        height,
+        bgra,
+        fonts,
+        base_texts,
+        false,
+        draw_overlay,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn blit_surface_with_overlay_mode<F>(
+    hdc: HDC,
+    width: i32,
+    height: i32,
+    bgra: &[u8],
+    fonts: &FontSet,
+    base_texts: &[TextRun],
+    translucent: bool,
     draw_overlay: F,
 ) where
     F: FnOnce(&mut Surface<'_>, &mut Vec<TextRun>),
@@ -588,20 +811,116 @@ pub(crate) fn blit_surface_with_overlay<F>(
             if bgra.len() >= byte_len && !bits.is_null() {
                 let dst = std::slice::from_raw_parts_mut(bits as *mut u8, byte_len);
                 dst.copy_from_slice(&bgra[..byte_len]);
-                fonts.draw_runs(mem_dc, base_texts);
+                if translucent {
+                    fonts.draw_runs_premultiplied(mem_dc, base_texts);
+                } else {
+                    fonts.draw_runs(mem_dc, base_texts);
+                }
 
                 let mut overlay_texts = Vec::new();
                 {
-                    let mut overlay_surface = Surface::new(width as usize, height as usize, dst);
+                    let mut overlay_surface = if translucent {
+                        Surface::new_premultiplied(width as usize, height as usize, dst)
+                    } else {
+                        Surface::new(width as usize, height as usize, dst)
+                    };
                     draw_overlay(&mut overlay_surface, &mut overlay_texts);
                 }
-                fonts.draw_runs(mem_dc, &overlay_texts);
+                if translucent {
+                    fonts.draw_runs_premultiplied(mem_dc, &overlay_texts);
+                } else {
+                    fonts.draw_runs(mem_dc, &overlay_texts);
+                }
             }
             let _ = BitBlt(hdc, 0, 0, width, height, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, prev);
             let _ = DeleteObject(bitmap);
         }
         let _ = DeleteDC(mem_dc);
+    }
+}
+
+/// 将预乘 BGRA 像素缓冲与预乘灰度文本原子提交至 `WS_EX_LAYERED` 悬浮窗口。
+///
+/// 当 `pos` 为 `None` 时保持窗口当前位置不变（避免中断用户拖拽 `HTCAPTION`）。
+pub(crate) fn present_layered_premultiplied(
+    hwnd: HWND,
+    pos: Option<(i32, i32)>,
+    width: i32,
+    height: i32,
+    premul_bgra: &[u8],
+    fonts: &FontSet,
+    texts: &[TextRun],
+) {
+    if hwnd.0.is_null() || width <= 0 || height <= 0 {
+        return;
+    }
+    let byte_len = (width as usize) * (height as usize) * 4;
+    if premul_bgra.len() < byte_len {
+        return;
+    }
+
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    unsafe {
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return;
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if !mem_dc.is_invalid() {
+            let mut bits = null_mut();
+            if let Ok(bitmap) = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                let prev = SelectObject(mem_dc, bitmap);
+                if !bits.is_null() {
+                    let dst = std::slice::from_raw_parts_mut(bits as *mut u8, byte_len);
+                    dst.copy_from_slice(&premul_bgra[..byte_len]);
+                    if !texts.is_empty() {
+                        fonts.draw_runs_premultiplied(mem_dc, texts);
+                    }
+                }
+
+                let pt_dst_val = pos.map(|(x, y)| POINT { x, y });
+                let size = SIZE {
+                    cx: width,
+                    cy: height,
+                };
+                let pt_src = POINT { x: 0, y: 0 };
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                let _ = UpdateLayeredWindow(
+                    hwnd,
+                    None,
+                    pt_dst_val.as_ref(),
+                    Some(&size),
+                    mem_dc,
+                    Some(&pt_src),
+                    COLORREF(0),
+                    Some(&blend),
+                    ULW_ALPHA,
+                );
+
+                SelectObject(mem_dc, prev);
+                let _ = DeleteObject(bitmap);
+            }
+            let _ = DeleteDC(mem_dc);
+        }
+        ReleaseDC(None, screen_dc);
     }
 }
 
@@ -849,24 +1168,13 @@ unsafe extern "system" fn hollow_frame_wnd_proc(
     }
 }
 
-struct TooltipRenderState {
-    label: &'static str,
-    keys: &'static [&'static str],
-    scale: f32,
-    width: i32,
-    height: i32,
-}
-
-thread_local! {
-    static ACTIVE_TOOLTIP: RefCell<Option<TooltipRenderState>> = const { RefCell::new(None) };
-}
-
-/// 独立悬浮栏共用的白底圆角按键提示气泡，样式与主截图工具栏保持完全一致。
+/// 独立悬浮栏共用的圆角按键提示气泡，样式与主截图工具栏保持一致并随全局材质同步。
 pub(crate) struct FloatingTooltip {
     hwnd: HWND,
     scale: f32,
     visible: bool,
     last_label: Option<&'static str>,
+    material: WindowMaterial,
 }
 
 impl FloatingTooltip {
@@ -884,7 +1192,11 @@ impl FloatingTooltip {
         }
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_LAYERED,
                 FLOATING_TOOLTIP_CLASS,
                 w!(""),
                 WS_POPUP,
@@ -898,16 +1210,23 @@ impl FloatingTooltip {
                 None,
             )?
         };
+        let _ = exclude_window_from_capture(hwnd);
+        let material = WindowMaterial::new_floating(hwnd, SurfaceRole::Tooltip, 9.0, 18.0, true);
         Ok(Self {
             hwnd,
             scale,
             visible: false,
             last_label: None,
+            material,
         })
     }
 
     pub(crate) fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    pub(crate) fn refresh_material(&mut self) {
+        self.material.refresh();
     }
 
     pub(crate) fn show_for_button(
@@ -973,44 +1292,60 @@ impl FloatingTooltip {
             below_y.min((screen_h - tip_h - 4).max(4))
         };
 
-        ACTIVE_TOOLTIP.with(|slot| {
-            *slot.borrow_mut() = Some(TooltipRenderState {
+        let palette = active_palette(self.material.is_translucent());
+        let mut bgra = vec![0u8; (tip_w as usize) * (tip_h as usize) * 4];
+        let mut texts = Vec::with_capacity(4);
+        {
+            let mut surface =
+                Surface::new_premultiplied(tip_w as usize, tip_h as usize, &mut bgra);
+            surface.clear_transparent();
+            draw_tooltip_card_themed(
+                &mut surface,
+                PhysicalRect::new(0, 0, tip_w as u32, tip_h as u32),
                 label,
                 keys,
-                scale: s,
-                width: tip_w,
-                height: tip_h,
-            });
-        });
+                s,
+                false,
+                &palette,
+                &mut texts,
+            );
+        }
+        let fonts = FontSet::new(s);
+        present_layered_premultiplied(
+            self.hwnd,
+            Some((tip_x, tip_y)),
+            tip_w,
+            tip_h,
+            &bgra,
+            &fonts,
+            &texts,
+        );
 
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
                 HWND_TOPMOST,
-                tip_x,
-                tip_y,
-                tip_w,
-                tip_h,
-                SWP_NOACTIVATE,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
-        }
-        apply_rounded_window_region(self.hwnd, tip_w, tip_h, (9.0 * s).round() as i32);
-        unsafe {
             if !self.visible {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                 self.visible = true;
             }
-            if self.last_label != Some(label) || self.visible {
-                self.last_label = Some(label);
-                let _ = InvalidateRect(self.hwnd, None, false);
-            }
         }
+        self.last_label = Some(label);
+        self.material.on_resize(tip_w as u32, tip_h as u32, 96.0 * s);
+        self.material.set_visible(true);
     }
 
     pub(crate) fn hide(&mut self) {
         if self.visible {
             self.visible = false;
             self.last_label = None;
+            self.material.set_visible(false);
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
@@ -1037,37 +1372,8 @@ unsafe extern "system" fn tooltip_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            ACTIVE_TOOLTIP.with(|slot| {
-                if let Some(tip) = slot.borrow().as_ref() {
-                    let w = tip.width;
-                    let h = tip.height;
-                    let s = tip.scale;
-                    let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
-                    let mut texts = Vec::with_capacity(4);
-                    {
-                        let mut surface = Surface::new(w as usize, h as usize, &mut bgra);
-                        surface.fill_rect(0, 0, w, h, WHITE);
-                        draw_tooltip_card(
-                            &mut surface,
-                            PhysicalRect::new(0, 0, w as u32, h as u32),
-                            tip.label,
-                            tip.keys,
-                            s,
-                            false,
-                            &mut texts,
-                        );
-                    }
-                    let fonts = FontSet::new(s);
-                    blit_surface_with_texts(hdc, w, h, &bgra, &fonts, &texts);
-                }
-            });
-            let _ = EndPaint(hwnd, &ps);
-            LRESULT(0)
-        }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
@@ -1332,7 +1638,7 @@ pub(crate) fn present_layered_surface_with_texts(
     }
 }
 
-/// 渲染并原子提交带指向箭头的白底圆角选项弹窗（供录屏延迟、帧率等菜单共用）。
+/// 渲染并原子提交带指向箭头的圆角选项弹窗（供录屏延迟、帧率等菜单共用），随深浅主题自适应。
 pub(crate) fn render_popover_menu_layered(
     hwnd: HWND,
     placement: &PopoverPlacement,
@@ -1340,6 +1646,7 @@ pub(crate) fn render_popover_menu_layered(
     fonts: &FontSet,
     scale: f32,
 ) {
+    let palette = active_palette(false);
     let t = ToolbarTheme::for_scale(scale);
     let w = placement.win_w as usize;
     let h = placement.win_h as usize;
@@ -1348,10 +1655,13 @@ pub(crate) fn render_popover_menu_layered(
 
     let shadow_dy = 2.5 * t.scale;
     let shadow_radius = 9.5 * t.scale;
-    let shadow_peak = 0.16_f32;
-    let br = TOOLBAR_BORDER.r as f32;
-    let bg = TOOLBAR_BORDER.g as f32;
-    let bb = TOOLBAR_BORDER.b as f32;
+    let shadow_peak = if palette.is_dark { 0.34_f32 } else { 0.16_f32 };
+    let br = palette.border.r as f32;
+    let bg = palette.border.g as f32;
+    let bb = palette.border.b as f32;
+    let card_r = palette.dropdown_bg.r as f32;
+    let card_g = palette.dropdown_bg.g as f32;
+    let card_b = palette.dropdown_bg.b as f32;
 
     for py in 0..h {
         let fy = py as f32 + 0.5;
@@ -1360,7 +1670,7 @@ pub(crate) fn render_popover_menu_layered(
             let d = sd_popover_bubble(fx, fy, placement, t);
             let d_sh = sd_popover_bubble(fx, fy - shadow_dy, placement, t);
 
-            // 预乘 Alpha 合成：底层柔和阴影 -> 气泡细边框 -> 纯白卡片内部
+            // 预乘 Alpha 合成：底层柔和阴影 -> 气泡细边框 -> 卡片内部底色
             let mut a = if d_sh < shadow_radius {
                 let norm = (d_sh.max(0.0) / shadow_radius).clamp(0.0, 1.0);
                 (1.0 - norm).powf(2.4) * shadow_peak
@@ -1383,9 +1693,9 @@ pub(crate) fn render_popover_menu_layered(
             let cov_inner = (0.5 - (d + t.border_width)).clamp(0.0, 1.0);
             if cov_inner > 0.0 {
                 let inv = 1.0 - cov_inner;
-                r = 255.0 * cov_inner + r * inv;
-                g = 255.0 * cov_inner + g * inv;
-                b = 255.0 * cov_inner + b * inv;
+                r = card_r * cov_inner + r * inv;
+                g = card_g * cov_inner + g * inv;
+                b = card_b * cov_inner + b * inv;
                 a = cov_inner + a * inv;
             }
 
@@ -1414,7 +1724,7 @@ pub(crate) fn render_popover_menu_layered(
             text: spec.title.into(),
             style: TextStyle::UiSemibold,
             align: TextAlign::Center,
-            color: TEXT_HINT,
+            color: palette.text_hint,
         });
 
         for (i, (&label, &r)) in spec.items.iter().zip(&placement.item_rects).enumerate() {
@@ -1423,7 +1733,7 @@ pub(crate) fn render_popover_menu_layered(
             if selected {
                 surface.fill_rounded_rect(r, t.btn_radius, ACCENT);
             } else if hovered {
-                surface.fill_rounded_rect(r, t.btn_radius, TOOLBAR_HOVER);
+                surface.fill_rounded_rect(r, t.btn_radius, palette.hover);
             }
             texts.push(TextRun {
                 x: r.x,
@@ -1433,7 +1743,7 @@ pub(crate) fn render_popover_menu_layered(
                 text: label.into(),
                 style: TextStyle::UiSemibold,
                 align: TextAlign::Center,
-                color: if selected { WHITE } else { TOOLBAR_ICON },
+                color: if selected { WHITE } else { palette.text_primary },
             });
         }
     }

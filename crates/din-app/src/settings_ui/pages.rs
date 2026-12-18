@@ -17,23 +17,22 @@ use din_platform::MAX_EXTRA_CAPTURE_HOTKEYS;
 use crate::canvas::COLOR_PALETTE;
 use crate::config::{AnnotationPrefs, AppConfig};
 use crate::floating_ui::{
-    draw_modern_button, draw_modern_input, draw_panel_card, ButtonStyle, ButtonVariant,
+    draw_modern_button_themed, draw_modern_input_themed, draw_panel_card_themed, ButtonStyle,
+    ButtonVariant,
 };
 use crate::icons::draw_app_icon;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
-use crate::theme::{
-    ACCENT, DANGER, PANEL_CANVAS_BG, PANEL_DIVIDER, SUCCESS_SOFT, SUCCESS_TEXT, TEXT_HINT,
-    TOOLBAR_BORDER, TOOLBAR_HOVER, TOOLBAR_ICON, TOOLTIP_KEY_BG,
-};
+use crate::theme::{ACCENT, DANGER};
 use crate::updater::CURRENT_VERSION;
 
 use super::controls::{draw_mini_checkerboard, InputAccessory, PageCtx, PathAction, PathKind};
 use super::{
     ActiveHotkeys, ControlId, DropdownId, HitItem, HotkeyTarget, InputId, PathField, SettingsTab,
     AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
-    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, OCR_OPTIONS,
+    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
+    MATERIAL_BLUR_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_OPACITY_OPTIONS, OCR_OPTIONS,
     PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS,
-    UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -49,6 +48,7 @@ pub(super) struct TabView<'a> {
     pub update_available: Option<&'a str>,
     pub download_progress: Option<crate::updater::DownloadProgress>,
     pub update_status: Option<&'a (bool, String, Option<String>)>,
+    pub material_status: &'a str,
 }
 
 /// 分发绘制当前激活的设置分页，返回内容区底部的逻辑 Y 坐标（用于计算滚动高度）。
@@ -70,16 +70,18 @@ pub(super) fn render_active_tab(
     }
 }
 
-fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i32 {
+fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) -> i32 {
     let pt = ctx.pt;
+    let s = ctx.scale();
     let cfg = view.config;
     let path_h = ctx.path_row_height();
 
     let card_h = pt.card_pad_y * 2 + pt.row_h * 4 + path_h;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry = cy + pt.card_pad_y;
 
@@ -166,7 +168,92 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> 
         false,
     );
 
-    cy + card_h
+    cy += card_h + (24.0 * s).round() as i32;
+
+    // 卡片 2：外观与材质（DKMaterial）
+    ctx.draw_section_title(cy, "外观与材质 (DKMaterial)");
+    cy += (42.0 * s).round() as i32;
+
+    let card2_h = pt.card_pad_y * 2 + pt.row_h * 5;
+    draw_panel_card_themed(
+        ctx.surface,
+        PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card2_h as u32),
+        pt,
+        &ctx.palette,
+    );
+    let mut ry2 = cy + pt.card_pad_y;
+
+    let mat_label = MATERIAL_KIND_OPTIONS
+        .iter()
+        .find(|(k, _)| *k == cfg.material_kind)
+        .map(|(_, l)| *l)
+        .unwrap_or(MATERIAL_KIND_OPTIONS[0].1);
+    ctx.dropdown_row(
+        ry2,
+        "窗口与浮层背景材质",
+        mat_label,
+        DropdownId::MaterialKind,
+        true,
+    );
+    ry2 += pt.row_h;
+
+    let theme_label = THEME_MODE_OPTIONS
+        .iter()
+        .find(|(k, _)| *k == cfg.theme_mode)
+        .map(|(_, l)| *l)
+        .unwrap_or(THEME_MODE_OPTIONS[0].1);
+    ctx.dropdown_row(ry2, "深浅主题外观", theme_label, DropdownId::ThemeMode, true);
+    ry2 += pt.row_h;
+
+    let blur_custom = format!("自定义 ({})", cfg.material_blur);
+    let blur_label = MATERIAL_BLUR_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == cfg.material_blur)
+        .map(|(_, l)| *l)
+        .unwrap_or(blur_custom.as_str());
+    ctx.dropdown_row(ry2, "毛玻璃模糊半径", blur_label, DropdownId::MaterialBlur, true);
+    ry2 += pt.row_h;
+
+    let op_custom = format!("{}%", cfg.material_opacity);
+    let op_label = MATERIAL_OPACITY_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == cfg.material_opacity)
+        .map(|(_, l)| *l)
+        .unwrap_or(op_custom.as_str());
+    ctx.dropdown_row(
+        ry2,
+        "前景蒙版浓度",
+        op_label,
+        DropdownId::MaterialOpacity,
+        true,
+    );
+    ry2 += pt.row_h;
+
+    let ix = ctx.inner_x();
+    let iw = ctx.inner_w();
+    let lbl_w = (120.0 * s).round() as i32;
+    ctx.texts.push(TextRun {
+        x: ix,
+        y: ry2,
+        width: lbl_w,
+        height: pt.row_h,
+        text: "材质引擎状态".into(),
+        style: TextStyle::UiBody,
+        align: TextAlign::Left,
+        color: ctx.palette.text_primary,
+    });
+    ctx.texts.push(TextRun {
+        x: ix + lbl_w + (8.0 * s).round() as i32,
+        y: ry2,
+        width: (iw - lbl_w - (8.0 * s).round() as i32).max(80),
+        height: pt.row_h,
+        text: view.material_status.to_string(),
+        style: TextStyle::UiCaption,
+        align: TextAlign::LeftEllipsis,
+        color: ctx.palette.text_muted,
+    });
+
+    cy + card2_h
 }
 
 fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) -> i32 {
@@ -176,10 +263,11 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
 
     // 卡片 1：截图检测与引导
     let card1_h = pt.card_pad_y * 2 + pt.row_h * 2;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card1_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry = cy + pt.card_pad_y;
 
@@ -212,10 +300,11 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
     cy += (42.0 * s).round() as i32;
 
     let card2_h = pt.card_pad_y * 2 + pt.row_h * 3;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card2_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry2 = cy + pt.card_pad_y;
 
@@ -266,10 +355,11 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     // 卡片 1：自定义 6 格色板与默认描边参数
     let card1_h = pt.card_pad_y * 2 + pt.row_h * 5;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card1_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry = cy + pt.card_pad_y;
 
@@ -282,7 +372,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
         text: "自定义快捷色板".into(),
         style: TextStyle::UiBody,
         align: TextAlign::Left,
-        color: TOOLBAR_ICON,
+        color: ctx.palette.text_primary,
     });
     let sw_sz = (24.0 * s).round() as i32;
     let sw_gap = (8.0 * s).round() as i32;
@@ -295,7 +385,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
         }
         ctx.surface.fill_rounded_rect(sw_rc, 5.0 * s, col);
         ctx.surface
-            .stroke_rounded_rect(sw_rc, 5.0 * s, 1.0, TOOLBAR_BORDER);
+            .stroke_rounded_rect(sw_rc, 5.0 * s, 1.0, ctx.palette.border);
     }
     let rp_w = (112.0 * s).round() as i32;
     let rp_rc = PhysicalRect::new(
@@ -305,7 +395,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
         pt.btn_h as u32,
     );
     let palette_is_default = anno.palette == COLOR_PALETTE;
-    draw_modern_button(
+    draw_modern_button_themed(
         ctx.surface,
         rp_rc,
         "恢复默认色板",
@@ -315,6 +405,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
             disabled: palette_is_default,
         },
         pt,
+        &ctx.palette,
         ctx.texts,
     );
     if !palette_is_default {
@@ -386,10 +477,11 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
     cy += (42.0 * s).round() as i32;
 
     let card2_h = pt.card_pad_y * 2 + pt.row_h * 4;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card2_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry2 = cy + pt.card_pad_y;
 
@@ -456,10 +548,11 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
     let path_h = ctx.path_row_height();
 
     let card1_h = pt.card_pad_y * 2 + pt.row_h * 3 + path_h;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card1_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry = cy + pt.card_pad_y;
 
@@ -523,7 +616,7 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
         text: "文件名前缀".into(),
         style: TextStyle::UiBody,
         align: TextAlign::Left,
-        color: TOOLBAR_ICON,
+        color: ctx.palette.text_primary,
     });
     let prefix_w = (180.0 * s).round() as i32;
     let prefix_rect = PhysicalRect::new(
@@ -532,13 +625,14 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
         prefix_w as u32,
         pt.dropdown_h as u32,
     );
-    draw_modern_input(
+    draw_modern_input_themed(
         ctx.surface,
         prefix_rect,
         &cfg.file_prefix,
         ctx.focused_input == Some(InputId::FilePrefix),
         ctx.hovered == Some(ControlId::Input(InputId::FilePrefix)),
         pt,
+        &ctx.palette,
         ctx.texts,
     );
     ctx.hits.push(HitItem {
@@ -558,7 +652,7 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
         text: format!("示例：{sample_name}"),
         style: TextStyle::UiCaption,
         align: TextAlign::LeftEllipsis,
-        color: TEXT_HINT,
+        color: ctx.palette.text_hint,
     });
     cy + card1_h
 }
@@ -597,10 +691,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
 
     // 卡片 1：默认 OCR 引擎与实时就绪状态
     let card1_h = pt.card_pad_y * 2 + pt.row_h * 3;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card1_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry = cy + pt.card_pad_y;
 
@@ -662,15 +757,15 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
         text: "当前引擎状态".into(),
         style: TextStyle::UiBody,
         align: TextAlign::Left,
-        color: TOOLBAR_ICON,
+        color: ctx.palette.text_primary,
     });
     ctx.surface.fill_rounded_rect(
         pill_rc,
         pill_h as f32 * 0.5,
         if engine_ready {
-            SUCCESS_SOFT
+            ctx.palette.success_soft
         } else {
-            TOOLBAR_HOVER
+            ctx.palette.hover
         },
     );
     ctx.texts.push(TextRun {
@@ -682,9 +777,9 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
         style: TextStyle::UiCaption,
         align: TextAlign::Center,
         color: if engine_ready {
-            SUCCESS_TEXT
+            ctx.palette.success_text
         } else {
-            TEXT_HINT
+            ctx.palette.text_hint
         },
     });
     cy += card1_h;
@@ -701,10 +796,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
     match cfg.ocr_engine.as_str() {
         "local" => {
             let c2_h = pt.card_pad_y * 2 + pt.row_h + path_h * 3;
-            draw_panel_card(
+            draw_panel_card_themed(
                 ctx.surface,
                 PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, c2_h as u32),
                 pt,
+                &ctx.palette,
             );
             let mut r2 = cy + pt.card_pad_y;
 
@@ -768,10 +864,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
         }
         "pp_ocr" => {
             let c2_h = pt.card_pad_y * 2 + path_h * 2;
-            draw_panel_card(
+            draw_panel_card_themed(
                 ctx.surface,
                 PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, c2_h as u32),
                 pt,
+                &ctx.palette,
             );
             let mut r2 = cy + pt.card_pad_y;
 
@@ -808,10 +905,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
         }
         "ai" => {
             let c2_h = pt.card_pad_y * 2 + pt.row_h * 5;
-            draw_panel_card(
+            draw_panel_card_themed(
                 ctx.surface,
                 PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, c2_h as u32),
                 pt,
+                &ctx.palette,
             );
             let mut r2 = cy + pt.card_pad_y;
 
@@ -900,7 +998,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
                 text: "连接测试".into(),
                 style: TextStyle::UiBody,
                 align: TextAlign::Left,
-                color: TOOLBAR_ICON,
+                color: ctx.palette.text_primary,
             });
             if view.ai_testing {
                 let status_x = ix + lbl_w + (8.0 * s).round() as i32;
@@ -912,7 +1010,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
                     text: "正在发送握手测试...".into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::LeftEllipsis,
-                    color: TEXT_HINT,
+                    color: ctx.palette.text_hint,
                 });
             } else if let Some((ok, msg)) = view.ai_test_status {
                 let status_x = ix + lbl_w + (8.0 * s).round() as i32;
@@ -924,10 +1022,14 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
                     text: msg.clone(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::LeftEllipsis,
-                    color: if *ok { SUCCESS_TEXT } else { DANGER },
+                    color: if *ok {
+                        ctx.palette.success_text
+                    } else {
+                        DANGER
+                    },
                 });
             }
-            draw_modern_button(
+            draw_modern_button_themed(
                 ctx.surface,
                 test_rc,
                 test_label,
@@ -937,6 +1039,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
                     disabled: test_disabled,
                 },
                 pt,
+                &ctx.palette,
                 ctx.texts,
             );
             if !test_disabled {
@@ -966,7 +1069,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
         text: "全局快捷键（点击按键框录制，支持 ~ / F1~F24 / PrintScreen / 小键盘，或搭配 Ctrl / Alt / Shift 组合）".into(),
         style: TextStyle::UiBodySemibold,
         align: TextAlign::Left,
-        color: TOOLBAR_ICON,
+        color: ctx.palette.text_primary,
     });
     cy += (34.0 * s).round() as i32;
 
@@ -1097,10 +1200,11 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
     });
 
     let hk_card_h = pt.card_pad_y * 2 + pt.row_h * hk_rows.len() as i32;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, hk_card_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut hky = cy + pt.card_pad_y;
     let reset_w = (68.0 * s).round() as i32;
@@ -1137,7 +1241,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                     text: label.clone(),
                     style: TextStyle::UiBody,
                     align: TextAlign::Left,
-                    color: TOOLBAR_ICON,
+                    color: ctx.palette.text_primary,
                 });
 
                 let is_recording = view.recording_hotkey == Some(*target);
@@ -1146,7 +1250,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                 } else {
                     display.as_str()
                 };
-                draw_modern_button(
+                draw_modern_button_themed(
                     ctx.surface,
                     rec_rc,
                     rec_text,
@@ -1160,6 +1264,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                         disabled: false,
                     },
                     pt,
+                    &ctx.palette,
                     ctx.texts,
                 );
                 ctx.hits.push(HitItem {
@@ -1167,7 +1272,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                     rect: rec_rc,
                 });
 
-                draw_modern_button(
+                draw_modern_button_themed(
                     ctx.surface,
                     reset_rc,
                     action_label,
@@ -1177,6 +1282,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                         disabled: !*action_enabled,
                     },
                     pt,
+                    &ctx.palette,
                     ctx.texts,
                 );
                 if *action_enabled {
@@ -1198,7 +1304,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                     ),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Left,
-                    color: TEXT_HINT,
+                    color: ctx.palette.text_hint,
                 });
                 let is_recording = view.recording_hotkey == Some(HotkeyTarget::NewCaptureExtra);
                 let add_label = if is_recording {
@@ -1212,7 +1318,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                     (reset_rc.right() - rec_rc.x) as u32,
                     pt.btn_h as u32,
                 );
-                draw_modern_button(
+                draw_modern_button_themed(
                     ctx.surface,
                     add_rc,
                     add_label,
@@ -1226,6 +1332,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                         disabled: false,
                     },
                     pt,
+                    &ctx.palette,
                     ctx.texts,
                 );
                 ctx.hits.push(HitItem {
@@ -1251,7 +1358,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
         text: "截图蒙层、矢量标注与贴图内置快捷键".into(),
         style: TextStyle::UiBodySemibold,
         align: TextAlign::Left,
-        color: TOOLBAR_ICON,
+        color: ctx.palette.text_primary,
     });
     cy += (34.0 * s).round() as i32;
 
@@ -1297,17 +1404,19 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
     ];
     let row_h = (42.0 * s).round() as i32;
     let card_h = pt.card_pad_y * 2 + row_h * items.len() as i32;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry = cy + pt.card_pad_y;
     let key_w = (146.0 * s).round() as i32;
     let pill_h = (28.0 * s).round() as i32;
     for (idx, &(k, d)) in items.iter().enumerate() {
         let pill = PhysicalRect::new(ix, ry + (row_h - pill_h) / 2, key_w as u32, pill_h as u32);
-        ctx.surface.fill_rounded_rect(pill, 6.0 * s, TOOLTIP_KEY_BG);
+        ctx.surface
+            .fill_rounded_rect(pill, 6.0 * s, ctx.palette.key_bg);
         ctx.texts.push(TextRun {
             x: pill.x,
             y: pill.y,
@@ -1316,7 +1425,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
             text: k.into(),
             style: TextStyle::UiSemibold,
             align: TextAlign::Center,
-            color: TOOLBAR_ICON,
+            color: ctx.palette.text_primary,
         });
         ctx.texts.push(TextRun {
             x: pill.right() + (16.0 * s).round() as i32,
@@ -1326,11 +1435,11 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
             text: d.into(),
             style: TextStyle::UiBody,
             align: TextAlign::LeftEllipsis,
-            color: TOOLBAR_ICON,
+            color: ctx.palette.text_primary,
         });
         if idx + 1 < items.len() {
             ctx.surface
-                .fill_rect(ix, ry + row_h - 1, ctx.inner_w(), 1, PANEL_DIVIDER);
+                .fill_rect(ix, ry + row_h - 1, ctx.inner_w(), 1, ctx.palette.divider);
         }
         ry += row_h;
     }
@@ -1340,10 +1449,11 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
 fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, cy: i32) -> i32 {
     let pt = ctx.pt;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 2;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry = cy + pt.card_pad_y;
 
@@ -1379,10 +1489,11 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     let ix = ctx.inner_x();
     let right_edge = ctx.content_x + ctx.content_w - pt.card_pad_x;
     let hero_h = pt.card_pad_y * 2 + pt.row_h * 2;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, hero_h as u32),
         pt,
+        &ctx.palette,
     );
     let hero_y = cy + pt.card_pad_y;
 
@@ -1403,7 +1514,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         let bw = tw + (20.0 * s).round() as i32;
         let brc = PhysicalRect::new(badge_right - bw, badge_y, bw as u32, badge_h as u32);
         ctx.surface
-            .fill_rounded_rect(brc, badge_h as f32 * 0.5, SUCCESS_SOFT);
+            .fill_rounded_rect(brc, badge_h as f32 * 0.5, ctx.palette.success_soft);
         ctx.texts.push(TextRun {
             x: brc.x,
             y: brc.y,
@@ -1412,7 +1523,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
             text: upd_tag,
             style: TextStyle::UiCaption,
             align: TextAlign::Center,
-            color: SUCCESS_TEXT,
+            color: ctx.palette.success_text,
         });
         badge_right = brc.x - (8.0 * s).round() as i32;
     }
@@ -1421,9 +1532,9 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     let ver_w = ver_tw + (22.0 * s).round() as i32;
     let ver_rc = PhysicalRect::new(badge_right - ver_w, badge_y, ver_w as u32, badge_h as u32);
     ctx.surface
-        .fill_rounded_rect(ver_rc, badge_h as f32 * 0.5, PANEL_CANVAS_BG);
+        .fill_rounded_rect(ver_rc, badge_h as f32 * 0.5, ctx.palette.canvas_bg);
     ctx.surface
-        .stroke_rounded_rect(ver_rc, badge_h as f32 * 0.5, 1.0, TOOLBAR_BORDER);
+        .stroke_rounded_rect(ver_rc, badge_h as f32 * 0.5, 1.0, ctx.palette.border);
     ctx.texts.push(TextRun {
         x: ver_rc.x,
         y: ver_rc.y,
@@ -1432,7 +1543,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         text: ver_label,
         style: TextStyle::MonoSemibold,
         align: TextAlign::Center,
-        color: TOOLBAR_ICON,
+        color: ctx.palette.text_primary,
     });
 
     let text_x = ix + icon_sz + (14.0 * s).round() as i32;
@@ -1445,7 +1556,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         text: "Din".into(),
         style: TextStyle::UiTitle,
         align: TextAlign::Left,
-        color: TOOLBAR_ICON,
+        color: ctx.palette.text_primary,
     });
     ctx.texts.push(TextRun {
         x: text_x,
@@ -1455,16 +1566,17 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         text: "钉住屏幕灵感 · 原生轻量 Windows 截图与贴图工作台".into(),
         style: TextStyle::UiCaption,
         align: TextAlign::LeftEllipsis,
-        color: TEXT_HINT,
+        color: ctx.palette.text_hint,
     });
 
     let gap = (12.0 * s).round() as i32;
     let card_y = cy + hero_h + gap;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 5;
-    draw_panel_card(
+    draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, card_y, ctx.content_w as u32, card_h as u32),
         pt,
+        &ctx.palette,
     );
     let mut ry = card_y + pt.card_pad_y;
 
@@ -1520,17 +1632,27 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         text: "版本更新".into(),
         style: TextStyle::UiBody,
         align: TextAlign::Left,
-        color: TOOLBAR_ICON,
+        color: ctx.palette.text_primary,
     });
 
     let status_left = ix + lbl_w + (8.0 * s).round() as i32;
     let status_w = (upd_rc.x - status_left - (12.0 * s).round() as i32).max(40);
     let status_info = if let Some((ok, msg, _)) = view.update_status {
-        Some((msg.clone(), if *ok { SUCCESS_TEXT } else { DANGER }))
+        Some((
+            msg.clone(),
+            if *ok {
+                ctx.palette.success_text
+            } else {
+                DANGER
+            },
+        ))
     } else if view.update_installing {
-        Some(("正在下载并校验安装包...".to_string(), TEXT_HINT))
+        Some((
+            "正在下载并校验安装包...".to_string(),
+            ctx.palette.text_hint,
+        ))
     } else if view.update_checking {
-        Some(("正在检查更新...".to_string(), TEXT_HINT))
+        Some(("正在检查更新...".to_string(), ctx.palette.text_hint))
     } else {
         None
     };
@@ -1553,7 +1675,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         ctx.surface.fill_rounded_rect(
             PhysicalRect::new(status_left, bar_y, bar_width as u32, bar_h as u32),
             bar_h as f32 / 2.0,
-            PANEL_DIVIDER,
+            ctx.palette.divider,
         );
         if let Some(progress) = view.download_progress {
             if let Some(total) = progress.total {
@@ -1579,7 +1701,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
             }
         }
     }
-    draw_modern_button(
+    draw_modern_button_themed(
         ctx.surface,
         upd_rc,
         upd_label,
@@ -1589,6 +1711,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
             disabled: upd_disabled,
         },
         pt,
+        &ctx.palette,
         ctx.texts,
     );
     if !upd_disabled {
@@ -1635,7 +1758,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         text: "MIT License · 开源维护于 github.com/davidkane0526/Din".into(),
         style: TextStyle::UiCaption,
         align: TextAlign::Center,
-        color: TEXT_HINT,
+        color: ctx.palette.text_hint,
     });
 
     footer_y + footer_h

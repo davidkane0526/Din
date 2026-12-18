@@ -12,22 +12,11 @@ use crate::icons::{
 use crate::render::Surface;
 use crate::session::ToolbarAction;
 use crate::text::{TextAlign, TextRun, TextStyle};
-use crate::theme::{ToolbarTheme, DANGER, WHITE};
+use crate::theme::{ToolbarTheme, UiPalette, DANGER, WHITE};
 
 use super::state::{
     BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState, DRAW_COLORS,
 };
-
-const DOCK_BG: Rgba = Rgba::new(0x14, 0x19, 0x23, 0xFF);
-const DOCK_BORDER: Rgba = Rgba::new(0x2D, 0x37, 0x48, 0xFF);
-const DOCK_DIVIDER: Rgba = Rgba::new(0x26, 0x30, 0x42, 0xFF);
-const DOCK_HOVER: Rgba = Rgba::new(0x23, 0x2D, 0x3F, 0xFF);
-const DOCK_ACTIVE_BG: Rgba = Rgba::new(0x10, 0x39, 0x4A, 0xFF);
-const DOCK_ACCENT: Rgba = Rgba::new(0x22, 0xD3, 0xEE, 0xFF);
-const DOCK_ICON: Rgba = Rgba::new(0xE2, 0xE8, 0xF0, 0xFF);
-const DOCK_ICON_MUTED: Rgba = Rgba::new(0x94, 0xA3, 0xB8, 0xFF);
-const DOCK_ICON_DISABLED: Rgba = Rgba::new(0x47, 0x55, 0x69, 0xFF);
-const DOCK_TITLE_TEXT: Rgba = Rgba::new(0xF1, 0xF5, 0xF9, 0xFF);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarBtn {
@@ -394,6 +383,19 @@ pub fn render_toolbar(
     bgra: &mut [u8],
     texts: &mut Vec<TextRun>,
 ) {
+    let palette = UiPalette::resolve(true, false, 100);
+    render_toolbar_themed(layout, state, expanded, hovered, &palette, bgra, texts);
+}
+
+pub fn render_toolbar_themed(
+    layout: &ScreenDrawBarLayout,
+    state: &ScreenDrawState,
+    expanded: bool,
+    hovered: Option<ToolbarBtn>,
+    palette: &UiPalette,
+    bgra: &mut [u8],
+    texts: &mut Vec<TextRun>,
+) {
     texts.clear();
     let t = layout.theme;
     let s = t.scale;
@@ -401,22 +403,22 @@ pub fn render_toolbar(
     if bgra.len() < needed {
         return;
     }
-    let mut surface = Surface::new(
+    let mut surface = Surface::new_premultiplied(
         layout.width as usize,
         layout.height as usize,
         &mut bgra[..needed],
     );
+    surface.clear_transparent();
     let full = PhysicalRect::new(0, 0, layout.width as u32, layout.height as u32);
-    surface.fill_rect(0, 0, layout.width, layout.height, DOCK_BG);
-    surface.fill_rounded_rect(full, layout.radius, DOCK_BG);
+    surface.fill_rounded_rect(full, layout.radius, palette.toolbar_bg);
 
     if !expanded {
         let is_hovered = hovered == Some(ToolbarBtn::ToggleExpand);
         let has_active = state.has_persistent_visual();
         let border_col = if is_hovered || has_active {
-            DOCK_ACCENT
+            palette.dock_accent
         } else {
-            DOCK_BORDER
+            palette.border
         };
         surface.stroke_rounded_rect(full, layout.radius, 1.4 * s, border_col);
         if is_hovered {
@@ -426,7 +428,7 @@ pub fn render_toolbar(
                 (layout.width - (6.0 * s).round() as i32).max(8) as u32,
                 (layout.height - (6.0 * s).round() as i32).max(8) as u32,
             );
-            surface.fill_rounded_rect(inner, (layout.radius - 2.0 * s).max(4.0), DOCK_HOVER);
+            surface.fill_rounded_rect(inner, (layout.radius - 2.0 * s).max(4.0), palette.hover);
         }
         let icon_sz = (32.0 * s).round() as i32;
         let ix = (layout.width - icon_sz) / 2;
@@ -438,25 +440,25 @@ pub fn render_toolbar(
         if has_active {
             let dot_x = layout.width as f32 - 9.0 * s;
             let dot_y = layout.height as f32 - 9.0 * s;
-            surface.fill_circle(dot_x, dot_y, 4.2 * s, DOCK_BG);
-            surface.fill_circle(dot_x, dot_y, 3.0 * s, DOCK_ACCENT);
+            surface.fill_circle(dot_x, dot_y, 4.2 * s, palette.toolbar_bg);
+            surface.fill_circle(dot_x, dot_y, 3.0 * s, palette.dock_accent);
         }
         return;
     }
 
-    surface.stroke_rounded_rect(full, layout.radius, 1.2 * s, DOCK_BORDER);
+    surface.stroke_rounded_rect(full, layout.radius, 1.2 * s, palette.border);
     match layout.orientation {
         DockOrientation::Vertical => {
             let pad = (8.0 * s).round() as i32;
             for &div_y in &layout.dividers {
-                surface.fill_rect(pad, div_y, layout.width - pad * 2, 1, DOCK_DIVIDER);
+                surface.fill_rect(pad, div_y, layout.width - pad * 2, 1, palette.divider);
             }
         }
         DockOrientation::Horizontal => {
             let pad = (10.0 * s).round() as i32;
             let div_h = (layout.height - pad * 2).max(8);
             for &div_x in &layout.dividers {
-                surface.fill_rect(div_x, pad, 1, div_h, DOCK_DIVIDER);
+                surface.fill_rect(div_x, pad, 1, div_h, palette.divider);
             }
         }
     }
@@ -468,7 +470,7 @@ pub fn render_toolbar(
         match btn {
             ToolbarBtn::ToggleExpand => {
                 if is_hovered {
-                    surface.fill_rounded_rect(hit.rect, t.btn_radius, DOCK_HOVER);
+                    surface.fill_rounded_rect(hit.rect, t.btn_radius, palette.hover);
                 }
                 match layout.orientation {
                     DockOrientation::Vertical => {
@@ -480,15 +482,16 @@ pub fn render_toolbar(
                             PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
                         );
                         let tx = ix + icon_sz + (4.0 * s).round() as i32;
+                        let tw = (hit.rect.right() - tx - (2.0 * s).round() as i32).max(16);
                         texts.push(TextRun {
                             x: tx,
                             y: hit.rect.y,
-                            width: (hit.rect.right() - tx - (2.0 * s).round() as i32).max(16),
+                            width: tw,
                             height: hit.rect.height as i32,
                             text: "Din".into(),
                             style: TextStyle::UiSemibold,
                             align: TextAlign::Left,
-                            color: DOCK_TITLE_TEXT,
+                            color: palette.text_primary,
                         });
                     }
                     DockOrientation::Horizontal => {
@@ -501,18 +504,26 @@ pub fn render_toolbar(
                         );
                         let chev_x = hit.rect.right() as f32 - 8.5 * s;
                         let chev_y = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
-                        let chev_col = if is_hovered { DOCK_ACCENT } else { DOCK_ICON };
+                        let chev_col = if is_hovered {
+                            palette.dock_accent
+                        } else {
+                            palette.text_primary
+                        };
                         draw_chevron_icon(&mut surface, chev_x, chev_y, s * 0.85, true, chev_col);
                     }
                 }
             }
             ToolbarBtn::ToggleOrientation => {
                 if is_hovered {
-                    surface.fill_rounded_rect(hit.rect, t.btn_radius, DOCK_HOVER);
+                    surface.fill_rounded_rect(hit.rect, t.btn_radius, palette.hover);
                 }
                 let cx = hit.rect.x as f32 + hit.rect.width as f32 * 0.5;
                 let cy = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
-                let color = if is_hovered { DOCK_ACCENT } else { DOCK_ICON };
+                let color = if is_hovered {
+                    palette.dock_accent
+                } else {
+                    palette.text_primary
+                };
                 let target_horizontal = layout.orientation == DockOrientation::Vertical;
                 draw_layout_orientation_icon(
                     &mut surface,
@@ -526,9 +537,9 @@ pub fn render_toolbar(
             ToolbarBtn::Size(idx) => {
                 let selected = state.size_idx == idx;
                 if selected {
-                    surface.fill_rounded_rect(hit.rect, 7.0 * s, DOCK_ACTIVE_BG);
+                    surface.fill_rounded_rect(hit.rect, 7.0 * s, palette.dock_active_bg);
                 } else if is_hovered {
-                    surface.fill_rounded_rect(hit.rect, 7.0 * s, DOCK_HOVER);
+                    surface.fill_rounded_rect(hit.rect, 7.0 * s, palette.hover);
                 }
                 let cx = hit.rect.x as f32 + hit.rect.width as f32 * 0.5;
                 let cy = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
@@ -537,7 +548,11 @@ pub fn render_toolbar(
                     1 => 4.1 * s,
                     _ => 5.6 * s,
                 };
-                let dot_col = if selected { DOCK_ACCENT } else { DOCK_ICON };
+                let dot_col = if selected {
+                    palette.dock_accent
+                } else {
+                    palette.text_primary
+                };
                 surface.fill_circle(cx, cy, r, dot_col);
             }
             ToolbarBtn::Color(idx) => {
@@ -548,6 +563,7 @@ pub fn render_toolbar(
                     state.color_idx == idx,
                     is_hovered,
                     s,
+                    palette,
                 );
             }
             _ => {
@@ -566,19 +582,19 @@ pub fn render_toolbar(
                     _ => false,
                 };
                 if active {
-                    surface.fill_rounded_rect(hit.rect, t.btn_radius, DOCK_ACTIVE_BG);
+                    surface.fill_rounded_rect(hit.rect, t.btn_radius, palette.dock_active_bg);
                 } else if is_hovered && !disabled {
-                    surface.fill_rounded_rect(hit.rect, t.btn_radius, DOCK_HOVER);
+                    surface.fill_rounded_rect(hit.rect, t.btn_radius, palette.hover);
                 }
 
                 let color = if btn == ToolbarBtn::Collapse && is_hovered {
                     DANGER
                 } else if active {
-                    DOCK_ACCENT
+                    palette.dock_accent
                 } else if disabled {
-                    DOCK_ICON_DISABLED
+                    palette.icon_disabled
                 } else {
-                    DOCK_ICON
+                    palette.text_primary
                 };
                 let cx = hit.rect.x as f32 + hit.rect.width as f32 * 0.5;
                 let cy = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
@@ -632,7 +648,11 @@ pub fn render_toolbar(
                         let rx = hit.rect.right() as f32 - 3.5 * s;
                         let by = hit.rect.bottom() as f32 - 3.5 * s;
                         let tri_s = 4.2 * s;
-                        let corner_col = if active { DOCK_ACCENT } else { DOCK_ICON_MUTED };
+                        let corner_col = if active {
+                            palette.dock_accent
+                        } else {
+                            palette.text_muted
+                        };
                         fill_triangle_aa(
                             &mut surface,
                             (rx, by),
@@ -700,19 +720,20 @@ fn draw_color_swatch(
     selected: bool,
     hovered: bool,
     scale: f32,
+    palette: &UiPalette,
 ) {
     let cx = rect.x as f32 + rect.width as f32 * 0.5;
     let cy = rect.y as f32 + rect.height as f32 * 0.5;
     let outer_r = (rect.height as f32 * 0.44).max(8.0);
     if selected {
-        surface.stroke_circle(cx, cy, outer_r, 1.8 * scale, DOCK_ACCENT);
+        surface.stroke_circle(cx, cy, outer_r, 1.8 * scale, palette.dock_accent);
     } else if hovered {
-        surface.stroke_circle(cx, cy, outer_r, 1.2 * scale, DOCK_ICON);
+        surface.stroke_circle(cx, cy, outer_r, 1.2 * scale, palette.text_primary);
     }
     let dot_r = outer_r - 2.6 * scale;
     surface.fill_circle(cx, cy, dot_r, color);
     if color == WHITE {
-        surface.stroke_circle(cx, cy, dot_r, 1.0, DOCK_BORDER);
+        surface.stroke_circle(cx, cy, dot_r, 1.0, palette.border);
     }
 }
 

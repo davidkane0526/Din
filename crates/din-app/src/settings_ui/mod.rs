@@ -18,16 +18,18 @@ use din_core::{PhysicalPoint, PhysicalRect, Rgba};
 use din_ocr::{detect_local_ocr_paths, AiVisionOcrEngine};
 use din_platform::{
     format_hotkey, parse_hotkey, pick_file_dialog, pick_folder_dialog, save_file_dialog,
-    PlatformError, DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY, DEFAULT_QUICK_COPY_HOTKEY,
-    DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS,
+    PlatformError, SurfaceRole, DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY,
+    DEFAULT_QUICK_COPY_HOTKEY, DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY,
+    MAX_EXTRA_CAPTURE_HOTKEYS,
 };
 use tracing::{error, info};
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, DeleteObject, EndPaint, GetStockObject, InvalidateRect, SetBkColor,
-    SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
-    FF_DONTCARE, FW_NORMAL, HDC, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT, WHITE_BRUSH,
+    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, GetStockObject,
+    InvalidateRect, SetBkColor, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, WHITE_BRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::Ime::ImmGetVirtualKey;
@@ -51,16 +53,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::canvas::COLOR_PALETTE;
 use crate::config::{apply_auto_start, AnnotationPrefs, AppConfig, DataDirSwitchOutcome};
 use crate::floating_ui::{
-    apply_cursor, apply_window_app_icon, blit_surface_with_overlay, draw_modern_button,
+    apply_cursor, apply_window_app_icon, blit_surface_with_overlay_mode, draw_modern_button_themed,
     mouse_point, track_mouse_leave, window_scale_factor, ButtonStyle, ButtonVariant, CursorKind,
     WM_MOUSELEAVE,
 };
 use crate::icons::{draw_settings_icon, SettingsIconKind};
+use crate::material_host::{active_palette, set_active_config, MaterialConfig, WindowMaterial};
 use crate::render::Surface;
 use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::{
-    PanelTheme, ACCENT, PANEL_CANVAS_BG, TOOLBAR_BORDER, TOOLBAR_HOVER, TOOLBAR_ICON, WHITE,
-};
+use crate::theme::{PanelTheme, ACCENT, WHITE};
 use crate::updater::{
     cached_available_update, check_latest_release, download_and_install,
     set_cached_available_update, sync_cached_from_check_result, DownloadProgress,
@@ -113,6 +114,36 @@ pub(super) const HISTORY_LIMIT_OPTIONS: [(usize, &str); 4] = [
 pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] = [
     ("vertical", "竖向工具坞（Epic Pen 风格）"),
     ("horizontal", "横向工具栏（单排紧凑）"),
+];
+
+pub(super) const MATERIAL_KIND_OPTIONS: [(&str, &str); 7] = [
+    ("desktop_acrylic", "桌面亚克力（推荐）"),
+    ("mica", "Mica 云母 (Win11)"),
+    ("mica_alt", "Mica Alt 深层云母 (Win11)"),
+    ("persistent_acrylic", "持久亚克力"),
+    ("liquid_glass", "光学液态玻璃"),
+    ("aero", "Aero 毛玻璃"),
+    ("solid", "纯色（关闭材质）"),
+];
+
+pub(super) const THEME_MODE_OPTIONS: [(&str, &str); 3] = [
+    ("light", "浅色外观"),
+    ("dark", "深色外观"),
+    ("system", "跟随系统"),
+];
+
+pub(super) const MATERIAL_BLUR_OPTIONS: [(u32, &str); 4] = [
+    (12, "柔和 (12)"),
+    (28, "标准 (28 · 推荐)"),
+    (48, "浓郁 (48)"),
+    (72, "极致 (72)"),
+];
+
+pub(super) const MATERIAL_OPACITY_OPTIONS: [(u32, &str); 4] = [
+    (35, "35%（通透）"),
+    (55, "55%（轻雾）"),
+    (68, "68%（均衡 · 推荐）"),
+    (82, "82%（高对比）"),
 ];
 
 pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] = [
@@ -226,6 +257,10 @@ impl SettingsTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DropdownId {
+    MaterialKind,
+    ThemeMode,
+    MaterialBlur,
+    MaterialOpacity,
     FloatingDockLayout,
     UpdateSource,
     HistoryLimit,
@@ -378,6 +413,8 @@ struct SettingsState {
     hwnd: HWND,
     inline_edit: HWND,
     inline_edit_font: HFONT,
+    edit_bg_brush: HBRUSH,
+    material: WindowMaterial,
     syncing_edit: bool,
     scale: f32,
     width: i32,
@@ -488,6 +525,47 @@ pub fn sync_external_update_prefs(auto_check_update: bool, ignored_version: &str
     }
 }
 
+fn create_edit_bg_brush(translucent: bool) -> HBRUSH {
+    let colorref = active_palette(translucent).edit_bg_colorref;
+    unsafe { CreateSolidBrush(COLORREF(colorref)) }
+}
+
+fn sync_settings_material(st: &mut SettingsState) {
+    set_active_config(MaterialConfig::from_app_config(&st.config));
+    st.material.refresh();
+    let new_brush = create_edit_bg_brush(st.material.is_translucent());
+    let old = std::mem::replace(&mut st.edit_bg_brush, new_brush);
+    if !old.is_invalid() {
+        unsafe {
+            let _ = DeleteObject(old);
+        }
+    }
+}
+
+/// 当全局材质或深浅主题变更时，若设置中心窗口已打开则同步刷新背景材质与画刷。
+pub fn refresh_material_if_open() {
+    let hwnd_opt = SETTINGS_WIN.with(|slot| {
+        let Ok(mut guard) = slot.try_borrow_mut() else {
+            return None;
+        };
+        let st = guard.as_mut()?;
+        st.material.refresh();
+        let new_brush = create_edit_bg_brush(st.material.is_translucent());
+        let old = std::mem::replace(&mut st.edit_bg_brush, new_brush);
+        if !old.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(old);
+            }
+        }
+        Some(st.hwnd)
+    });
+    if let Some(hwnd) = hwnd_opt {
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
+}
+
 /// 当前设置中心窗口是否处于打开状态。
 pub fn is_open() -> bool {
     SETTINGS_WIN.with(|slot| slot.borrow().is_some())
@@ -548,6 +626,7 @@ fn open_settings_window_inner(
                     st.scroll_y = 0;
                     st.open_dropdown = None;
                 }
+                sync_settings_material(st);
                 sync_cached_update_into_state(st);
                 if auto_start_update {
                     start_check_or_install_update(hwnd, st);
@@ -654,11 +733,16 @@ fn open_settings_window_inner(
         ed
     };
 
+    let material = WindowMaterial::new_panel(hwnd, SurfaceRole::MainPanel);
+    let edit_bg_brush = create_edit_bg_brush(material.is_translucent());
+
     SETTINGS_WIN.with(|slot| {
         *slot.borrow_mut() = Some(SettingsState {
             hwnd,
             inline_edit,
             inline_edit_font,
+            edit_bg_brush,
+            material,
             syncing_edit: false,
             scale,
             width: cw,
@@ -881,6 +965,9 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
 
     let pt = PanelTheme::for_scale(st.scale);
     let s = pt.scale;
+    let translucent = st.material.is_translucent();
+    let palette = active_palette(translucent);
+    let material_status = st.material.status_summary();
     let side_w = pt.sidebar_w;
     let header_h = (60.0 * s).round() as i32;
     let scrollbar_reserve = (12.0 * s).round() as i32;
@@ -891,12 +978,18 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
     let mut texts = Vec::with_capacity(56);
 
     {
-        let mut surface = Surface::new(w as usize, h as usize, &mut st.bgra);
+        let mut surface = if translucent {
+            let mut s = Surface::new_premultiplied(w as usize, h as usize, &mut st.bgra);
+            s.clear_transparent();
+            s
+        } else {
+            Surface::new(w as usize, h as usize, &mut st.bgra)
+        };
 
         // 1. 左右两栏底色与分隔线
-        surface.fill_rect(0, 0, side_w, h, WHITE);
-        surface.fill_rect(side_w, 0, w - side_w, h, PANEL_CANVAS_BG);
-        surface.fill_rect(side_w, 0, 1, h, TOOLBAR_BORDER);
+        surface.fill_rect(0, 0, side_w, h, palette.sidebar_bg);
+        surface.fill_rect(side_w, 0, w - side_w, h, palette.canvas_bg);
+        surface.fill_rect(side_w, 0, 1, h, palette.border);
 
         // 2. 左侧导航菜单项
         let nav_pad = (12.0 * s).round() as i32;
@@ -913,9 +1006,9 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             if active {
                 surface.fill_rounded_rect(rect, 8.0 * s, ACCENT);
             } else if hovered {
-                surface.fill_rounded_rect(rect, 8.0 * s, TOOLBAR_HOVER);
+                surface.fill_rounded_rect(rect, 8.0 * s, palette.hover);
             }
-            let fg = if active { WHITE } else { TOOLBAR_ICON };
+            let fg = if active { WHITE } else { palette.text_primary };
             draw_tab_icon(
                 &mut surface,
                 tab,
@@ -967,7 +1060,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         } else {
             "恢复所有默认设置"
         };
-        draw_modern_button(
+        draw_modern_button_themed(
             &mut surface,
             reset_rect,
             reset_label,
@@ -977,6 +1070,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
                 disabled: false,
             },
             pt,
+            &palette,
             &mut texts,
         );
         st.hits.push(HitItem {
@@ -1000,6 +1094,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             update_available: st.update_available.as_ref().map(|(tag, _)| tag.as_str()),
             download_progress: st.download_progress,
             update_status: st.update_status.as_ref(),
+            material_status: &material_status,
         };
         let cy = {
             let mut ctx = PageCtx {
@@ -1007,6 +1102,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
                 texts: &mut texts,
                 hits: &mut st.hits,
                 pt,
+                palette,
                 content_x,
                 content_w,
                 hovered: st.hovered,
@@ -1081,6 +1177,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         content_x,
         content_w,
         scale: s,
+        palette,
         tab_label: st.tab.label(),
         scroll_y: st.scroll_y,
         saved_notice: st.saved_notice.clone(),
@@ -1093,13 +1190,14 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
     };
     let mut overlay_hits: Vec<HitItem> = Vec::new();
 
-    blit_surface_with_overlay(
+    blit_surface_with_overlay_mode(
         hdc,
         w,
         h,
         &st.bgra,
         &st.fonts,
         &texts,
+        translucent,
         |overlay_surface, overlay_texts| {
             draw_overlay_layer(&snap, overlay_surface, overlay_texts, &mut overlay_hits);
         },
@@ -1125,9 +1223,22 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_CTLCOLOREDIT => {
             let hdc = HDC(wparam.0 as *mut _);
-            SetBkColor(hdc, COLORREF(0x00FF_FFFF));
-            SetTextColor(hdc, COLORREF(0x0029_231F));
-            LRESULT(GetStockObject(WHITE_BRUSH).0 as isize)
+            let (bg_col, fg_col, brush_opt) = SETTINGS_WIN.with(|slot| {
+                if let Ok(guard) = slot.try_borrow() {
+                    if let Some(st) = guard.as_ref() {
+                        let p = active_palette(st.material.is_translucent());
+                        let b = (!st.edit_bg_brush.is_invalid()).then_some(st.edit_bg_brush);
+                        return (p.edit_bg_colorref, p.edit_fg_colorref, b);
+                    }
+                }
+                (0x00FF_FFFF, 0x0029_231F, None)
+            });
+            SetBkColor(hdc, COLORREF(bg_col));
+            SetTextColor(hdc, COLORREF(fg_col));
+            let ret = brush_opt
+                .map(|b| b.0 as isize)
+                .unwrap_or_else(|| GetStockObject(WHITE_BRUSH).0 as isize);
+            LRESULT(ret)
         }
         WM_COMMAND => {
             let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
@@ -1178,6 +1289,8 @@ unsafe extern "system" fn settings_wnd_proc(
                         st.width = nw;
                         st.height = nh;
                         st.open_dropdown = None;
+                        st.material
+                            .on_resize(nw as u32, nh as u32, 96.0 * st.scale);
                         if let Some(inp) = st.focused_input.take() {
                             apply_edit_text(st, inp);
                             hide_edit = Some(st.inline_edit);
@@ -1730,6 +1843,7 @@ unsafe extern "system" fn settings_wnd_proc(
                                 clear_reset_confirm(st);
                                 st.config = AppConfig::default();
                                 st.ai_test_status = None;
+                                sync_settings_material(st);
                                 persist_config(st, "已恢复全部默认设置", true);
                             } else {
                                 st.confirm_reset = true;
@@ -1842,10 +1956,16 @@ unsafe extern "system" fn settings_wnd_proc(
             let _ = KillTimer(hwnd, TIMER_UPDATE);
             let _ = KillTimer(hwnd, TIMER_NOTICE_HIDE);
             let _ = KillTimer(hwnd, TIMER_RESET_CONFIRM);
-            let font =
-                SETTINGS_WIN.with(|slot| slot.borrow_mut().take().map(|st| st.inline_edit_font));
-            if let Some(f) = font {
+            let handles = SETTINGS_WIN.with(|slot| {
+                slot.borrow_mut()
+                    .take()
+                    .map(|st| (st.inline_edit_font, st.edit_bg_brush))
+            });
+            if let Some((f, b)) = handles {
                 let _ = DeleteObject(f);
+                if !b.is_invalid() {
+                    let _ = DeleteObject(b);
+                }
             }
             crate::memory::reclaim_after_transient_close();
             LRESULT(0)
@@ -2033,6 +2153,34 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
 
 fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) {
     match dd_id {
+        DropdownId::MaterialKind => {
+            if let Some(&(k, _)) = MATERIAL_KIND_OPTIONS.get(idx) {
+                st.config.material_kind = k.to_string();
+                sync_settings_material(st);
+                persist_config(st, "窗口材质已实时更新", false);
+            }
+        }
+        DropdownId::ThemeMode => {
+            if let Some(&(k, _)) = THEME_MODE_OPTIONS.get(idx) {
+                st.config.theme_mode = k.to_string();
+                sync_settings_material(st);
+                persist_config(st, "深浅外观已实时更新", false);
+            }
+        }
+        DropdownId::MaterialBlur => {
+            if let Some(&(v, _)) = MATERIAL_BLUR_OPTIONS.get(idx) {
+                st.config.material_blur = v;
+                sync_settings_material(st);
+                persist_config(st, "毛玻璃模糊半径已实时更新", false);
+            }
+        }
+        DropdownId::MaterialOpacity => {
+            if let Some(&(v, _)) = MATERIAL_OPACITY_OPTIONS.get(idx) {
+                st.config.material_opacity = v;
+                sync_settings_material(st);
+                persist_config(st, "蒙版浓度已实时更新", false);
+            }
+        }
         DropdownId::FloatingDockLayout => {
             if let Some(&(k, _)) = FLOATING_DOCK_LAYOUT_OPTIONS.get(idx) {
                 st.config.floating_dock_layout = k.to_string();
@@ -2223,6 +2371,7 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
                         Ok(content) => {
                             st.config = AppConfig::from_toml_str(&content);
                             st.ai_test_status = None;
+                            sync_settings_material(st);
                             persist_config(st, "配置文件已导入并生效", true);
                         }
                         Err(err) => {
@@ -2337,6 +2486,7 @@ fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
                 }
                 Ok(DataDirSwitchOutcome::Migrated(loaded)) => {
                     st.config = loaded;
+                    sync_settings_material(st);
                     let (active, warn_msg) = (st.on_saved)(st.config.clone());
                     st.active_hotkeys = active;
                     if let Some(w) = warn_msg {
@@ -2352,6 +2502,7 @@ fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
                 }
                 Ok(DataDirSwitchOutcome::SwitchedExisting(loaded)) => {
                     st.config = loaded;
+                    sync_settings_material(st);
                     let (active, warn_msg) = (st.on_saved)(st.config.clone());
                     st.active_hotkeys = active;
                     if let Some(w) = warn_msg {

@@ -3,6 +3,7 @@ pub mod dpi;
 pub mod error;
 pub mod hotkey;
 pub mod instance;
+pub mod material;
 pub mod memory;
 pub mod monitor;
 pub mod save;
@@ -22,6 +23,12 @@ pub use hotkey::{
     HOTKEY_TOGGLE_PINS_ID, MAX_EXTRA_CAPTURE_HOTKEYS,
 };
 pub use instance::SingleInstance;
+pub use material::{
+    find_backdrop_host_hwnd, is_system_dark_mode, material_abi_version, material_last_error,
+    query_material_capabilities, BlendPolicy, DkmControlShapeV1, GlassFlags, GlassParams,
+    MaterialBackend, MaterialCapabilities, MaterialFallbackReason, MaterialKind, MaterialResult,
+    MaterialSession, SurfaceRole,
+};
 pub use memory::trim_working_set;
 pub use monitor::enumerate_monitors;
 pub use save::{

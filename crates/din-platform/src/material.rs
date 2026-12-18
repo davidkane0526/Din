@@ -1,0 +1,697 @@
+//! 原生 `DKMaterial` 背景材质引擎 FFI 绑定与 RAII 会话封装。
+//!
+//! 直接静态链接 `third_party/DKMaterial`（无任何外部 DLL 依赖），提供：
+//! - 窗口材质生命周期管理（[`MaterialSession`]，析构自动 `dkm_detach`）；
+//! - 材质模式、后端状态、降级原因与参数构建的安全 Rust 抽象；
+//! - 系统深浅色偏好探测（`AppsUseLightTheme`）与伴生毛玻璃宿主 HWND 探测。
+
+use std::mem::size_of;
+
+use windows::core::w;
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetWindow, GetWindowThreadProcessId, GW_HWNDNEXT,
+};
+
+const DKM_ABI_VERSION_1: u32 = 1;
+const BACKDROP_HOST_CLASS: &str = "DKMaterial.BackdropHost";
+
+/// 材质模式枚举（与 `DKMaterial/include/DKMaterial/MaterialABI.h` 保持严格一致）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum MaterialKind {
+    Solid = 0,
+    Mica = 1,
+    MicaAlt = 2,
+    DesktopAcrylic = 3,
+    Aero = 4,
+    LiquidGlass = 6,
+    AlphaTransparency = 7,
+    PersistentAcrylic = 8,
+}
+
+impl MaterialKind {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "solid" => Self::Solid,
+            "mica" => Self::Mica,
+            "mica_alt" => Self::MicaAlt,
+            "aero" => Self::Aero,
+            "liquid_glass" => Self::LiquidGlass,
+            "alpha" => Self::AlphaTransparency,
+            "persistent_acrylic" => Self::PersistentAcrylic,
+            _ => Self::DesktopAcrylic,
+        }
+    }
+
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Mica => "mica",
+            Self::MicaAlt => "mica_alt",
+            Self::DesktopAcrylic => "desktop_acrylic",
+            Self::Aero => "aero",
+            Self::LiquidGlass => "liquid_glass",
+            Self::AlphaTransparency => "alpha",
+            Self::PersistentAcrylic => "persistent_acrylic",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "纯色（关闭材质）",
+            Self::Mica => "Mica 云母",
+            Self::MicaAlt => "Mica Alt（深层云母）",
+            Self::DesktopAcrylic => "桌面亚克力（推荐）",
+            Self::Aero => "Aero 毛玻璃",
+            Self::LiquidGlass => "光学液态玻璃",
+            Self::AlphaTransparency => "透明混合",
+            Self::PersistentAcrylic => "持久亚克力",
+        }
+    }
+
+    pub const fn to_abi(self) -> u32 {
+        self as u32
+    }
+
+    pub const fn from_abi(v: u32) -> Self {
+        match v {
+            0 => Self::Solid,
+            1 => Self::Mica,
+            2 => Self::MicaAlt,
+            3 => Self::DesktopAcrylic,
+            4 => Self::Aero,
+            6 => Self::LiquidGlass,
+            7 => Self::AlphaTransparency,
+            8 => Self::PersistentAcrylic,
+            _ => Self::Solid,
+        }
+    }
+
+    #[inline]
+    pub const fn is_enabled(self) -> bool {
+        !matches!(self, Self::Solid)
+    }
+
+    #[inline]
+    pub const fn uses_companion_host(self) -> bool {
+        matches!(
+            self,
+            Self::DesktopAcrylic | Self::LiquidGlass | Self::PersistentAcrylic
+        )
+    }
+}
+
+/// 实际激活的渲染后端。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum MaterialBackend {
+    Solid = 0,
+    DwmSystem = 1,
+    CompositionGlass = 2,
+    OpticalGlass = 3,
+    AlphaSurface = 4,
+    LegacyAccent = 5,
+    LegacyAppSdk = 6,
+}
+
+impl MaterialBackend {
+    pub const fn from_abi(v: u32) -> Self {
+        match v {
+            1 => Self::DwmSystem,
+            2 => Self::CompositionGlass,
+            3 => Self::OpticalGlass,
+            4 => Self::AlphaSurface,
+            5 => Self::LegacyAccent,
+            6 => Self::LegacyAppSdk,
+            _ => Self::Solid,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "纯色",
+            Self::DwmSystem => "DWM 系统材质",
+            Self::CompositionGlass => "Composition 合成玻璃",
+            Self::OpticalGlass => "Optical 光学玻璃",
+            Self::AlphaSurface => "透明表面",
+            Self::LegacyAccent => "Legacy Accent",
+            Self::LegacyAppSdk => "AppSDK 兼容层",
+        }
+    }
+}
+
+/// 宿主窗口语义角色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum SurfaceRole {
+    MainPanel = 0,
+    Menu = 1,
+    Dialog = 2,
+    Tooltip = 3,
+    Preview = 4,
+    Other = 5,
+}
+
+/// 背景色与宿主前景混合策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum BlendPolicy {
+    MultiLayerHost = 0,
+    SingleLayerHost = 1,
+    CalibratedSystemAcrylic = 2,
+}
+
+/// 材质降级原因码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum MaterialFallbackReason {
+    None = 0,
+    InvalidWindow = 1,
+    MaterialDisabled = 2,
+    UnsupportedMode = 3,
+    PolicyDisallowed = 4,
+    OsUnsupported = 5,
+    DwmFailed = 6,
+    AccentFailed = 7,
+    CompositionFailed = 8,
+}
+
+impl MaterialFallbackReason {
+    pub const fn from_abi(v: u32) -> Self {
+        match v {
+            1 => Self::InvalidWindow,
+            2 => Self::MaterialDisabled,
+            3 => Self::UnsupportedMode,
+            4 => Self::PolicyDisallowed,
+            5 => Self::OsUnsupported,
+            6 => Self::DwmFailed,
+            7 => Self::AccentFailed,
+            8 => Self::CompositionFailed,
+            _ => Self::None,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "正常",
+            Self::InvalidWindow => "窗口句柄无效",
+            Self::MaterialDisabled => "材质已禁用",
+            Self::UnsupportedMode => "不支持的模式",
+            Self::PolicyDisallowed => "系统策略关闭透明效果",
+            Self::OsUnsupported => "当前系统版本不支持，已降级",
+            Self::DwmFailed => "DWM 设置失败，已降级",
+            Self::AccentFailed => "Accent 接口失败",
+            Self::CompositionFailed => "Composition 初始化失败",
+        }
+    }
+}
+
+/// `DkmGlassFlags` 标志位常量。
+pub struct GlassFlags;
+
+impl GlassFlags {
+    pub const NONE: u32 = 0;
+    pub const DARK: u32 = 1 << 0;
+    pub const PERSISTENT: u32 = 1 << 1;
+    pub const DISABLE_DWM_CHROME: u32 = 1 << 2;
+    pub const NO_PANEL_RIM_OVERRIDE: u32 = 1 << 3;
+    pub const DISABLE_OWNER_CHROME: u32 = 1 << 4;
+    pub const INITIALLY_VISIBLE: u32 = 1 << 5;
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct DkmGlassParamsV1 {
+    pub struct_size: u32,
+    pub abi_version: u32,
+    pub rgb: u32,
+    pub blur: f32,
+    pub tint: f32,
+    pub overlay: f32,
+    pub saturation: f32,
+    pub brightness: f32,
+    pub system_luminosity: f32,
+    pub corner_radius_dip: f32,
+    pub shadow_strength: f32,
+    pub flags: u32,
+    pub blend_policy: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct DkmControlShapeV1 {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    pub radius: f32,
+    pub color_ref: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DkmMaterialResult {
+    pub requested: u32,
+    pub actual: u32,
+    pub fallback_reason: u32,
+    pub hresult: i32,
+    pub state: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DkmCapabilitiesV1 {
+    pub struct_size: u32,
+    pub abi_version: u32,
+    pub os_major: u32,
+    pub os_minor: u32,
+    pub os_build: u32,
+    pub dwm_composition_enabled: u8,
+    pub transparency_enabled: u8,
+    pub high_contrast_enabled: u8,
+    pub screen_reader_active: u8,
+    pub remote_session: u8,
+    pub system_backdrop_supported: u8,
+    pub backdrop_allowed: u8,
+    pub reserved: u8,
+}
+
+#[cfg(target_os = "windows")]
+extern "system" {
+    fn dkm_abi_version() -> u32;
+    fn dkm_query_capabilities_v1(out_caps: *mut DkmCapabilitiesV1) -> i32;
+    fn dkm_attach_v1(
+        hwnd: usize,
+        role: u32,
+        kind: u32,
+        params: *const DkmGlassParamsV1,
+    ) -> i32;
+    fn dkm_update_v1(hwnd: usize, params: *const DkmGlassParamsV1) -> i32;
+    fn dkm_set_visible(hwnd: usize, visible: i32) -> i32;
+    fn dkm_set_opacity(hwnd: usize, opacity: f32) -> i32;
+    fn dkm_set_bubble_beak(hwnd: usize, beak_height_dip: f32, direction: i32) -> i32;
+    fn dkm_resize(hwnd: usize, width_px: u32, height_px: u32, dpi: f32) -> i32;
+    fn dkm_sync(hwnd: usize) -> i32;
+    fn dkm_paint_control_v1(
+        hwnd: usize,
+        child_hwnd: usize,
+        shapes: *const DkmControlShapeV1,
+        count: usize,
+    ) -> i32;
+    fn dkm_remove_control(hwnd: usize, child_hwnd: usize) -> i32;
+    fn dkm_detach(hwnd: usize);
+    fn dkm_query_result_v1(hwnd: usize, out_result: *mut DkmMaterialResult) -> i32;
+    fn dkm_last_error() -> i32;
+}
+
+/// 材质外观参数配置。
+#[derive(Debug, Clone, Copy)]
+pub struct GlassParams {
+    pub rgb: u32,
+    pub blur: f32,
+    pub tint: f32,
+    pub overlay: f32,
+    pub saturation: f32,
+    pub brightness: f32,
+    pub system_luminosity: f32,
+    pub corner_radius_dip: f32,
+    pub shadow_strength: f32,
+    pub flags: u32,
+    pub blend_policy: BlendPolicy,
+}
+
+impl Default for GlassParams {
+    fn default() -> Self {
+        Self {
+            rgb: 0x00F4_F7FA,
+            blur: 28.0,
+            tint: 14.0,
+            overlay: 24.0,
+            saturation: 115.0,
+            brightness: 100.0,
+            system_luminosity: 70.0,
+            corner_radius_dip: 8.0,
+            shadow_strength: 0.0,
+            flags: GlassFlags::NONE,
+            blend_policy: BlendPolicy::MultiLayerHost,
+        }
+    }
+}
+
+impl GlassParams {
+    pub fn to_abi(&self) -> DkmGlassParamsV1 {
+        DkmGlassParamsV1 {
+            struct_size: size_of::<DkmGlassParamsV1>() as u32,
+            abi_version: DKM_ABI_VERSION_1,
+            rgb: self.rgb & 0x00FF_FFFF,
+            blur: self.blur.clamp(0.0, 100.0),
+            tint: self.tint.clamp(0.0, 100.0),
+            overlay: self.overlay.clamp(0.0, 100.0),
+            saturation: self.saturation.clamp(0.0, 200.0),
+            brightness: self.brightness.clamp(0.0, 200.0),
+            system_luminosity: self.system_luminosity.clamp(0.0, 100.0),
+            corner_radius_dip: self.corner_radius_dip.max(0.0),
+            shadow_strength: self.shadow_strength.clamp(0.0, 100.0),
+            flags: self.flags,
+            blend_policy: self.blend_policy as u32,
+        }
+    }
+}
+
+/// 系统材质能力快照。
+#[derive(Debug, Clone, Copy)]
+pub struct MaterialCapabilities {
+    pub os_major: u32,
+    pub os_minor: u32,
+    pub os_build: u32,
+    pub dwm_composition_enabled: bool,
+    pub transparency_enabled: bool,
+    pub high_contrast_enabled: bool,
+    pub screen_reader_active: bool,
+    pub remote_session: bool,
+    pub system_backdrop_supported: bool,
+    pub backdrop_allowed: bool,
+}
+
+/// 窗口材质绑定后的实际运行结果。
+#[derive(Debug, Clone, Copy)]
+pub struct MaterialResult {
+    pub requested: MaterialKind,
+    pub actual: MaterialBackend,
+    pub fallback_reason: MaterialFallbackReason,
+    pub hresult: i32,
+    pub state: u32,
+}
+
+impl MaterialResult {
+    #[inline]
+    pub const fn is_active(&self) -> bool {
+        self.state != 0 && !matches!(self.actual, MaterialBackend::Solid)
+    }
+}
+
+/// 查询当前系统的 `DKMaterial` 能力快照。
+pub fn query_material_capabilities() -> Option<MaterialCapabilities> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut raw = DkmCapabilitiesV1 {
+            struct_size: size_of::<DkmCapabilitiesV1>() as u32,
+            abi_version: DKM_ABI_VERSION_1,
+            ..Default::default()
+        };
+        let hr = unsafe { dkm_query_capabilities_v1(&mut raw) };
+        if hr < 0 {
+            return None;
+        }
+        Some(MaterialCapabilities {
+            os_major: raw.os_major,
+            os_minor: raw.os_minor,
+            os_build: raw.os_build,
+            dwm_composition_enabled: raw.dwm_composition_enabled != 0,
+            transparency_enabled: raw.transparency_enabled != 0,
+            high_contrast_enabled: raw.high_contrast_enabled != 0,
+            screen_reader_active: raw.screen_reader_active != 0,
+            remote_session: raw.remote_session != 0,
+            system_backdrop_supported: raw.system_backdrop_supported != 0,
+            backdrop_allowed: raw.backdrop_allowed != 0,
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// 查询 `DKMaterial` ABI 版本号。
+pub fn material_abi_version() -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        unsafe { dkm_abi_version() }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        DKM_ABI_VERSION_1
+    }
+}
+
+/// 获取最近一次 `DKMaterial` 失败 `HRESULT`。
+pub fn material_last_error() -> i32 {
+    #[cfg(target_os = "windows")]
+    {
+        unsafe { dkm_last_error() }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        0
+    }
+}
+
+/// 绑定单个 `HWND` 的 RAII 材质会话，析构时自动 `dkm_detach`。
+#[derive(Debug, Default)]
+pub struct MaterialSession {
+    hwnd: usize,
+}
+
+impl MaterialSession {
+    pub const fn new() -> Self {
+        Self { hwnd: 0 }
+    }
+
+    #[inline]
+    pub const fn is_attached(&self) -> bool {
+        self.hwnd != 0
+    }
+
+    pub fn attach(
+        &mut self,
+        hwnd: HWND,
+        role: SurfaceRole,
+        kind: MaterialKind,
+        params: &GlassParams,
+    ) -> Result<(), i32> {
+        let target = hwnd.0 as usize;
+        if target == 0 {
+            return Err(-2147024809); // E_INVALIDARG
+        }
+        if self.hwnd != 0 && self.hwnd != target {
+            self.detach();
+        }
+        let abi = params.to_abi();
+        let hr = unsafe { dkm_attach_v1(target, role as u32, kind.to_abi(), &abi) };
+        if hr >= 0 {
+            self.hwnd = target;
+            Ok(())
+        } else {
+            self.hwnd = 0;
+            Err(hr)
+        }
+    }
+
+    pub fn update(&self, params: &GlassParams) -> Result<(), i32> {
+        if self.hwnd == 0 {
+            return Err(-2147024890); // E_HANDLE
+        }
+        let abi = params.to_abi();
+        let hr = unsafe { dkm_update_v1(self.hwnd, &abi) };
+        if hr >= 0 {
+            Ok(())
+        } else {
+            Err(hr)
+        }
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        if self.hwnd != 0 {
+            unsafe {
+                let _ = dkm_set_visible(self.hwnd, i32::from(visible));
+            }
+        }
+    }
+
+    pub fn set_opacity(&self, opacity: f32) {
+        if self.hwnd != 0 {
+            unsafe {
+                let _ = dkm_set_opacity(self.hwnd, opacity.clamp(0.0, 1.0));
+            }
+        }
+    }
+
+    pub fn set_bubble_beak(&self, beak_height_dip: f32, direction: i32) {
+        if self.hwnd != 0 {
+            unsafe {
+                let _ = dkm_set_bubble_beak(self.hwnd, beak_height_dip, direction);
+            }
+        }
+    }
+
+    pub fn resize(&self, width_px: u32, height_px: u32, dpi: f32) {
+        if self.hwnd != 0 && width_px > 0 && height_px > 0 {
+            unsafe {
+                let _ = dkm_resize(self.hwnd, width_px, height_px, dpi);
+            }
+        }
+    }
+
+    pub fn sync(&self) {
+        if self.hwnd != 0 {
+            unsafe {
+                let _ = dkm_sync(self.hwnd);
+            }
+        }
+    }
+
+    pub fn paint_control(&self, child_hwnd: HWND, shapes: &[DkmControlShapeV1]) -> bool {
+        if self.hwnd == 0 || child_hwnd.0.is_null() || shapes.is_empty() {
+            return false;
+        }
+        let hr = unsafe {
+            dkm_paint_control_v1(
+                self.hwnd,
+                child_hwnd.0 as usize,
+                shapes.as_ptr(),
+                shapes.len(),
+            )
+        };
+        hr >= 0
+    }
+
+    pub fn remove_control(&self, child_hwnd: HWND) {
+        if self.hwnd != 0 && !child_hwnd.0.is_null() {
+            unsafe {
+                let _ = dkm_remove_control(self.hwnd, child_hwnd.0 as usize);
+            }
+        }
+    }
+
+    pub fn query_result(&self) -> Option<MaterialResult> {
+        if self.hwnd == 0 {
+            return None;
+        }
+        let mut raw = DkmMaterialResult::default();
+        let hr = unsafe { dkm_query_result_v1(self.hwnd, &mut raw) };
+        if hr < 0 {
+            return None;
+        }
+        Some(MaterialResult {
+            requested: MaterialKind::from_abi(raw.requested),
+            actual: MaterialBackend::from_abi(raw.actual),
+            fallback_reason: MaterialFallbackReason::from_abi(raw.fallback_reason),
+            hresult: raw.hresult,
+            state: raw.state,
+        })
+    }
+
+    pub fn detach(&mut self) {
+        if self.hwnd != 0 {
+            let target = self.hwnd;
+            self.hwnd = 0;
+            unsafe {
+                dkm_detach(target);
+            }
+        }
+    }
+}
+
+impl Drop for MaterialSession {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
+/// 查找紧邻在宿主窗口 Z 轴下方的 `DKMaterial.BackdropHost` 伴生窗口句柄。
+///
+/// 供需要屏蔽屏幕捕获的悬浮窗（如屏幕画笔工具坞、长截图栏、按键气泡）将伴生毛玻璃底板
+/// 一并标记 `WDA_EXCLUDEFROMCAPTURE`，避免截屏/录屏时残余模糊底影。
+pub fn find_backdrop_host_hwnd(owner_hwnd: HWND) -> Option<HWND> {
+    if owner_hwnd.0.is_null() {
+        return None;
+    }
+    unsafe {
+        let my_pid = GetCurrentProcessId();
+        let mut cur = owner_hwnd;
+        let mut class_buf = [0u16; 64];
+        for _ in 0..4 {
+            let Ok(next) = GetWindow(cur, GW_HWNDNEXT) else {
+                break;
+            };
+            if next.0.is_null() {
+                break;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(next, Some(&mut pid));
+            if pid == my_pid {
+                let len = GetClassNameW(next, &mut class_buf) as usize;
+                if len > 0 {
+                    let cls = String::from_utf16_lossy(&class_buf[..len]);
+                    if cls == BACKDROP_HOST_CLASS {
+                        return Some(next);
+                    }
+                }
+            }
+            cur = next;
+        }
+    }
+    None
+}
+
+/// 读取当前 Windows 用户应用深色主题设置（`AppsUseLightTheme == 0` 视为深色模式）。
+pub fn is_system_dark_mode() -> bool {
+    unsafe {
+        let mut val: u32 = 1;
+        let mut size = size_of::<u32>() as u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut val as *mut u32).cast()),
+            Some(&mut size),
+        );
+        status == ERROR_SUCCESS && val == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abi_struct_layouts_match_c_header() {
+        assert_eq!(size_of::<DkmGlassParamsV1>(), 52);
+        assert_eq!(size_of::<DkmControlShapeV1>(), 24);
+        assert_eq!(size_of::<DkmMaterialResult>(), 20);
+        assert_eq!(size_of::<DkmCapabilitiesV1>(), 28);
+
+        let sample = GlassParams::default().to_abi();
+        let base = std::ptr::addr_of!(sample) as usize;
+        let policy_off = std::ptr::addr_of!(sample.blend_policy) as usize - base;
+        assert_eq!(policy_off, 48);
+    }
+
+    #[test]
+    fn material_kind_keys_and_abi_round_trip() {
+        for kind in [
+            MaterialKind::Solid,
+            MaterialKind::Mica,
+            MaterialKind::MicaAlt,
+            MaterialKind::DesktopAcrylic,
+            MaterialKind::Aero,
+            MaterialKind::LiquidGlass,
+            MaterialKind::AlphaTransparency,
+            MaterialKind::PersistentAcrylic,
+        ] {
+            assert_eq!(MaterialKind::from_key(kind.as_key()), kind);
+            assert_eq!(MaterialKind::from_abi(kind.to_abi()), kind);
+        }
+        assert_eq!(MaterialKind::from_key("unknown"), MaterialKind::DesktopAcrylic);
+    }
+
+    #[test]
+    fn abi_version_matches_expected() {
+        assert_eq!(material_abi_version(), DKM_ABI_VERSION_1);
+    }
+}

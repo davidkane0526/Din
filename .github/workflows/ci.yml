@@ -25,6 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          submodules: recursive
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -54,11 +55,32 @@ jobs:
           $hash = (Get-FileHash -LiteralPath dist/din.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  din.exe" | Set-Content -LiteralPath dist/din.exe.sha256 -Encoding ascii
 
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $hasIscc = (Get-Command iscc -ErrorAction SilentlyContinue) `
+            -or (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") `
+            -or (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe")
+          if (-not $hasIscc) {
+            choco install innosetup -y --no-progress
+          }
+          $ver = ""
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          }
+          ./scripts/build_installer.ps1 -Version $ver -ExePath dist/din.exe -OutDir dist
+
       - name: Upload portable artifact
         uses: actions/upload-artifact@v4
         with:
           name: din.exe
           path: dist/din.exe*
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: din-installer
+          path: dist/Din-Setup-*.exe*
 
       - name: Extract Release Notes from CHANGELOG
         if: startsWith(github.ref, 'refs/tags/v')
@@ -95,6 +117,8 @@ jobs:
           files: |
             dist/din.exe
             dist/din.exe.sha256
+            dist/Din-Setup-*.exe
+            dist/Din-Setup-*.exe.sha256
 
       - name: Sync Git branch/tag to CNB
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
@@ -123,4 +147,9 @@ jobs:
         shell: pwsh
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-        run: ./scripts/publish_cnb_release.ps1 -Tag $env:GITHUB_REF_NAME -AssetPath dist/din.exe
+        run: |
+          ./scripts/publish_cnb_release.ps1 -Tag $env:GITHUB_REF_NAME -AssetPath dist/din.exe
+          $setup = Get-ChildItem dist/Din-Setup-*.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($setup) {
+            ./scripts/publish_cnb_release.ps1 -Tag $env:GITHUB_REF_NAME -AssetPath $setup.FullName
+          }

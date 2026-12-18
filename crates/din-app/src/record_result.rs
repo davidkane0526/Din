@@ -13,6 +13,7 @@ use std::process::Command;
 use std::sync::Once;
 
 use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_platform::SurfaceRole;
 use windows::core::w;
 use windows::Win32::Foundation::{
     COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -37,12 +38,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_window_app_icon, blit_surface_with_texts, mouse_point, track_mouse_leave,
-    window_scale_factor, CursorKind, WM_MOUSELEAVE,
+    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, mouse_point,
+    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
 };
+use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
 use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::{ACCENT, TEXT_MUTED, TOOLBAR_BG, TOOLBAR_BORDER, TOOLBAR_HOVER, WHITE};
+use crate::theme::{ACCENT, WHITE};
 
 const CARD_CLASS: windows::core::PCWSTR = w!("Din.RecordResultWindow");
 static REGISTER_CARD: Once = Once::new();
@@ -74,6 +76,7 @@ enum CardAction {
 
 struct CardState {
     hwnd: HWND,
+    material: WindowMaterial,
     width: i32,
     height: i32,
     scale: f32,
@@ -90,6 +93,23 @@ struct CardState {
 
 thread_local! {
     static ACTIVE_CARD: RefCell<Option<CardState>> = const { RefCell::new(None) };
+}
+
+/// 当全局材质或深浅主题变更时，若录屏结果窗已打开则同步刷新背景材质并重绘。
+pub fn refresh_material_if_open() {
+    let hwnd_opt = ACTIVE_CARD.with(|slot| {
+        let Ok(mut guard) = slot.try_borrow_mut() else {
+            return None;
+        };
+        let st = guard.as_mut()?;
+        st.material.refresh();
+        Some(st.hwnd)
+    });
+    if let Some(hwnd) = hwnd_opt {
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
 }
 
 fn scaled(v: f32, scale: f32) -> i32 {
@@ -234,8 +254,10 @@ pub fn show(result: RecordResult) {
         meta.push_str(&format!(" · 丢 {} 帧", result.dropped));
     }
 
+    let material = WindowMaterial::new_panel(hwnd, SurfaceRole::MainPanel);
     let state = CardState {
         hwnd,
+        material,
         width,
         height,
         scale,
@@ -255,6 +277,13 @@ pub fn show(result: RecordResult) {
         apply_window_app_icon(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
+    }
+    ACTIVE_CARD.with(|slot| {
+        if let Some(st) = slot.borrow_mut().as_mut() {
+            st.material.refresh();
+        }
+    });
+    unsafe {
         let _ = InvalidateRect(hwnd, None, false);
     }
 }
@@ -465,6 +494,8 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
     let w = st.width;
     let bar_h = scaled(BAR_H, st.scale);
     let s = st.scale;
+    let translucent = st.material.is_translucent();
+    let palette = active_palette(translucent);
 
     if st.bar_bgra.len() < (w as usize) * (bar_h as usize) * 4 {
         st.bar_bgra = vec![0u8; (w as usize) * (bar_h as usize) * 4];
@@ -475,9 +506,15 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
     let reveal = reveal_rect(st);
 
     {
-        let mut surface = Surface::new(w as usize, bar_h as usize, &mut st.bar_bgra);
-        surface.fill_rect(0, 0, w, bar_h, TOOLBAR_BG);
-        surface.fill_rect(0, 0, w, (1.0 * s).max(1.0) as i32, TOOLBAR_BORDER);
+        let mut surface = if translucent {
+            let mut surf = Surface::new_premultiplied(w as usize, bar_h as usize, &mut st.bar_bgra);
+            surf.clear_transparent();
+            surf
+        } else {
+            Surface::new(w as usize, bar_h as usize, &mut st.bar_bgra)
+        };
+        surface.replace_rect(0, 0, w, bar_h, palette.header_bg);
+        surface.fill_rect(0, 0, w, (1.0 * s).max(1.0) as i32, palette.border);
 
         // 播放圆钮（点击后交给系统播放器）
         let cx = play.x as f32 + play.width as f32 * 0.5;
@@ -511,9 +548,11 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
         }
 
         if st.hovered == Some(CardAction::Reveal) {
-            surface.fill_rounded_rect(reveal, 7.0 * s, TOOLBAR_HOVER);
+            surface.fill_rounded_rect(reveal, 7.0 * s, palette.hover);
+        } else {
+            surface.fill_rounded_rect(reveal, 7.0 * s, palette.card_bg);
         }
-        surface.stroke_rounded_rect(reveal, 7.0 * s, (1.0 * s).max(1.0), TOOLBAR_BORDER);
+        surface.stroke_rounded_rect(reveal, 7.0 * s, (1.0 * s).max(1.0), palette.control_border);
         surface.fill_rounded_rect(copy, 7.0 * s, ACCENT);
         let _ = bar_rect(st);
     }
@@ -533,7 +572,7 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
             text: meta,
             style: TextStyle::UiCaption,
             align: TextAlign::LeftEllipsis,
-            color: TEXT_MUTED,
+            color: palette.text_muted,
         },
         TextRun {
             x: reveal.x,
@@ -543,7 +582,7 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
             text: "打开文件夹".into(),
             style: TextStyle::UiSemibold,
             align: TextAlign::Center,
-            color: TEXT_MUTED,
+            color: palette.text_primary,
         },
         TextRun {
             x: copy.x,
@@ -560,7 +599,7 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
     unsafe {
         let saved = SaveDC(hdc);
         let _ = SetViewportOrgEx(hdc, 0, bar_top(st), None);
-        blit_surface_with_texts(hdc, w, bar_h, &st.bar_bgra, &st.fonts, &texts);
+        blit_surface_with_texts_mode(hdc, w, bar_h, &st.bar_bgra, &st.fonts, &texts, translucent);
         let _ = RestoreDC(hdc, saved);
     }
 }
@@ -595,6 +634,8 @@ unsafe extern "system" fn card_wnd_proc(
                     if let Some(st) = slot.as_mut() {
                         st.width = w;
                         st.height = h;
+                        st.material
+                            .on_resize(w as u32, h as u32, 96.0 * st.scale);
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 });

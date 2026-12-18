@@ -146,6 +146,14 @@ pub struct AppConfig {
     pub record_format: String,
     /// 上次录屏选择的帧率（15 / 24 / 30 / 60）。
     pub record_fps: u32,
+    /// 窗口与浮层背景材质模式（`desktop_acrylic` / `mica` / `mica_alt` / `persistent_acrylic` / `liquid_glass` / `aero` / `alpha` / `solid`）。
+    pub material_kind: String,
+    /// 界面主题深浅模式（`light` / `dark` / `system`）。
+    pub theme_mode: String,
+    /// 背景材质模糊半径（0..=100）。
+    pub material_blur: u32,
+    /// 前景蒙版不透明度百分比（15..=95）。
+    pub material_opacity: u32,
 }
 
 impl Default for AppConfig {
@@ -160,6 +168,10 @@ impl Default for AppConfig {
             pin_default_topmost: true,
             record_format: "mp4".into(),
             record_fps: 30,
+            material_kind: "desktop_acrylic".into(),
+            theme_mode: "light".into(),
+            material_blur: 28,
+            material_opacity: 68,
             ocr_engine: "local".into(),
             ocr_fallback_windows: true,
             local_ocr_bridge: String::new(),
@@ -480,6 +492,16 @@ impl AppConfig {
         ));
         out.push_str(&format!("record_fps = {}\n", self.record_fps));
         out.push_str(&format!(
+            "material_kind = \"{}\"\n",
+            escape_toml(&self.material_kind)
+        ));
+        out.push_str(&format!(
+            "theme_mode = \"{}\"\n",
+            escape_toml(&self.theme_mode)
+        ));
+        out.push_str(&format!("material_blur = {}\n", self.material_blur));
+        out.push_str(&format!("material_opacity = {}\n", self.material_opacity));
+        out.push_str(&format!(
             "hotkey_capture = \"{}\"\n",
             escape_toml(&self.hotkey_capture)
         ));
@@ -660,6 +682,38 @@ impl AppConfig {
                         if matches!(n, 15 | 24 | 30 | 60) {
                             cfg.record_fps = n;
                         }
+                    }
+                }
+                "material_kind" => {
+                    let s = unescape_toml(val);
+                    if matches!(
+                        s.as_str(),
+                        "solid"
+                            | "mica"
+                            | "mica_alt"
+                            | "desktop_acrylic"
+                            | "persistent_acrylic"
+                            | "liquid_glass"
+                            | "aero"
+                            | "alpha"
+                    ) {
+                        cfg.material_kind = s;
+                    }
+                }
+                "theme_mode" => {
+                    let s = unescape_toml(val);
+                    if matches!(s.as_str(), "light" | "dark" | "system") {
+                        cfg.theme_mode = s;
+                    }
+                }
+                "material_blur" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_blur = n.clamp(0, 100);
+                    }
+                }
+                "material_opacity" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_opacity = n.clamp(15, 95);
                     }
                 }
                 "save_dir" => cfg.save_dir = unescape_toml(val),
@@ -1348,6 +1402,10 @@ mod tests {
             pin_default_topmost: false,
             record_format: "gif".into(),
             record_fps: 15,
+            material_kind: "persistent_acrylic".into(),
+            theme_mode: "dark".into(),
+            material_blur: 48,
+            material_opacity: 55,
             ocr_engine: "ai".into(),
             ocr_fallback_windows: false,
             local_ocr_bridge: r"C:\Tools\ocr_bridge.exe".into(),
@@ -1493,5 +1551,22 @@ mod tests {
         assert!(!old_dir.exists());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn material_config_clamps_and_ignores_invalid_values() {
+        let def = AppConfig::default();
+        assert_eq!(def.material_kind, "desktop_acrylic");
+        assert_eq!(def.theme_mode, "light");
+        assert_eq!(def.material_blur, 28);
+        assert_eq!(def.material_opacity, 68);
+
+        let parsed = AppConfig::from_toml_str(
+            "material_kind = \"bogus\"\ntheme_mode = \"invalid\"\nmaterial_blur = 999\nmaterial_opacity = 5\n",
+        );
+        assert_eq!(parsed.material_kind, "desktop_acrylic");
+        assert_eq!(parsed.theme_mode, "light");
+        assert_eq!(parsed.material_blur, 100);
+        assert_eq!(parsed.material_opacity, 15);
     }
 }

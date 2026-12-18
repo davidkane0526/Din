@@ -3,11 +3,11 @@
 use din_core::{PhysicalPoint, PhysicalRect};
 use din_recorder::{AudioSource, RecordFormat};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::HDC;
 
 use crate::floating_ui::{
-    blit_surface_with_texts, draw_toolbar_button_bg, draw_toolbar_divider, draw_toolbar_shell,
-    render_popover_menu_layered, toolbar_icon_color, PopoverMenuSpec, PopoverPlacement,
+    draw_toolbar_button_bg_themed, draw_toolbar_divider_themed, draw_toolbar_shell_themed,
+    present_layered_premultiplied, render_popover_menu_layered, toolbar_icon_color_themed,
+    PopoverMenuSpec, PopoverPlacement,
 };
 use crate::icons::{
     draw_audio_icon, draw_keyboard_icon, draw_pause_toggle_icon, draw_record_toggle_icon,
@@ -16,7 +16,7 @@ use crate::icons::{
 use crate::render::{draw_toolbar_icon, Surface};
 use crate::session::ToolbarAction;
 use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::{ToolbarTheme, ACCENT, DANGER, DANGER_SOFT, TEXT_HINT, TOOLBAR_ICON};
+use crate::theme::{ToolbarTheme, UiPalette, ACCENT, DANGER};
 
 pub(super) const DELAY_PRESETS: [u32; 6] = [0, 1, 2, 3, 5, 10];
 pub(super) const DELAY_LABELS: [&str; 6] = ["无延迟", "-1s", "-2s", "-3s", "-5s", "-10s"];
@@ -253,12 +253,14 @@ pub(super) struct RecordBarRenderView {
     pub(super) active_popup: Option<RecordPopupKind>,
 }
 
-pub(super) fn render_record_bar(
+pub(super) fn present_record_bar(
+    bar_hwnd: HWND,
+    pos: Option<(i32, i32)>,
     layout: &RecordBarLayout,
     view: &RecordBarRenderView,
+    palette: &UiPalette,
     bar_bgra: &mut [u8],
     fonts: &FontSet,
-    hdc: HDC,
 ) {
     let m = layout.m;
     let w = layout.width;
@@ -267,9 +269,9 @@ pub(super) fn render_record_bar(
 
     let mut texts = Vec::with_capacity(4);
     {
-        let mut surface = Surface::new(w as usize, h as usize, bar_bgra);
-        draw_toolbar_shell(&mut surface, w, h, layout.grip_rect, m);
-        draw_toolbar_divider(&mut surface, layout.divider_x, h, s);
+        let mut surface = Surface::new_premultiplied(w as usize, h as usize, bar_bgra);
+        draw_toolbar_shell_themed(&mut surface, w, h, layout.grip_rect, m, palette);
+        draw_toolbar_divider_themed(&mut surface, layout.divider_x, h, s, palette);
 
         for btn in layout.buttons {
             let hovered = view.hovered == Some(btn.kind);
@@ -280,13 +282,14 @@ pub(super) fn render_record_bar(
             match btn.kind {
                 RecordBtn::TimerDelay => {
                     let popup_open = view.active_popup == Some(RecordPopupKind::Delay);
-                    draw_toolbar_button_bg(
+                    draw_toolbar_button_bg_themed(
                         &mut surface,
                         btn.rect,
                         popup_open,
                         hovered,
                         view.phase != RecordPhase::Idle,
                         m,
+                        palette,
                     );
                     let label = match view.phase {
                         RecordPhase::Countdown(sec) => format!("-{sec}s"),
@@ -304,7 +307,7 @@ pub(super) fn render_record_bar(
                     } else if popup_open {
                         ACCENT
                     } else {
-                        TOOLBAR_ICON
+                        palette.text_primary
                     };
                     texts.push(TextRun {
                         x: btn.rect.x,
@@ -319,21 +322,22 @@ pub(super) fn render_record_bar(
                 }
                 RecordBtn::Format => {
                     let popup_open = view.active_popup == Some(RecordPopupKind::Format);
-                    draw_toolbar_button_bg(
+                    draw_toolbar_button_bg_themed(
                         &mut surface,
                         btn.rect,
                         popup_open,
                         hovered,
                         view.phase != RecordPhase::Idle,
                         m,
+                        palette,
                     );
                     let fmt = RecordFormat::ALL[view.format_idx];
                     let color = if view.phase != RecordPhase::Idle {
-                        TEXT_HINT
+                        palette.text_hint
                     } else if popup_open {
                         ACCENT
                     } else {
-                        TOOLBAR_ICON
+                        palette.text_primary
                     };
                     texts.push(TextRun {
                         x: btn.rect.x,
@@ -348,13 +352,14 @@ pub(super) fn render_record_bar(
                 }
                 RecordBtn::Fps => {
                     let popup_open = view.active_popup == Some(RecordPopupKind::Fps);
-                    draw_toolbar_button_bg(
+                    draw_toolbar_button_bg_themed(
                         &mut surface,
                         btn.rect,
                         popup_open,
                         hovered,
                         view.phase != RecordPhase::Idle,
                         m,
+                        palette,
                     );
                     let fmt = RecordFormat::ALL[view.format_idx];
                     // GIF 实际按 15fps 采集，按钮显示真实值，避免和记住的 MP4 帧率混淆。
@@ -364,11 +369,11 @@ pub(super) fn render_record_bar(
                         FPS_PRESETS[view.fps_idx]
                     };
                     let color = if view.phase != RecordPhase::Idle {
-                        TEXT_HINT
+                        palette.text_hint
                     } else if popup_open {
                         ACCENT
                     } else {
-                        TOOLBAR_ICON
+                        palette.text_primary
                     };
                     texts.push(TextRun {
                         x: btn.rect.x,
@@ -387,30 +392,47 @@ pub(super) fn render_record_bar(
                     let audio = AudioSource::ALL[view.audio_idx];
                     let active = !disabled && audio != AudioSource::None;
                     let popup_open = view.active_popup == Some(RecordPopupKind::Audio);
-                    draw_toolbar_button_bg(
+                    draw_toolbar_button_bg_themed(
                         &mut surface,
                         btn.rect,
                         active || popup_open,
                         hovered,
                         disabled,
                         m,
+                        palette,
                     );
-                    let ic = toolbar_icon_color(active || popup_open, disabled);
+                    let ic = toolbar_icon_color_themed(active || popup_open, disabled, palette);
                     draw_audio_icon(&mut surface, bcx, bcy, is, active, ic);
                 }
                 RecordBtn::KeyMouseHud => {
                     let active = view.show_input_hud;
-                    draw_toolbar_button_bg(&mut surface, btn.rect, active, hovered, false, m);
-                    let ic = toolbar_icon_color(active, false);
+                    draw_toolbar_button_bg_themed(
+                        &mut surface,
+                        btn.rect,
+                        active,
+                        hovered,
+                        false,
+                        m,
+                        palette,
+                    );
+                    let ic = toolbar_icon_color_themed(active, false, palette);
                     draw_keyboard_icon(&mut surface, bcx, bcy, toolbar_icon_box_px(is), ic);
                 }
                 RecordBtn::RecordToggle => {
                     let is_active =
                         matches!(view.phase, RecordPhase::Recording | RecordPhase::Paused);
                     if is_active {
-                        surface.fill_rounded_rect(btn.rect, m.btn_radius, DANGER_SOFT);
+                        surface.fill_rounded_rect(btn.rect, m.btn_radius, palette.danger_soft);
                     } else {
-                        draw_toolbar_button_bg(&mut surface, btn.rect, false, hovered, false, m);
+                        draw_toolbar_button_bg_themed(
+                            &mut surface,
+                            btn.rect,
+                            false,
+                            hovered,
+                            false,
+                            m,
+                            palette,
+                        );
                     }
                     draw_record_toggle_icon(&mut surface, bcx, bcy, is, is_active, DANGER);
                 }
@@ -418,26 +440,42 @@ pub(super) fn render_record_bar(
                     let enabled =
                         matches!(view.phase, RecordPhase::Recording | RecordPhase::Paused);
                     let paused = view.phase == RecordPhase::Paused;
-                    draw_toolbar_button_bg(&mut surface, btn.rect, paused, hovered, !enabled, m);
-                    let icon_color = toolbar_icon_color(paused, !enabled);
+                    draw_toolbar_button_bg_themed(
+                        &mut surface,
+                        btn.rect,
+                        paused,
+                        hovered,
+                        !enabled,
+                        m,
+                        palette,
+                    );
+                    let icon_color = toolbar_icon_color_themed(paused, !enabled, palette);
                     draw_pause_toggle_icon(&mut surface, bcx, bcy, is, paused, icon_color);
                 }
                 RecordBtn::Cancel => {
-                    draw_toolbar_button_bg(&mut surface, btn.rect, false, hovered, false, m);
+                    draw_toolbar_button_bg_themed(
+                        &mut surface,
+                        btn.rect,
+                        false,
+                        hovered,
+                        false,
+                        m,
+                        palette,
+                    );
                     draw_toolbar_icon(
                         &mut surface,
                         ToolbarAction::Cancel,
                         bcx,
                         bcy,
                         is,
-                        TOOLBAR_ICON,
+                        palette.text_primary,
                     );
                 }
             }
         }
     }
 
-    blit_surface_with_texts(hdc, w, h, bar_bgra, fonts, &texts);
+    present_layered_premultiplied(bar_hwnd, pos, w, h, bar_bgra, fonts, &texts);
 }
 
 pub(super) fn render_record_popup(

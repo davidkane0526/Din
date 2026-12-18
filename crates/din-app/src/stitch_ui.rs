@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use din_capture::gdi::capture_gdi;
 use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
-use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError};
+use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError, SurfaceRole};
 use din_stitch::{ScrollStitcher, StitchDirection, StitchUpdate};
 use tracing::{error, info, warn};
 use windows::core::w;
@@ -33,26 +33,24 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_rounded_window_region, begin_window_drag, blit_surface_with_texts,
-    compute_floating_bar_pos, compute_popover_placement, draw_toolbar_button_bg,
-    draw_toolbar_divider, draw_toolbar_shell, exclude_window_from_capture, mouse_point,
-    render_popover_menu_layered, toolbar_icon_color, track_mouse_leave, window_scale_factor,
-    CursorKind, FloatingTooltip, GlobalEscGuard, HollowFrameWindow, PopoverMenuSpec,
-    PopoverPlacement, WM_MOUSELEAVE,
+    apply_cursor, begin_window_drag, blit_surface_with_texts, compute_floating_bar_pos,
+    compute_popover_placement, draw_toolbar_button_bg_themed, draw_toolbar_divider_themed,
+    draw_toolbar_shell_themed, exclude_window_from_capture, mouse_point,
+    present_layered_premultiplied, render_popover_menu_layered, toolbar_icon_color_themed,
+    track_mouse_leave, window_scale_factor, CursorKind, FloatingTooltip, GlobalEscGuard,
+    HollowFrameWindow, PopoverMenuSpec, PopoverPlacement, WM_MOUSELEAVE,
 };
 use crate::icons::{
     draw_autoscroll_icon, draw_chevron_icon, draw_horizontal_resize_icon, draw_image_edit_icon,
     draw_vertical_resize_icon,
 };
 use crate::image_editor;
+use crate::material_host::{active_palette, WindowMaterial};
 use crate::pin;
 use crate::render::{draw_toolbar_icon, Surface};
 use crate::session::ToolbarAction;
 use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::{
-    ToolbarTheme, ACCENT, SUCCESS_GREEN, TEXT_MUTED, TOOLBAR_ACTIVE, TOOLBAR_BORDER, TOOLBAR_HOVER,
-    TOOLBAR_ICON,
-};
+use crate::theme::{ToolbarTheme, ACCENT, SUCCESS_GREEN};
 
 const STITCH_BAR_CLASS: windows::core::PCWSTR = w!("Din.StitchBarWindow");
 const STITCH_PREVIEW_CLASS: windows::core::PCWSTR = w!("Din.StitchPreviewWindow");
@@ -602,6 +600,7 @@ struct StitchSessionState {
     rect: PhysicalRect,
     frame: HollowFrameWindow,
     bar_hwnd: HWND,
+    material: WindowMaterial,
     preview_hwnd: HWND,
     popup_hwnd: HWND,
     tooltip: FloatingTooltip,
@@ -689,7 +688,7 @@ pub fn spawn_stitch_session(rect: PhysicalRect) -> Result<(), PlatformError> {
 
     let bar_hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             STITCH_BAR_CLASS,
             w!("Din 长截图"),
             WS_POPUP | WS_VISIBLE,
@@ -703,12 +702,6 @@ pub fn spawn_stitch_session(rect: PhysicalRect) -> Result<(), PlatformError> {
             None,
         )?
     };
-    apply_rounded_window_region(
-        bar_hwnd,
-        layout.width,
-        layout.m.bar_h,
-        layout.m.bar_radius.round() as i32,
-    );
 
     let preview_hwnd = unsafe {
         CreateWindowExW(
@@ -751,15 +744,20 @@ pub fn spawn_stitch_session(rect: PhysicalRect) -> Result<(), PlatformError> {
     for aux_hwnd in [bar_hwnd, preview_hwnd, popup_hwnd, tooltip.hwnd()] {
         exclude_window_from_capture(aux_hwnd);
     }
+    let mut material = WindowMaterial::new_floating(bar_hwnd, SurfaceRole::Menu, 10.0, 24.0, true);
+    material.on_resize(layout.width as u32, layout.m.bar_h as u32, 96.0 * scale);
+    material.set_visible(true);
     let bgra = vec![0u8; (layout.width as usize) * (layout.m.bar_h as usize) * 4];
     let preview_bgra = vec![0u8; preview.max_buffer_bytes()];
     let fonts = FontSet::new(scale);
 
     ACTIVE_STITCH.with(|slot| {
-        *slot.borrow_mut() = Some(StitchSessionState {
+        let mut guard = slot.borrow_mut();
+        *guard = Some(StitchSessionState {
             rect,
             frame,
             bar_hwnd,
+            material,
             preview_hwnd,
             popup_hwnd,
             tooltip,
@@ -783,11 +781,13 @@ pub fn spawn_stitch_session(rect: PhysicalRect) -> Result<(), PlatformError> {
             popup_hovered: None,
             tracking_popup: false,
         });
+        if let Some(state) = guard.as_mut() {
+            present_stitch_bar(state, Some((bar_x, bar_y)));
+        }
     });
 
     unsafe {
         SetTimer(bar_hwnd, TIMER_CAPTURE, CAPTURE_TICK_MS, None);
-        let _ = InvalidateRect(bar_hwnd, None, false);
         let _ = InvalidateRect(preview_hwnd, None, false);
     }
 
@@ -803,6 +803,7 @@ fn close_active_stitch() {
     let old = ACTIVE_STITCH.with(|slot| slot.borrow_mut().take());
     if let Some(mut state) = old {
         state.auto_scroll.stop();
+        state.material.set_visible(false);
         unsafe {
             let _ = KillTimer(state.bar_hwnd, TIMER_CAPTURE);
             let _ = KillTimer(state.bar_hwnd, TIMER_ANIM);
@@ -812,6 +813,22 @@ fn close_active_stitch() {
         }
         crate::memory::reclaim_after_transient_close();
     }
+}
+
+/// 若长截图悬浮工具栏当前已显示，则同步最新全局材质与深浅主题配置并重绘。
+pub fn refresh_material_if_open() {
+    ACTIVE_STITCH.with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(state) = guard.as_mut() {
+                state.material.refresh();
+                state.tooltip.refresh_material();
+                present_stitch_bar(state, None);
+                if state.popup_open {
+                    render_direction_popup(state);
+                }
+            }
+        }
+    });
 }
 
 fn direction_index(direction: StitchDirection) -> usize {
@@ -877,9 +894,7 @@ fn set_popup_open(state: &mut StitchSessionState, open: bool) {
             let _ = ShowWindow(state.popup_hwnd, SW_HIDE);
         }
     }
-    unsafe {
-        let _ = InvalidateRect(state.bar_hwnd, None, false);
-    }
+    present_stitch_bar(state, None);
 }
 
 fn switch_stitch_direction(state: &mut StitchSessionState, new_dir: StitchDirection) {
@@ -944,9 +959,9 @@ fn switch_stitch_direction(state: &mut StitchSessionState, new_dir: StitchDirect
             state.preview.height,
             SWP_NOACTIVATE,
         );
-        let _ = InvalidateRect(state.bar_hwnd, None, false);
         let _ = InvalidateRect(state.preview_hwnd, None, false);
     }
+    present_stitch_bar(state, None);
     info!(
         direction = new_dir.label(),
         "switched long screenshot direction"
@@ -1157,17 +1172,18 @@ fn render_preview_window(state: &mut StitchSessionState, hdc: HDC) {
     blit_surface_with_texts(hdc, w, h, slice, &state.fonts, &[]);
 }
 
-fn render_stitch_bar(state: &mut StitchSessionState, hdc: HDC) {
+fn present_stitch_bar(state: &mut StitchSessionState, pos: Option<(i32, i32)>) {
     let m = state.layout.m;
     let w = state.layout.width;
     let h = m.bar_h;
     let s = m.scale;
     let horizontal = state.direction == StitchDirection::Horizontal;
+    let palette = active_palette(state.material.is_translucent());
 
     let mut texts = Vec::with_capacity(4);
     {
-        let mut surface = Surface::new(w as usize, h as usize, &mut state.bgra);
-        draw_toolbar_shell(&mut surface, w, h, state.layout.grip_rect, m);
+        let mut surface = Surface::new_premultiplied(w as usize, h as usize, &mut state.bgra);
+        draw_toolbar_shell_themed(&mut surface, w, h, state.layout.grip_rect, m, &palette);
 
         let cy = h as f32 * 0.5;
         let size_text = format!(
@@ -1183,32 +1199,32 @@ fn render_stitch_bar(state: &mut StitchSessionState, hdc: HDC) {
             text: size_text,
             style: TextStyle::UiValue,
             align: TextAlign::Center,
-            color: TEXT_MUTED,
+            color: palette.text_muted,
         });
 
         let ax = state.layout.arrow_cx;
         if horizontal {
-            draw_horizontal_resize_icon(&mut surface, ax, cy, s, TOOLBAR_ICON);
+            draw_horizontal_resize_icon(&mut surface, ax, cy, s, palette.text_primary);
         } else {
-            draw_vertical_resize_icon(&mut surface, ax, cy, s, TOOLBAR_ICON);
+            draw_vertical_resize_icon(&mut surface, ax, cy, s, palette.text_primary);
         }
 
-        draw_toolbar_divider(&mut surface, state.layout.divider_x, h, s);
+        draw_toolbar_divider_themed(&mut surface, state.layout.divider_x, h, s, &palette);
 
         let pill = state.layout.dir_pill_rect;
         let pill_r = pill.height as f32 * 0.5;
         let dir_active = state.popup_open;
         let dir_hovered = state.hovered == Some(StitchBtn::Direction);
         if dir_active {
-            surface.fill_rounded_rect(pill, pill_r, TOOLBAR_ACTIVE);
+            surface.fill_rounded_rect(pill, pill_r, palette.active_bg);
             surface.stroke_rounded_rect(pill, pill_r, 1.0, ACCENT);
         } else {
-            surface.fill_rounded_rect(pill, pill_r, TOOLBAR_HOVER);
+            surface.fill_rounded_rect(pill, pill_r, palette.hover);
             if dir_hovered {
-                surface.stroke_rounded_rect(pill, pill_r, 1.0, TOOLBAR_BORDER);
+                surface.stroke_rounded_rect(pill, pill_r, 1.0, palette.border);
             }
         }
-        let dir_fg = toolbar_icon_color(dir_active, false);
+        let dir_fg = toolbar_icon_color_themed(dir_active, false, &palette);
         texts.push(TextRun {
             x: pill.x + (6.0 * s).round() as i32,
             y: pill.y,
@@ -1231,8 +1247,16 @@ fn render_stitch_bar(state: &mut StitchSessionState, hdc: HDC) {
         for btn in state.layout.buttons {
             let active = btn.kind == StitchBtn::AutoScroll && state.auto_scroll.is_active();
             let hovered = state.hovered == Some(btn.kind);
-            draw_toolbar_button_bg(&mut surface, btn.rect, active, hovered, false, m);
-            let icon_color = toolbar_icon_color(active, false);
+            draw_toolbar_button_bg_themed(
+                &mut surface,
+                btn.rect,
+                active,
+                hovered,
+                false,
+                m,
+                &palette,
+            );
+            let icon_color = toolbar_icon_color_themed(active, false, &palette);
             let is = m.icon_scale;
             let bcx = btn.rect.x as f32 + btn.rect.width as f32 * 0.5;
             let bcy = btn.rect.y as f32 + btn.rect.height as f32 * 0.5;
@@ -1271,7 +1295,7 @@ fn render_stitch_bar(state: &mut StitchSessionState, hdc: HDC) {
         }
     }
 
-    blit_surface_with_texts(hdc, w, h, &state.bgra, &state.fonts, &texts);
+    present_layered_premultiplied(state.bar_hwnd, pos, w, h, &state.bgra, &state.fonts, &texts);
 }
 
 unsafe extern "system" fn popup_wnd_proc(
@@ -1381,12 +1405,7 @@ unsafe extern "system" fn bar_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            ACTIVE_STITCH.with(|slot| {
-                if let Some(state) = slot.borrow_mut().as_mut() {
-                    render_stitch_bar(state, hdc);
-                }
-            });
+            let _hdc = BeginPaint(hwnd, &mut ps);
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
@@ -1440,7 +1459,7 @@ unsafe extern "system" fn bar_wnd_proc(
                         } else {
                             state.tooltip.hide();
                         }
-                        let _ = InvalidateRect(hwnd, None, false);
+                        present_stitch_bar(state, None);
                     }
                 }
             });
@@ -1453,7 +1472,7 @@ unsafe extern "system" fn bar_wnd_proc(
                     state.hovering_grip = false;
                     state.tooltip.hide();
                     if state.hovered.take().is_some() {
-                        let _ = InvalidateRect(hwnd, None, false);
+                        present_stitch_bar(state, None);
                     }
                 }
             });
@@ -1548,7 +1567,7 @@ unsafe extern "system" fn bar_wnd_proc(
                                     keys,
                                 );
                             }
-                            let _ = InvalidateRect(state.bar_hwnd, None, false);
+                            present_stitch_bar(state, None);
                         }
                     });
                 }
@@ -1625,13 +1644,13 @@ unsafe extern "system" fn bar_wnd_proc(
                                 match state.stitcher.add_frame(&frame) {
                                     StitchUpdate::Appended { .. } => {
                                         state.auto_scroll.note_appended(now);
-                                        let _ = InvalidateRect(state.bar_hwnd, None, false);
+                                        present_stitch_bar(state, None);
                                         sync_preview_window(state);
                                     }
                                     _ if state.auto_scroll.is_idle_timeout(now) => {
                                         state.auto_scroll.stop();
                                         let _ = KillTimer(state.bar_hwnd, TIMER_ANIM);
-                                        let _ = InvalidateRect(state.bar_hwnd, None, false);
+                                        present_stitch_bar(state, None);
                                     }
                                     _ => {}
                                 }
@@ -1653,7 +1672,7 @@ unsafe extern "system" fn bar_wnd_proc(
                     if let Some(state) = slot.borrow_mut().as_mut() {
                         if state.auto_scroll.is_active() {
                             state.scroll_anim_phase = (state.scroll_anim_phase + 0.08) % 1.0;
-                            let _ = InvalidateRect(state.bar_hwnd, None, false);
+                            present_stitch_bar(state, None);
                         }
                     }
                 });

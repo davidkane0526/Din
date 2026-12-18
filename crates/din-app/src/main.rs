@@ -10,6 +10,7 @@ mod history_ui;
 mod icons;
 mod image_editor;
 mod logging;
+mod material_host;
 mod memory;
 mod overlay;
 mod pin;
@@ -249,6 +250,10 @@ impl AppController {
         let auto_check_changed = self.config.auto_check_update != next.auto_check_update;
         let dock_changed = self.config.show_floating_dock != next.show_floating_dock;
         let dock_layout_changed = self.config.floating_dock_layout != next.floating_dock_layout;
+        let material_changed = self.config.material_kind != next.material_kind
+            || self.config.theme_mode != next.theme_mode
+            || self.config.material_blur != next.material_blur
+            || self.config.material_opacity != next.material_opacity;
         let expected_history_dir = AppConfig::app_data_dir().join("history");
         if self.history.root() != expected_history_dir {
             self.history = HistoryStore::open(expected_history_dir);
@@ -260,6 +265,19 @@ impl AppController {
             next.pin_default_topmost,
         );
         self.config = next;
+        if material_changed {
+            material_host::set_active_config(material_host::MaterialConfig::from_app_config(
+                &self.config,
+            ));
+            settings_ui::refresh_material_if_open();
+            history_ui::refresh_material_if_open();
+            translate_ui::refresh_material_if_open();
+            record_result::refresh_material_if_open();
+            screen_draw::refresh_material_if_open();
+            stitch_ui::refresh_material_if_open();
+            record_ui::refresh_material_if_open();
+            toast::refresh_material_if_open();
+        }
         if dock_layout_changed {
             screen_draw::set_dock_orientation_str(&self.config.floating_dock_layout);
         }
@@ -648,6 +666,7 @@ fn run_app() -> Result<(), PlatformError> {
     };
 
     let config = AppConfig::load();
+    material_host::set_active_config(material_host::MaterialConfig::from_app_config(&config));
     pin::apply_pin_preferences(
         &config.pin_card_style,
         &config.pin_double_click,
