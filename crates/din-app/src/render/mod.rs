@@ -61,26 +61,51 @@ impl MonitorCache {
         let byte_len = w * h * 4;
 
         let mut veiled_bgra = vec![0u8; byte_len];
+        let row_bytes = w * 4;
+        let threads = if h >= 256 {
+            std::thread::available_parallelism()
+                .map(|n| n.get().min(4))
+                .unwrap_or(1)
+        } else {
+            1
+        };
 
-        for y in 0..h {
-            let Some(src_row) = snapshot.row_bytes((src_y0 + y) as u32) else {
-                continue;
-            };
-            let src_slice = &src_row[src_x0 * 4..(src_x0 + w) * 4];
-            let dst_range = y * w * 4..(y + 1) * w * 4;
-            for (&[b, g, r, _], d) in src_slice
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(veiled_bgra[dst_range].as_chunks_mut::<4>().0.iter_mut())
-            {
-                *d = [
-                    ((b as u32 * 138) >> 8) as u8,
-                    ((g as u32 * 138) >> 8) as u8,
-                    ((r as u32 * 138) >> 8) as u8,
-                    255,
-                ];
+        let dim_rows = |start_y: usize, dst_chunk: &mut [u8]| {
+            let chunk_h = dst_chunk.len() / row_bytes;
+            for local_y in 0..chunk_h {
+                let y = start_y + local_y;
+                let Some(src_row) = snapshot.row_bytes((src_y0 + y) as u32) else {
+                    continue;
+                };
+                let src_slice = &src_row[src_x0 * 4..(src_x0 + w) * 4];
+                let dst_range = local_y * row_bytes..(local_y + 1) * row_bytes;
+                for (&[b, g, r, _], d) in src_slice
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst_chunk[dst_range].as_chunks_mut::<4>().0.iter_mut())
+                {
+                    *d = [
+                        ((b as u32 * 138) >> 8) as u8,
+                        ((g as u32 * 138) >> 8) as u8,
+                        ((r as u32 * 138) >> 8) as u8,
+                        255,
+                    ];
+                }
             }
+        };
+
+        if threads <= 1 {
+            dim_rows(0, &mut veiled_bgra);
+        } else {
+            let rows_per_chunk = h.div_ceil(threads);
+            let chunk_bytes = rows_per_chunk * row_bytes;
+            std::thread::scope(|scope| {
+                for (i, dst_chunk) in veiled_bgra.chunks_mut(chunk_bytes).enumerate() {
+                    let start_y = i * rows_per_chunk;
+                    scope.spawn(move || dim_rows(start_y, dst_chunk));
+                }
+            });
         }
 
         Self {

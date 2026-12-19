@@ -43,8 +43,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
     SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, CS_HREDRAW, CS_VREDRAW,
     EN_CHANGE, EN_KILLFOCUS, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, HTCLIENT, HWND_NOTOPMOST,
-    HWND_TOPMOST, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
-    SW_RESTORE, SW_SHOW, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
+    HWND_TOPMOST, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SW_HIDE, SW_RESTORE, SW_SHOW, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT, WM_SIZE, WM_SYSKEYDOWN,
     WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
@@ -76,6 +76,7 @@ const WM_AI_TEST_DONE: u32 = WM_USER + 61;
 /// 设置页内检查更新导致新版本状态变化时，通知主控制器刷新托盘提示。
 pub const WM_UPDATE_STATE_CHANGED: u32 = WM_USER + 142;
 const TIMER_UPDATE: usize = 103;
+const TIMER_ENSURE_VISIBLE: usize = 104;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_SETPASSWORDCHAR: u32 = 0x00CC;
 const TIMER_NOTICE_HIDE: usize = 101;
@@ -903,8 +904,24 @@ fn bring_settings_to_front(hwnd: HWND) {
         let _ = BringWindowToTop(hwnd);
         if !SetForegroundWindow(hwnd).as_bool() {
             // 前台锁定时（例如由全局热键唤起）先短暂置顶再取消，保证窗口至少出现在最上层。
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-            let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
             if !SetForegroundWindow(hwnd).as_bool() {
                 // 仍被拒绝：临时挂到当前前台线程的输入队列上再切，避免窗口出现在别的程序后面。
                 let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
@@ -922,6 +939,8 @@ fn bring_settings_to_front(hwnd: HWND) {
         }
         let _ = InvalidateRect(hwnd, None, false);
         let _ = UpdateWindow(hwnd);
+        // 托盘菜单随后关闭或 DWM 伴生玻璃首帧异步就绪时，50ms 后补一次同步与前置兜底。
+        let _ = SetTimer(hwnd, TIMER_ENSURE_VISIBLE, 50, None);
     }
     // 首次 ShowWindow 期间 WM_SHOWWINDOW 到达时 IsWindowVisible 仍为 false，
     // 伴生 BackdropHost 会跳过展示；窗口正式可见后再补一次同步与分层提交，确保单次点击即见界面。
@@ -1490,6 +1509,18 @@ unsafe extern "system" fn settings_wnd_proc(
             let timer_id = wparam.0;
             if timer_id == TIMER_UPDATE {
                 return poll_update_events(hwnd);
+            }
+            if timer_id == TIMER_ENSURE_VISIBLE {
+                let _ = KillTimer(hwnd, TIMER_ENSURE_VISIBLE);
+                crate::glass_host::present_now(hwnd);
+                SETTINGS_WIN.with(|slot| {
+                    if let Ok(guard) = slot.try_borrow() {
+                        if let Some(st) = guard.as_ref() {
+                            st.material.sync();
+                        }
+                    }
+                });
+                return LRESULT(0);
             }
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
@@ -2078,6 +2109,7 @@ unsafe extern "system" fn settings_wnd_proc(
         }
         WM_DESTROY => {
             let _ = KillTimer(hwnd, TIMER_UPDATE);
+            let _ = KillTimer(hwnd, TIMER_ENSURE_VISIBLE);
             let _ = KillTimer(hwnd, TIMER_NOTICE_HIDE);
             let _ = KillTimer(hwnd, TIMER_RESET_CONFIRM);
             let handles = SETTINGS_WIN.with(|slot| {

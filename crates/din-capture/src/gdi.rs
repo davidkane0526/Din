@@ -104,10 +104,7 @@ pub fn capture_gdi(bounds: PhysicalRect) -> Result<CapturedFrame, CaptureError> 
     blit_result?;
 
     let byte_len = (bounds.width as usize) * (bounds.height as usize) * 4;
-    let mut bgra = vec![0u8; byte_len];
-    unsafe {
-        std::ptr::copy_nonoverlapping(bits as *const u8, bgra.as_mut_ptr(), byte_len);
-    }
+    let bgra = unsafe { std::slice::from_raw_parts(bits as *const u8, byte_len).to_vec() };
 
     Ok(CapturedFrame::new(bounds, bgra)?)
 }

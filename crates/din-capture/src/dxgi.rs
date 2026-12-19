@@ -52,6 +52,37 @@ impl Drop for FrameReleaseGuard<'_> {
     }
 }
 
+/// 轻量检测当前桌面是否存在启用 HDR 色彩空间（scRGB / PQ / HLG）的活动显示器。
+///
+/// 仅枚举 DXGI 适配器与输出描述符（不创建 D3D11 设备或桌面复制会话），耗时通常 < 2ms；
+/// 全 SDR 桌面可据此直接走 GDI BitBlt，避免冷建 D3D11 + Desktop Duplication 超时拖慢截图唤醒。
+pub fn has_hdr_output() -> bool {
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return false;
+    };
+    let mut adapter_idx = 0u32;
+    loop {
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(adapter_idx) }) else {
+            break;
+        };
+        adapter_idx += 1;
+        let mut output_idx = 0u32;
+        loop {
+            let Ok(output) = (unsafe { adapter.EnumOutputs(output_idx) }) else {
+                break;
+            };
+            output_idx += 1;
+            let Ok(desc) = (unsafe { output.GetDesc() }) else {
+                continue;
+            };
+            if desc.AttachedToDesktop.as_bool() && output_supports_hdr(&output) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn capture_dxgi(virtual_bounds: PhysicalRect) -> Result<CapturedFrame, CaptureError> {
     if virtual_bounds.is_empty() {
         return Err(CaptureError::NoMonitors);

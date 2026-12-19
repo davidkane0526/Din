@@ -368,6 +368,7 @@ impl AppController {
         };
 
         // 在创建 Overlay 之前先采集可见窗口轮廓并冻结桌面帧，防止抢占焦点导致悬浮弹窗消失。
+        let t_cap = Instant::now();
         let snapshot = match capture_desktop(&monitors) {
             Ok(frame) => frame,
             Err(err) => {
@@ -375,7 +376,11 @@ impl AppController {
                 return;
             }
         };
+        let capture_ms = t_cap.elapsed().as_millis();
+        let t_win = Instant::now();
         let snap_rects = enumerate_visible_windows(snapshot.bounds);
+        let windows_ms = t_win.elapsed().as_millis();
+        let t_ov = Instant::now();
 
         match ActiveOverlay::start(
             self.hwnd,
@@ -393,12 +398,17 @@ impl AppController {
             },
         ) {
             Ok(overlay) => {
+                let overlay_ms = t_ov.elapsed().as_millis();
                 self.editing_pin = None;
                 self.overlay_quick_copy = quick_copy_mode;
                 self.overlay = Some(overlay);
                 info!(
                     elapsed_ms = started.elapsed().as_millis(),
-                    quick_copy_mode, "capture overlay ready"
+                    capture_ms,
+                    windows_ms,
+                    overlay_ms,
+                    quick_copy_mode,
+                    "capture overlay ready"
                 );
             }
             Err(err) => error!("failed to open capture overlays: {err}"),

@@ -58,9 +58,20 @@ impl RecordingCapturer {
     }
 }
 
-/// 优先走 DXGI GPU 抓屏（HDR 显示器才做 FP16 色调映射，SDR 显示器原样直出），远程桌面、受限环境或驱动返回全黑帧时自动降级到 GDI BitBlt。
+/// 仅在检测到 HDR 显示器时走 DXGI GPU 抓屏（FP16 色调映射），SDR 桌面直接走 GDI BitBlt，
+/// 避免每次按下截图快捷键都冷建 D3D11 / Desktop Duplication 并在静止桌面超时等待；
+/// HDR 路径在远程桌面、受限环境或驱动返回全黑帧时同样自动降级到 GDI BitBlt。
 pub fn capture_desktop(monitors: &[MonitorInfo]) -> Result<CapturedFrame, CaptureError> {
     let bounds = virtual_bounds(monitors).ok_or(CaptureError::NoMonitors)?;
+
+    if !dxgi::has_hdr_output() {
+        debug!(
+            width = bounds.width,
+            height = bounds.height,
+            "all displays are SDR, capturing desktop directly via GDI BitBlt"
+        );
+        return gdi::capture_gdi(bounds);
+    }
 
     match dxgi::capture_dxgi(bounds) {
         Ok(frame) if !is_likely_black_frame(&frame) => {
