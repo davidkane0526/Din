@@ -1544,8 +1544,11 @@ unsafe extern "system" fn settings_wnd_proc(
                     if let Ok(mut guard) = slot.try_borrow_mut() {
                         if let Some(st) = guard.as_mut() {
                             if st.width > 0 && st.height > 0 {
-                                st.material
-                                    .on_resize(st.width as u32, st.height as u32, 96.0 * st.scale);
+                                st.material.on_resize(
+                                    st.width as u32,
+                                    st.height as u32,
+                                    96.0 * st.scale,
+                                );
                             }
                             st.material.sync();
                         }

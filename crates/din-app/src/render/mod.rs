@@ -16,7 +16,7 @@ mod toolbar;
 
 pub(crate) use crate::icons::draw_toolbar_icon;
 pub(crate) use overlays::{
-    compute_shortcut_guide_layout, compute_region_pill_local_rect, draw_shortcut_guide_with_layout,
+    compute_region_pill_local_rect, compute_shortcut_guide_layout, draw_shortcut_guide_with_layout,
     magnifier_panel_rect, ShortcutGuideLayout,
 };
 pub(crate) use surface::Surface;
@@ -1045,7 +1045,8 @@ fn unmask_local_rounded_rect(
                 for c in 0..3 {
                     let s = unmasked.snapshot_bgra[src_off + c] as f32;
                     let bg = surface.bgra[dst_off + c] as f32;
-                    surface.bgra[dst_off + c] = (s * cov + bg * inv).round().clamp(0.0, 255.0) as u8;
+                    surface.bgra[dst_off + c] =
+                        (s * cov + bg * inv).round().clamp(0.0, 255.0) as u8;
                 }
                 surface.bgra[dst_off + 3] = 255;
             }

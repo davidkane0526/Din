@@ -101,11 +101,8 @@ impl DkmPanelSlot {
         }
         register_panel_class();
         let hinstance = unsafe { GetModuleHandleW(None).ok()? };
-        let ex_style = WS_EX_LAYERED
-            | WS_EX_TOPMOST
-            | WS_EX_TOOLWINDOW
-            | WS_EX_NOACTIVATE
-            | WS_EX_TRANSPARENT;
+        let ex_style =
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
         let hwnd = unsafe {
             CreateWindowExW(
                 ex_style,
@@ -327,10 +324,17 @@ impl OverlayPanels {
                 let owner = self.owner;
                 // SAFETY: `self.fonts` 在本次 update 期间不会被修改。
                 let fonts = unsafe { &*fonts_ptr };
-                self.shortcut_guide
-                    .update(owner, global_rect, scale, radius_dip, fp, fonts, |s, t| {
+                self.shortcut_guide.update(
+                    owner,
+                    global_rect,
+                    scale,
+                    radius_dip,
+                    fp,
+                    fonts,
+                    |s, t| {
                         draw_shortcut_guide_with_layout(s, &gl, scale, t);
-                    });
+                    },
+                );
             } else {
                 self.shortcut_guide.hide();
             }

@@ -436,7 +436,9 @@ pub(super) fn draw_toolbar(
         return;
     }
     if let Some((action, btn_local)) = hovered_btn {
-        draw_toolbar_tooltip_card(surface, session, mb, bar_local, action, btn_local, scale, texts);
+        draw_toolbar_tooltip_card(
+            surface, session, mb, bar_local, action, btn_local, scale, texts,
+        );
     }
 }
 
@@ -484,7 +486,9 @@ pub(crate) fn draw_toolbar_tooltip_only(
         });
     if let Some(bg) = btn_global {
         let btn_local = PhysicalRect::new(bg.x - mb.x, bg.y - mb.y, bg.width, bg.height);
-        draw_toolbar_tooltip_card(surface, session, mb, bar_local, action, btn_local, scale, texts);
+        draw_toolbar_tooltip_card(
+            surface, session, mb, bar_local, action, btn_local, scale, texts,
+        );
     }
 }
 
