@@ -40,9 +40,8 @@ use crate::text::TextRun;
 use self::color_picker::{collect_color_picker_bounds, draw_color_picker};
 
 use self::overlays::{
-    collect_region_frame_bounds, collect_ruler_bounds, collect_size_editor_bounds,
-    compute_shortcut_guide_layout, draw_magnifier, draw_pixel_ruler, draw_region_frame,
-    draw_shortcut_guide, draw_shortcut_guide_with_layout, draw_size_editor, magnifier_panel_rect,
+    collect_region_frame_bounds, collect_ruler_bounds, collect_size_editor_bounds, draw_magnifier,
+    draw_pixel_ruler, draw_region_frame, draw_shortcut_guide, draw_size_editor,
 };
 use self::toolbar::{
     collect_active_shape_bounds, collect_arrow_handle_bounds, collect_mosaic_rect_bounds,
@@ -1020,30 +1019,30 @@ fn unmask_local_rounded_rect(
         let dy = (y as f32 + 0.5 - cy).abs();
         let src_y = unmasked.src_y0 + y as usize;
         let dst_row = y as usize * stride;
-        let src_row = src_y * unmasked.snapshot_width;
+        let src_row = src_y * unmasked.stride_px;
         for x in clip.x..clip.right() {
             if curr_highlight.is_some_and(|hl| hl.contains(PhysicalPoint::new(x, y))) {
                 continue;
             }
             let dx = (x as f32 + 0.5 - cx).abs();
-            let d = surface::sd_rounded_box(dx, dy, hx, hy, r);
+            let d = surface::sd_rounded_box(dx - hx, dy - hy, r);
             if d >= 0.5 {
                 continue;
             }
             let cov = (0.5 - d).clamp(0.0, 1.0);
             let dst_off = (dst_row + x as usize) * 4;
             let src_off = (src_row + unmasked.src_x0 + x as usize) * 4;
-            if src_off + 4 > unmasked.snapshot_bgra.len() || dst_off + 4 > surface.bgra.len() {
+            if src_off + 4 > unmasked.bgra.len() || dst_off + 4 > surface.bgra.len() {
                 continue;
             }
             if cov >= 0.999 {
                 surface.bgra[dst_off..dst_off + 3]
-                    .copy_from_slice(&unmasked.snapshot_bgra[src_off..src_off + 3]);
+                    .copy_from_slice(&unmasked.bgra[src_off..src_off + 3]);
                 surface.bgra[dst_off + 3] = 255;
             } else {
                 let inv = 1.0 - cov;
                 for c in 0..3 {
-                    let s = unmasked.snapshot_bgra[src_off + c] as f32;
+                    let s = unmasked.bgra[src_off + c] as f32;
                     let bg = surface.bgra[dst_off + c] as f32;
                     surface.bgra[dst_off + c] =
                         (s * cov + bg * inv).round().clamp(0.0, 255.0) as u8;

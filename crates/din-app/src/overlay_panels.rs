@@ -256,9 +256,9 @@ impl OverlayPanels {
     pub(crate) fn new(owner: HWND) -> Self {
         Self {
             owner,
-            shortcut_guide: DkmPanelSlot::new(SurfaceRole::FloatingToolbar, 20.0),
-            toolbar: DkmPanelSlot::new(SurfaceRole::FloatingToolbar, 18.0),
-            style_bar: DkmPanelSlot::new(SurfaceRole::FloatingToolbar, 16.0),
+            shortcut_guide: DkmPanelSlot::new(SurfaceRole::MainPanel, 20.0),
+            toolbar: DkmPanelSlot::new(SurfaceRole::MainPanel, 18.0),
+            style_bar: DkmPanelSlot::new(SurfaceRole::MainPanel, 16.0),
             toolbar_menu: DkmPanelSlot::new(SurfaceRole::Menu, 22.0),
             style_popover: DkmPanelSlot::new(SurfaceRole::Menu, 20.0),
             fonts: HashMap::new(),

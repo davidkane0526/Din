@@ -1576,6 +1576,8 @@ mod tests {
             pending_elements: Arc::new(Mutex::new(None)),
             qr_epoch: 0,
             pending_qr: Arc::new(Mutex::new(None)),
+            panels: OverlayPanels::new(HWND::default()),
+            external_dkm_panels: false,
         };
 
         let start = state.session.cursor;
