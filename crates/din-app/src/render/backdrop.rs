@@ -104,11 +104,14 @@ impl Surface<'_> {
         color: Rgba,
         scale: f32,
     ) {
-        let style = if self.premultiplied {
-            None
-        } else {
-            backdrop_style(scale)
-        };
+        if self.premultiplied {
+            // 独立 DKMaterial 悬浮窗由原生 BackdropHost 负责 GPU 背景模糊与阴影，
+            // 前景预乘图层仅填充与设置中心/托盘菜单同源的 toolbar_bg 蒙层色。
+            let pal = crate::material_host::active_palette(active_config().kind.is_enabled());
+            self.fill_rounded_rect(r, radius, pal.toolbar_bg);
+            return;
+        }
+        let style = backdrop_style(scale);
         let Some(style) = style else {
             self.draw_soft_shadow(r, radius, shadow_offset_y);
             self.fill_rounded_rect(r, radius, color);

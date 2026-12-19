@@ -15,8 +15,14 @@ mod surface;
 mod toolbar;
 
 pub(crate) use crate::icons::draw_toolbar_icon;
-pub(crate) use overlays::compute_region_pill_local_rect;
+pub(crate) use overlays::{
+    compute_shortcut_guide_layout, compute_region_pill_local_rect, draw_shortcut_guide_with_layout,
+    magnifier_panel_rect, ShortcutGuideLayout,
+};
 pub(crate) use surface::Surface;
+pub(crate) use toolbar::{
+    draw_style_bar_only, draw_style_popup, draw_toolbar_bar_only, draw_toolbar_menu_only,
+};
 
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
 
@@ -41,7 +47,7 @@ use self::overlays::{
 use self::toolbar::{
     collect_active_shape_bounds, collect_arrow_handle_bounds, collect_mosaic_rect_bounds,
     collect_polyline_handle_bounds, collect_style_bar_bounds, collect_toolbar_bounds,
-    draw_active_shape_handles, draw_style_bar, draw_toolbar,
+    draw_active_shape_handles, draw_style_bar, draw_toolbar, draw_toolbar_tooltip_only,
 };
 /// 预计算单块显示器的压暗底图，原始高亮像素直接从 `session.snapshot` 零拷贝读取，
 /// 兼顾高刷屏拖拽纯 memcpy 流畅度与较低截屏峰值内存（省去一整份全屏原图副本）。
@@ -287,6 +293,16 @@ pub fn render_monitor(
     cache: &MonitorCache,
     dst_bgra: &mut [u8],
 ) -> Vec<TextRun> {
+    render_monitor_inner(session, monitor, cache, dst_bgra, false)
+}
+
+fn render_monitor_inner(
+    session: &CaptureSession,
+    monitor: &MonitorInfo,
+    cache: &MonitorCache,
+    dst_bgra: &mut [u8],
+    external_dkm_panels: bool,
+) -> Vec<TextRun> {
     let mb = monitor.bounds;
     let w = mb.width as usize;
     let h = mb.height as usize;
@@ -329,8 +345,14 @@ pub fn render_monitor(
     }
     if session.selection.is_some() {
         draw_active_shape_handles(&mut surface, session, mb, scale, &mut texts);
-        draw_toolbar(&mut surface, session, mb, scale, &mut texts);
-        draw_style_bar(&mut surface, session, mb, scale, &mut texts);
+        if external_dkm_panels {
+            unmask_toolbar_footprints(&mut surface, session, mb, scale, curr_highlight);
+            draw_toolbar_tooltip_only(&mut surface, session, mb, scale, &mut texts);
+            unmask_style_bar_footprints(&mut surface, session, mb, scale, curr_highlight);
+        } else {
+            draw_toolbar(&mut surface, session, mb, scale, &mut texts);
+            draw_style_bar(&mut surface, session, mb, scale, &mut texts);
+        }
     }
 
     if session.show_ruler {
@@ -344,7 +366,18 @@ pub fn render_monitor(
     };
 
     if session.show_shortcut_guide() && mb.contains(session.cursor) {
-        draw_shortcut_guide(&mut surface, session, mb, scale, magnifier_rect, &mut texts);
+        if external_dkm_panels {
+            if let Some(gl) = compute_shortcut_guide_layout(session, mb, scale, magnifier_rect) {
+                unmask_local_rounded_rect(
+                    &mut surface,
+                    gl.panel_rect,
+                    crate::theme::ToolbarTheme::for_scale(scale).bar_radius,
+                    curr_highlight,
+                );
+            }
+        } else {
+            draw_shortcut_guide(&mut surface, session, mb, scale, magnifier_rect, &mut texts);
+        }
     }
 
     if let Some(panel_rect) = magnifier_rect {
@@ -370,6 +403,19 @@ pub fn render_monitor_incremental(
     cache: &MonitorCache,
     dst_bgra: &mut [u8],
     state: &mut MonitorRenderState,
+) -> RenderOutput {
+    render_monitor_incremental_with_external_panels(session, monitor, cache, dst_bgra, state, false)
+}
+
+/// 增量脏区渲染入口：`external_dkm_panels = true` 时，主工具栏、下拉菜单、二级样式条、
+/// 样式弹层与快捷键卡交由独立 `DKMaterial` 悬浮窗渲染，本画布仅抠除它们底下的压暗遮罩。
+pub fn render_monitor_incremental_with_external_panels(
+    session: &CaptureSession,
+    monitor: &MonitorInfo,
+    cache: &MonitorCache,
+    dst_bgra: &mut [u8],
+    state: &mut MonitorRenderState,
+    external_dkm_panels: bool,
 ) -> RenderOutput {
     let mb = monitor.bounds;
     let w = mb.width as usize;
@@ -751,7 +797,7 @@ pub fn render_monitor_incremental(
 
     // 首帧未初始化时执行一次全屏渲染并保存状态。
     if !state.initialized {
-        let texts = render_monitor(session, monitor, cache, dst_bgra);
+        let texts = render_monitor_inner(session, monitor, cache, dst_bgra, external_dkm_panels);
         state.initialized = true;
         state.prev_highlight = curr_highlight;
         state.prev_keys = curr_keys;
@@ -885,17 +931,35 @@ pub fn render_monitor_incremental(
         draw_active_shape_handles(&mut surface, session, mb, scale, &mut texts);
     }
     if redraw[LAYER_TOOLBAR] && session.selection.is_some() {
-        draw_toolbar(&mut surface, session, mb, scale, &mut texts);
+        if external_dkm_panels {
+            unmask_toolbar_footprints(&mut surface, session, mb, scale, curr_highlight);
+            draw_toolbar_tooltip_only(&mut surface, session, mb, scale, &mut texts);
+        } else {
+            draw_toolbar(&mut surface, session, mb, scale, &mut texts);
+        }
     }
     if redraw[LAYER_STYLE_BAR] && session.selection.is_some() {
-        draw_style_bar(&mut surface, session, mb, scale, &mut texts);
+        if external_dkm_panels {
+            unmask_style_bar_footprints(&mut surface, session, mb, scale, curr_highlight);
+        } else {
+            draw_style_bar(&mut surface, session, mb, scale, &mut texts);
+        }
     }
     if redraw[LAYER_RULER] && session.show_ruler {
         draw_pixel_ruler(&mut surface, session, mb, scale, &mut texts);
     }
     if redraw[LAYER_GUIDE] {
         if let Some(gl) = &guide_layout {
-            draw_shortcut_guide_with_layout(&mut surface, gl, scale, &mut texts);
+            if external_dkm_panels {
+                unmask_local_rounded_rect(
+                    &mut surface,
+                    gl.panel_rect,
+                    crate::theme::ToolbarTheme::for_scale(scale).bar_radius,
+                    curr_highlight,
+                );
+            } else {
+                draw_shortcut_guide_with_layout(&mut surface, gl, scale, &mut texts);
+            }
         }
     }
     if redraw[LAYER_MAGNIFIER] {
@@ -925,6 +989,121 @@ pub fn render_monitor_incremental(
         texts,
         dirty_rects,
         full_redraw,
+    }
+}
+
+/// 在全屏遮罩上抠除独立 `DKMaterial` 浮窗底下的黑色压暗层，使原生 GPU 毛玻璃直接采样未压暗原图；
+/// 选区内部（`curr_highlight`）保持不动，避免覆盖用户已绘制的标注。
+fn unmask_local_rounded_rect(
+    surface: &mut Surface<'_>,
+    local_rect: PhysicalRect,
+    radius: f32,
+    curr_highlight: Option<PhysicalRect>,
+) {
+    let Some(unmasked) = surface.unmasked_backdrop else {
+        return;
+    };
+    let bounds = PhysicalRect::new(0, 0, surface.width as u32, surface.height as u32);
+    let Some(clip) = local_rect.intersect(&bounds) else {
+        return;
+    };
+    let cx = local_rect.x as f32 + local_rect.width as f32 * 0.5;
+    let cy = local_rect.y as f32 + local_rect.height as f32 * 0.5;
+    let r = radius
+        .min(local_rect.width as f32 * 0.5)
+        .min(local_rect.height as f32 * 0.5)
+        .max(0.0);
+    let hx = local_rect.width as f32 * 0.5 - r;
+    let hy = local_rect.height as f32 * 0.5 - r;
+    let stride = surface.width;
+    for y in clip.y..clip.bottom() {
+        let dy = (y as f32 + 0.5 - cy).abs();
+        let src_y = unmasked.src_y0 + y as usize;
+        let dst_row = y as usize * stride;
+        let src_row = src_y * unmasked.snapshot_width;
+        for x in clip.x..clip.right() {
+            if curr_highlight.is_some_and(|hl| hl.contains(PhysicalPoint::new(x, y))) {
+                continue;
+            }
+            let dx = (x as f32 + 0.5 - cx).abs();
+            let d = surface::sd_rounded_box(dx, dy, hx, hy, r);
+            if d >= 0.5 {
+                continue;
+            }
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            let dst_off = (dst_row + x as usize) * 4;
+            let src_off = (src_row + unmasked.src_x0 + x as usize) * 4;
+            if src_off + 4 > unmasked.snapshot_bgra.len() || dst_off + 4 > surface.bgra.len() {
+                continue;
+            }
+            if cov >= 0.999 {
+                surface.bgra[dst_off..dst_off + 3]
+                    .copy_from_slice(&unmasked.snapshot_bgra[src_off..src_off + 3]);
+                surface.bgra[dst_off + 3] = 255;
+            } else {
+                let inv = 1.0 - cov;
+                for c in 0..3 {
+                    let s = unmasked.snapshot_bgra[src_off + c] as f32;
+                    let bg = surface.bgra[dst_off + c] as f32;
+                    surface.bgra[dst_off + c] = (s * cov + bg * inv).round().clamp(0.0, 255.0) as u8;
+                }
+                surface.bgra[dst_off + 3] = 255;
+            }
+        }
+    }
+}
+
+fn unmask_global_rounded_rect(
+    surface: &mut Surface<'_>,
+    global_rect: PhysicalRect,
+    mb: PhysicalRect,
+    radius: f32,
+    curr_highlight: Option<PhysicalRect>,
+) {
+    if global_rect.intersect(&mb).is_none() {
+        return;
+    }
+    let local = PhysicalRect::new(
+        global_rect.x - mb.x,
+        global_rect.y - mb.y,
+        global_rect.width,
+        global_rect.height,
+    );
+    unmask_local_rounded_rect(surface, local, radius, curr_highlight);
+}
+
+fn unmask_toolbar_footprints(
+    surface: &mut Surface<'_>,
+    session: &CaptureSession,
+    mb: PhysicalRect,
+    scale: f32,
+    curr_highlight: Option<PhysicalRect>,
+) {
+    if let Some(layout) = session.toolbar_layout() {
+        let radius = crate::theme::ToolbarTheme::for_scale(scale).bar_radius;
+        unmask_global_rounded_rect(surface, layout.bar_rect, mb, radius, curr_highlight);
+    }
+    if let Some(menu) = session.shape_menu_layout() {
+        unmask_global_rounded_rect(surface, menu.rect, mb, 12.0 * scale, curr_highlight);
+    } else if let Some(menu) = session.toolbar_menu_layout() {
+        unmask_global_rounded_rect(surface, menu.rect, mb, 12.0 * scale, curr_highlight);
+    } else if let Some(qr) = session.qr_menu_layout() {
+        unmask_global_rounded_rect(surface, qr.rect, mb, 11.0 * scale, curr_highlight);
+    }
+}
+
+fn unmask_style_bar_footprints(
+    surface: &mut Surface<'_>,
+    session: &CaptureSession,
+    mb: PhysicalRect,
+    scale: f32,
+    curr_highlight: Option<PhysicalRect>,
+) {
+    if let Some(layout) = session.style_bar_layout() {
+        unmask_global_rounded_rect(surface, layout.bar_rect, mb, 10.0 * scale, curr_highlight);
+    }
+    if let Some(pop) = session.popup_layout() {
+        unmask_global_rounded_rect(surface, pop.rect(), mb, 10.0 * scale, curr_highlight);
     }
 }
 

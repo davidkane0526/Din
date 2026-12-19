@@ -429,6 +429,30 @@ pub(super) fn draw_toolbar(
     scale: f32,
     texts: &mut Vec<TextRun>,
 ) {
+    let Some((bar_local, hovered_btn)) = draw_toolbar_bar_only(surface, session, mb, scale) else {
+        return;
+    };
+    if draw_toolbar_menu_only(surface, session, mb, scale, texts) {
+        return;
+    }
+    if let Some((action, btn_local)) = hovered_btn {
+        draw_toolbar_tooltip_card(surface, session, mb, bar_local, action, btn_local, scale, texts);
+    }
+}
+
+pub(crate) fn draw_toolbar_tooltip_only(
+    surface: &mut Surface<'_>,
+    session: &CaptureSession,
+    mb: PhysicalRect,
+    scale: f32,
+    texts: &mut Vec<TextRun>,
+) {
+    if session.toolbar_menu != ToolbarMenu::None {
+        return;
+    }
+    let Some(action) = session.hovered_action else {
+        return;
+    };
     let Some(layout) = session.toolbar_layout() else {
         return;
     };
@@ -436,6 +460,72 @@ pub(super) fn draw_toolbar(
     if bar_global.intersect(&mb).is_none() {
         return;
     }
+    let bar_local = PhysicalRect::new(
+        bar_global.x - mb.x,
+        bar_global.y - mb.y,
+        bar_global.width,
+        bar_global.height,
+    );
+    let btn_global = layout
+        .buttons
+        .iter()
+        .find(|b| !b.rect.is_empty() && b.action == action)
+        .map(|b| b.rect)
+        .or_else(|| {
+            if action == ToolbarAction::QrCode {
+                layout.qr_button
+            } else if action == ToolbarAction::ToggleArrowMenu {
+                Some(layout.arrow_chevron_rect)
+            } else if action == ToolbarAction::ToggleTextMenu {
+                Some(layout.text_chevron_rect)
+            } else {
+                None
+            }
+        });
+    if let Some(bg) = btn_global {
+        let btn_local = PhysicalRect::new(bg.x - mb.x, bg.y - mb.y, bg.width, bg.height);
+        draw_toolbar_tooltip_card(surface, session, mb, bar_local, action, btn_local, scale, texts);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_toolbar_tooltip_card(
+    surface: &mut Surface<'_>,
+    session: &CaptureSession,
+    mb: PhysicalRect,
+    bar_local: PhysicalRect,
+    action: ToolbarAction,
+    btn_local: PhysicalRect,
+    scale: f32,
+    texts: &mut Vec<TextRun>,
+) {
+    let theme = ToolbarTheme::for_scale(scale);
+    let (label, keys) = toolbar_action_tooltip(session, action);
+    if !label.is_empty() {
+        let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, scale);
+        let tip_x = (btn_local.x + btn_local.width as i32 / 2 - tip_w / 2)
+            .clamp(8, (mb.width as i32 - tip_w - 8).max(8));
+        let tip_gap = theme.tooltip_gap;
+        let tip_y = if bar_local.y - tip_gap - tip_h >= 4 {
+            bar_local.y - tip_gap - tip_h
+        } else {
+            (bar_local.bottom() + tip_gap).min((mb.height as i32 - tip_h - 4).max(4))
+        };
+
+        let tip_rect = PhysicalRect::new(tip_x, tip_y, tip_w as u32, tip_h as u32);
+        draw_tooltip_card(surface, tip_rect, label, keys, scale, true, texts);
+    }
+}
+
+pub(crate) fn draw_toolbar_bar_only(
+    surface: &mut Surface<'_>,
+    session: &CaptureSession,
+    mb: PhysicalRect,
+    scale: f32,
+) -> Option<(PhysicalRect, Option<(ToolbarAction, PhysicalRect)>)> {
+    let layout = session.toolbar_layout()?;
+    let bar_global = layout.bar_rect;
+    bar_global.intersect(&mb)?;
 
     let bar_local = PhysicalRect::new(
         bar_global.x - mb.x,
@@ -602,6 +692,17 @@ pub(super) fn draw_toolbar(
         );
     }
 
+    Some((bar_local, hovered_btn))
+}
+
+pub(crate) fn draw_toolbar_menu_only(
+    surface: &mut Surface<'_>,
+    session: &CaptureSession,
+    mb: PhysicalRect,
+    scale: f32,
+    texts: &mut Vec<TextRun>,
+) -> bool {
+    let theme = ToolbarTheme::for_scale(scale);
     // 右键图形按钮打开屏幕画笔风格图形选择卡（不再重叠按钮提示气泡）。
     if let Some(menu) = session.shape_menu_layout() {
         let menu_local = PhysicalRect::new(
@@ -673,7 +774,7 @@ pub(super) fn draw_toolbar(
                 );
             }
         }
-        return;
+        return true;
     }
 
     // 打开下拉切换菜单时绘制 PixPin 风格白底圆角选项卡片（不再重叠按钮提示气泡）。
@@ -755,7 +856,7 @@ pub(super) fn draw_toolbar(
                 color: ov().text_hint,
             });
         }
-        return;
+        return true;
     }
 
     // 点击工具栏二维码图标后弹出紧凑白底卡片菜单（内容预览 + 复制链接/内容 + 打开链接）。
@@ -925,26 +1026,10 @@ pub(super) fn draw_toolbar(
                 });
             }
         }
-        return;
+        return true;
     }
 
-    if let Some((action, btn_local)) = hovered_btn {
-        let (label, keys) = toolbar_action_tooltip(session, action);
-        if !label.is_empty() {
-            let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, scale);
-            let tip_x = (btn_local.x + btn_local.width as i32 / 2 - tip_w / 2)
-                .clamp(8, (mb.width as i32 - tip_w - 8).max(8));
-            let tip_gap = theme.tooltip_gap;
-            let tip_y = if bar_local.y - tip_gap - tip_h >= 4 {
-                bar_local.y - tip_gap - tip_h
-            } else {
-                (bar_local.bottom() + tip_gap).min((mb.height as i32 - tip_h - 4).max(4))
-            };
-
-            let tip_rect = PhysicalRect::new(tip_x, tip_y, tip_w as u32, tip_h as u32);
-            draw_tooltip_card(surface, tip_rect, label, keys, scale, true, texts);
-        }
-    }
+    false
 }
 
 fn toolbar_action_tooltip(
@@ -985,6 +1070,17 @@ fn truncate_single_line(text: &str, max_width: f32, style: TextStyle, scale: f32
 }
 
 pub(super) fn draw_style_bar(
+    surface: &mut Surface<'_>,
+    session: &CaptureSession,
+    mb: PhysicalRect,
+    scale: f32,
+    texts: &mut Vec<TextRun>,
+) {
+    draw_style_bar_only(surface, session, mb, scale, texts);
+    draw_style_popup(surface, session, mb, scale, texts);
+}
+
+pub(crate) fn draw_style_bar_only(
     surface: &mut Surface<'_>,
     session: &CaptureSession,
     mb: PhysicalRect,
@@ -1651,8 +1747,6 @@ pub(super) fn draw_style_bar(
             }
         }
     }
-
-    draw_style_popup(surface, session, mb, scale, texts);
 }
 
 pub(crate) fn draw_chevron(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, up: bool) {
@@ -1795,7 +1889,7 @@ fn draw_arrow_style_preview(
     }
 }
 
-fn draw_style_popup(
+pub(crate) fn draw_style_popup(
     surface: &mut Surface<'_>,
     session: &CaptureSession,
     mb: PhysicalRect,
@@ -1959,13 +2053,15 @@ fn draw_style_popup(
                 scale,
             );
             surface.stroke_rounded_rect(local_pop, radius, 1.0, ov().border);
-            draw_popover_caret(
-                surface,
-                local_pop,
-                (anchor_x - mb.x) as f32,
-                anchor_above,
-                scale,
-            );
+            if !surface.premultiplied {
+                draw_popover_caret(
+                    surface,
+                    local_pop,
+                    (anchor_x - mb.x) as f32,
+                    anchor_above,
+                    scale,
+                );
+            }
 
             texts.push(TextRun {
                 x: label_rect.x - mb.x,

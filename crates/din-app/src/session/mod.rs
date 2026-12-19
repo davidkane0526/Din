@@ -384,6 +384,18 @@ pub enum PopupLayout {
     },
 }
 
+impl PopupLayout {
+    pub fn rect(&self) -> PhysicalRect {
+        match *self {
+            Self::LineStyles { rect, .. }
+            | Self::ArrowStyles { rect, .. }
+            | Self::StepFormats { rect, .. }
+            | Self::MosaicEffects { rect, .. }
+            | Self::Slider { rect, .. } => rect,
+        }
+    }
+}
+
 /// 工具栏二维码图标点击后弹出的紧凑悬浮卡片布局。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QrMenuLayout {

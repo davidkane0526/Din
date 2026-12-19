@@ -901,40 +901,38 @@ fn bring_settings_to_front(hwnd: HWND) {
             SW_SHOW
         };
         let _ = ShowWindow(hwnd, cmd);
+        // 无论 SetForegroundWindow 是否返回 true，先做一次瞬时置顶再取消，
+        // 彻底避免从托盘菜单关闭瞬间唤起设置窗时被压在原前台窗口后面导致“要点两次”。
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
         let _ = BringWindowToTop(hwnd);
         if !SetForegroundWindow(hwnd).as_bool() {
-            // 前台锁定时（例如由全局热键唤起）先短暂置顶再取消，保证窗口至少出现在最上层。
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-            );
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_NOTOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-            );
-            if !SetForegroundWindow(hwnd).as_bool() {
-                // 仍被拒绝：临时挂到当前前台线程的输入队列上再切，避免窗口出现在别的程序后面。
-                let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
-                let fg_tid =
-                    windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, None);
-                let my_tid = windows::Win32::System::Threading::GetCurrentThreadId();
-                if fg_tid != 0 && fg_tid != my_tid {
-                    use windows::Win32::System::Threading::AttachThreadInput;
-                    let _ = AttachThreadInput(my_tid, fg_tid, true);
-                    let _ = BringWindowToTop(hwnd);
-                    let _ = SetForegroundWindow(hwnd);
-                    let _ = AttachThreadInput(my_tid, fg_tid, false);
-                }
+            let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+            let fg_tid =
+                windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, None);
+            let my_tid = windows::Win32::System::Threading::GetCurrentThreadId();
+            if fg_tid != 0 && fg_tid != my_tid {
+                use windows::Win32::System::Threading::AttachThreadInput;
+                let _ = AttachThreadInput(my_tid, fg_tid, true);
+                let _ = BringWindowToTop(hwnd);
+                let _ = SetForegroundWindow(hwnd);
+                let _ = AttachThreadInput(my_tid, fg_tid, false);
             }
         }
         let _ = InvalidateRect(hwnd, None, false);
@@ -943,11 +941,15 @@ fn bring_settings_to_front(hwnd: HWND) {
         let _ = SetTimer(hwnd, TIMER_ENSURE_VISIBLE, 50, None);
     }
     // 首次 ShowWindow 期间 WM_SHOWWINDOW 到达时 IsWindowVisible 仍为 false，
-    // 伴生 BackdropHost 会跳过展示；窗口正式可见后再补一次同步与分层提交，确保单次点击即见界面。
+    // 伴生 BackdropHost 会跳过展示；窗口正式可见后再补一次尺寸与分层提交，确保单次点击即见界面。
     crate::glass_host::present_now(hwnd);
     SETTINGS_WIN.with(|slot| {
-        if let Ok(guard) = slot.try_borrow() {
-            if let Some(st) = guard.as_ref() {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(st) = guard.as_mut() {
+                if st.width > 0 && st.height > 0 {
+                    st.material
+                        .on_resize(st.width as u32, st.height as u32, 96.0 * st.scale);
+                }
                 st.material.sync();
             }
         }
@@ -1512,10 +1514,39 @@ unsafe extern "system" fn settings_wnd_proc(
             }
             if timer_id == TIMER_ENSURE_VISIBLE {
                 let _ = KillTimer(hwnd, TIMER_ENSURE_VISIBLE);
+                let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+                let vis = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
+                if !vis || fg != hwnd {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                    );
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_NOTOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                    );
+                    let _ = BringWindowToTop(hwnd);
+                    let _ = SetForegroundWindow(hwnd);
+                }
                 crate::glass_host::present_now(hwnd);
                 SETTINGS_WIN.with(|slot| {
-                    if let Ok(guard) = slot.try_borrow() {
-                        if let Some(st) = guard.as_ref() {
+                    if let Ok(mut guard) = slot.try_borrow_mut() {
+                        if let Some(st) = guard.as_mut() {
+                            if st.width > 0 && st.height > 0 {
+                                st.material
+                                    .on_resize(st.width as u32, st.height as u32, 96.0 * st.scale);
+                            }
                             st.material.sync();
                         }
                     }

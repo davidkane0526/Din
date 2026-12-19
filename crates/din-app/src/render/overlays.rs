@@ -324,8 +324,8 @@ fn compute_shortcut_guide_rect(
     })
 }
 
-pub(super) struct ShortcutGuideLayout {
-    pub(super) panel_rect: PhysicalRect,
+pub(crate) struct ShortcutGuideLayout {
+    pub(crate) panel_rect: PhysicalRect,
     rows: [(&'static str, &'static str); 13],
     pill_widths: [i32; 13],
     pad_x: i32,
@@ -340,7 +340,7 @@ pub(super) struct ShortcutGuideLayout {
     header_h: i32,
 }
 
-pub(super) fn compute_shortcut_guide_layout(
+pub(crate) fn compute_shortcut_guide_layout(
     session: &CaptureSession,
     mb: PhysicalRect,
     scale: f32,
@@ -462,7 +462,7 @@ pub(super) fn draw_shortcut_guide(
     }
 }
 
-pub(super) fn draw_shortcut_guide_with_layout(
+pub(crate) fn draw_shortcut_guide_with_layout(
     surface: &mut Surface<'_>,
     gl: &ShortcutGuideLayout,
     scale: f32,
@@ -540,7 +540,7 @@ pub(super) fn draw_shortcut_guide_with_layout(
     }
 }
 
-pub(super) fn magnifier_panel_rect(
+pub(crate) fn magnifier_panel_rect(
     session: &CaptureSession,
     mb: PhysicalRect,
     scale: f32,

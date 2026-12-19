@@ -41,7 +41,10 @@ use crate::canvas::ToolKind;
 use crate::color_picker::PickerHit;
 use crate::config::AnnotationPrefs;
 
-use crate::render::{render_monitor_incremental, MonitorCache, MonitorRenderState};
+use crate::overlay_panels::OverlayPanels;
+use crate::render::{
+    render_monitor_incremental_with_external_panels, MonitorCache, MonitorRenderState,
+};
 use crate::session::{
     ArrowHit, CaptureOutcome, CaptureSession, DragMode, HitTarget, PolylineHit, ResizeHandle,
     ShapeHit, SizeEditorClickResult, StyleAction, StylePopover, StyleWidget, ToolbarAction,
@@ -125,6 +128,8 @@ struct SharedState {
     session: CaptureSession,
     pin_viewport: Option<PinViewport>,
     windows: Vec<HWND>,
+    panels: Option<OverlayPanels>,
+    external_dkm_panels: bool,
     self_invalidated: Vec<bool>,
     force_full_blit: Vec<bool>,
     render_epoch: u64,
@@ -314,6 +319,9 @@ impl OverlayInner {
             .borrow()
             .snap_cancel
             .store(true, Ordering::Relaxed);
+        if let Some(mut panels) = self.shared.borrow_mut().panels.take() {
+            panels.destroy_all();
+        }
         let hwnds = std::mem::take(&mut self.shared.borrow_mut().windows);
         for hwnd in hwnds {
             unsafe {
@@ -386,11 +394,14 @@ impl ActiveOverlay {
             viewport.copy_visible_pixels(&mut session.snapshot, viewport.screen_rect);
         }
 
+        let external_dkm_panels = !crate::ui_snapshot::enabled();
         let shared = Rc::new(RefCell::new(SharedState {
             controller,
             session,
             pin_viewport: options.pin_viewport,
             windows: Vec::with_capacity(monitors.len()),
+            panels: None,
+            external_dkm_panels,
             self_invalidated: vec![false; monitors.len()],
             force_full_blit: vec![false; monitors.len()],
             render_epoch: 0,
@@ -408,12 +419,13 @@ impl ActiveOverlay {
             let cache = MonitorCache::build(&shared.borrow().session.snapshot, monitor);
             let fonts = FontSet::new(monitor.scale_factor().clamp(1.0, 3.0));
             let mut render_state = MonitorRenderState::default();
-            let output = render_monitor_incremental(
+            let output = render_monitor_incremental_with_external_panels(
                 &shared.borrow().session,
                 monitor,
                 &cache,
                 backbuffer.pixels_mut(),
                 &mut render_state,
+                external_dkm_panels,
             );
             fonts.draw_runs(backbuffer.mem_dc, &output.texts);
             ctx_vec.push(WindowCtx {
@@ -478,6 +490,13 @@ impl ActiveOverlay {
                 );
                 let _ = SetForegroundWindow(focus_hwnd);
                 let _ = SetFocus(focus_hwnd);
+            }
+
+            if external_dkm_panels {
+                let mut state = shared.borrow_mut();
+                let mut panels = OverlayPanels::new(focus_hwnd);
+                panels.sync(&state.session);
+                state.panels = Some(panels);
             }
 
             // 后台异步扫描可见窗口的 UIA 控件树，完成后通知主线程刷新最小单元吸附。
@@ -626,7 +645,7 @@ unsafe extern "system" fn overlay_wnd_proc(
             LRESULT(0)
         }
         WM_PAINT => {
-            let (was_self, force_full, dirty_rects, full_redraw) = {
+            let (was_self, force_full, dirty_rects, full_redraw, synced_epoch) = {
                 let mut shared = ctx.shared.borrow_mut();
                 let idx = ctx.monitor_index;
                 let was_self = shared.self_invalidated.get(idx).copied().unwrap_or(false);
@@ -638,24 +657,32 @@ unsafe extern "system" fn overlay_wnd_proc(
                     *slot = false;
                 }
                 let epoch = shared.render_epoch;
+                let external_dkm_panels = shared.external_dkm_panels;
                 if ctx.last_rendered_epoch != epoch {
                     let monitor = &shared.session.monitors[idx];
                     if ctx.last_monitor_bounds != monitor.bounds {
                         ctx.render_state = MonitorRenderState::default();
                         ctx.last_monitor_bounds = monitor.bounds;
                     }
-                    let output = render_monitor_incremental(
+                    let output = render_monitor_incremental_with_external_panels(
                         &shared.session,
                         monitor,
                         &ctx.cache,
                         ctx.backbuffer.pixels_mut(),
                         &mut ctx.render_state,
+                        external_dkm_panels,
                     );
                     ctx.fonts.draw_runs(ctx.backbuffer.mem_dc, &output.texts);
                     ctx.last_rendered_epoch = epoch;
-                    (was_self, force_full, output.dirty_rects, output.full_redraw)
+                    (
+                        was_self,
+                        force_full,
+                        output.dirty_rects,
+                        output.full_redraw,
+                        true,
+                    )
                 } else {
-                    (was_self, force_full, Vec::new(), false)
+                    (was_self, force_full, Vec::new(), false, false)
                 }
             };
 
@@ -695,6 +722,15 @@ unsafe extern "system" fn overlay_wnd_proc(
                 }
             }
             let _ = EndPaint(hwnd, &ps);
+            if synced_epoch {
+                let mut shared = ctx.shared.borrow_mut();
+                let SharedState {
+                    panels, session, ..
+                } = &mut *shared;
+                if let Some(panels) = panels.as_mut() {
+                    panels.sync(session);
+                }
+            }
             if crate::ui_snapshot::enabled() {
                 let (bw, bh) = (ctx.backbuffer.width, ctx.backbuffer.height);
                 crate::ui_snapshot::dump(hwnd, bw, bh, ctx.backbuffer.pixels_mut(), false);

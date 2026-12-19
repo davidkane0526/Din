@@ -14,6 +14,7 @@ mod logging;
 mod material_host;
 mod memory;
 mod overlay;
+mod overlay_panels;
 mod pin;
 mod record_result;
 mod record_ui;

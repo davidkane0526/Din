@@ -878,6 +878,10 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
     });
     crate::ui_snapshot::dump(hwnd, ww, wh, win.pixels(), true);
 
+    let pt_dst = POINT {
+        x: wr.left,
+        y: wr.top,
+    };
     let size = SIZE { cx: ww, cy: wh };
     let pt_src = POINT { x: 0, y: 0 };
     let blend = BLENDFUNCTION {
@@ -889,7 +893,7 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
     let _ = UpdateLayeredWindow(
         hwnd,
         None,
-        None,
+        Some(&pt_dst),
         Some(&size),
         win.dc,
         Some(&pt_src),
