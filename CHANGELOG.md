@@ -1,5 +1,20 @@
 # 更新日志
 
+## [v0.6.14] - 2026-12-19 — 截图秒开提速与设置中心首次显示加固
+
+### 🚀 优化与性能
+- **截图唤醒大幅提速（SDR 桌面直走 GDI）**：新增轻量 HDR 输出检测（`<2ms`），非 HDR 桌面直接跳过 DXGI Desktop Duplication 冷启与超时等待，直走 GDI `BitBlt` 截屏；HDR 桌面继续保留 DXGI FP16 色调映射。
+- **减少截屏与底图渲染耗时**：移除 GDI 像素缓冲的冗余零初始化开销；`MonitorCache::build` 在高分辨率屏幕上启用多线程并行生成压暗底图，并在日志中补充 `capture_ms` / `windows_ms` / `overlay_ms` 分段耗时记录。
+
+### 🐛 问题修复
+- **加固设置中心首次打开即刻显示**：`bring_settings_to_front` 补充 `SWP_SHOWWINDOW` 标志，并增加 50ms 一次性 `present_now` 与 `material.sync()` 兜底同步，彻底避免托盘菜单首次点击设置中心偶发未显窗的问题。
+
+### 📦 下载与校验
+- GitHub Releases：`https://github.com/davidkane0526/Din/releases/tag/v0.6.14`
+- 产物清单：
+  - `Din-Setup-v0.6.14-x64.exe` / `Din-Setup-v0.6.14-x64.exe.sha256`（Windows x64 安装版及校验文件）
+  - `din.exe` / `din.exe.sha256`（Windows x64 单文件便携版及校验文件）
+
 ## [v0.6.13] - 2026-12-19 — 截图浮层完整材质参数接入与屏幕画笔风格图形选单
 
 ### ✨ 新增功能
