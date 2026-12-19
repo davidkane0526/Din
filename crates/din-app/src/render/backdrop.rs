@@ -512,7 +512,7 @@ mod tests {
             overlay: 75,
             saturation: 160,
             brightness: 135,
-            tint: crate::theme::MaterialTint::Ocean,
+            tint: crate::theme::MaterialTint::Rose,
             tint_strength: 60,
             ..MaterialConfig::default()
         };
