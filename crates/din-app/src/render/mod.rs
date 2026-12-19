@@ -17,7 +17,7 @@ mod toolbar;
 pub(crate) use crate::icons::draw_toolbar_icon;
 pub(crate) use overlays::{
     compute_region_pill_local_rect, compute_shortcut_guide_layout, draw_shortcut_guide_with_layout,
-    magnifier_panel_rect, ShortcutGuideLayout,
+    magnifier_panel_rect,
 };
 pub(crate) use surface::Surface;
 pub(crate) use toolbar::{
@@ -286,6 +286,7 @@ impl Default for MonitorRenderState {
     }
 }
 
+#[cfg(test)]
 pub fn render_monitor(
     session: &CaptureSession,
     monitor: &MonitorInfo,
@@ -396,6 +397,7 @@ fn render_monitor_inner(
 
 /// 增量脏区渲染入口：首帧执行全屏绘制并建立图层状态，后续帧仅更新高光差集与发生变更/被波及的叠加层，
 /// 返回本帧需要绘制的 GDI 文本及局部 `BitBlt` 脏区列表，像素输出与全量渲染完全一致。
+#[cfg(test)]
 pub fn render_monitor_incremental(
     session: &CaptureSession,
     monitor: &MonitorInfo,
