@@ -404,11 +404,7 @@ impl AppController {
                 self.overlay = Some(overlay);
                 info!(
                     elapsed_ms = started.elapsed().as_millis(),
-                    capture_ms,
-                    windows_ms,
-                    overlay_ms,
-                    quick_copy_mode,
-                    "capture overlay ready"
+                    capture_ms, windows_ms, overlay_ms, quick_copy_mode, "capture overlay ready"
                 );
             }
             Err(err) => error!("failed to open capture overlays: {err}"),
