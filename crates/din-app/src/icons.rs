@@ -500,6 +500,7 @@ pub(crate) fn draw_toolbar_icon_sized(
         }
         ToolbarAction::ToggleArrowMenu
         | ToolbarAction::ToggleTextMenu
+        | ToolbarAction::SelectShapeKind(_)
         | ToolbarAction::SelectArrowGroupTool(_)
         | ToolbarAction::SelectTextGroupTool(_)
         | ToolbarAction::QrCopy

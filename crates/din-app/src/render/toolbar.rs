@@ -278,6 +278,21 @@ pub(super) fn collect_toolbar_bounds(
         mon_local,
     );
 
+    if let Some(menu) = session.shape_menu_layout() {
+        let menu_local = PhysicalRect::new(
+            menu.rect.x - mb.x,
+            menu.rect.y - mb.y,
+            menu.rect.width,
+            menu.rect.height,
+        );
+        push_clamped(
+            out,
+            shadow_bounds(menu_local, (3.5 * scale).round() as i32),
+            mon_local,
+        );
+        return;
+    }
+
     if let Some(menu) = session.toolbar_menu_layout() {
         let menu_local = PhysicalRect::new(
             menu.rect.x - mb.x,
@@ -587,6 +602,80 @@ pub(super) fn draw_toolbar(
         );
     }
 
+    // 右键图形按钮打开屏幕画笔风格图形选择卡（不再重叠按钮提示气泡）。
+    if let Some(menu) = session.shape_menu_layout() {
+        let menu_local = PhysicalRect::new(
+            menu.rect.x - mb.x,
+            menu.rect.y - mb.y,
+            menu.rect.width,
+            menu.rect.height,
+        );
+        let menu_radius = 12.0 * scale;
+        surface.draw_material_panel(
+            menu_local,
+            menu_radius,
+            (3.5 * scale).round() as i32,
+            ov().bg,
+            scale,
+        );
+        surface.stroke_rounded_rect(menu_local, menu_radius, theme.border_width, ov().border);
+
+        let box_px = toolbar_icon_box_px(scale * 1.05);
+        for (kind, label, gr) in menu.items {
+            let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
+            let is_active = session.canvas.shape_kind == kind;
+            let is_hov = session.hovered_action == Some(ToolbarAction::SelectShapeKind(kind));
+            if is_active {
+                surface.fill_rounded_rect(lr, 8.0 * scale, ov().active);
+            } else if is_hov {
+                surface.fill_rounded_rect(lr, 8.0 * scale, ov().hover);
+            }
+
+            let icon_color = if is_active { ACCENT } else { ov().icon };
+            let icon_cx = lr.x as f32 + 19.0 * scale;
+            let icon_cy = lr.y as f32 + lr.height as f32 * 0.5;
+            match kind {
+                ShapeKind::Line => draw_line_icon(surface, icon_cx, icon_cy, box_px, icon_color),
+                ShapeKind::Circle => {
+                    draw_shape_ellipse_icon(surface, icon_cx, icon_cy, scale * 1.05, icon_color)
+                }
+                ShapeKind::Ellipse => draw_oval_icon(surface, icon_cx, icon_cy, box_px, icon_color),
+                ShapeKind::Rect => draw_toolbar_icon(
+                    surface,
+                    ToolbarAction::Tool(ToolKind::Shape),
+                    icon_cx,
+                    icon_cy,
+                    scale * 1.05,
+                    icon_color,
+                ),
+            }
+
+            let label_x = lr.x + (36.0 * scale).round() as i32;
+            let check_w = (22.0 * scale).round() as i32;
+            let label_w = (lr.width as i32 - (36.0 * scale).round() as i32 - check_w).max(32);
+            texts.push(TextRun {
+                x: label_x,
+                y: lr.y,
+                width: label_w,
+                height: lr.height as i32,
+                text: label.into(),
+                style: TextStyle::UiRegular,
+                align: TextAlign::Left,
+                color: icon_color,
+            });
+            if is_active {
+                draw_checkmark_icon(
+                    surface,
+                    lr.right() as f32 - 13.0 * scale,
+                    icon_cy,
+                    12.0 * scale,
+                    ACCENT,
+                );
+            }
+        }
+        return;
+    }
+
     // 打开下拉切换菜单时绘制 PixPin 风格白底圆角选项卡片（不再重叠按钮提示气泡）。
     if let Some(menu) = session.toolbar_menu_layout() {
         let menu_local = PhysicalRect::new(
@@ -608,7 +697,9 @@ pub(super) fn draw_toolbar(
         let group_tool = match menu.kind {
             ToolbarMenu::ArrowGroup => session.arrow_group_tool,
             ToolbarMenu::TextGroup => session.text_group_tool,
-            ToolbarMenu::None | ToolbarMenu::Qr => session.arrow_group_tool,
+            ToolbarMenu::None | ToolbarMenu::ShapeGroup | ToolbarMenu::Qr => {
+                session.arrow_group_tool
+            }
         };
         for (kind, label, shortcut, gr) in menu.items {
             let lr = PhysicalRect::new(gr.x - mb.x, gr.y - mb.y, gr.width, gr.height);
@@ -862,10 +953,10 @@ fn toolbar_action_tooltip(
 ) -> (&'static str, &'static [&'static str]) {
     if action == ToolbarAction::Tool(ToolKind::Shape) {
         let label = match session.canvas.shape_kind {
-            ShapeKind::Line => "图形：直线（右键切换）",
-            ShapeKind::Circle => "图形：圆形（右键切换）",
-            ShapeKind::Ellipse => "图形：椭圆（右键切换）",
-            ShapeKind::Rect => "图形：矩形（右键切换）",
+            ShapeKind::Line => "图形：直线（再点循环 / 右键选单）",
+            ShapeKind::Circle => "图形：圆形（再点循环 / 右键选单）",
+            ShapeKind::Ellipse => "图形：椭圆（再点循环 / 右键选单）",
+            ShapeKind::Rect => "图形：矩形（再点循环 / 右键选单）",
         };
         (label, &[])
     } else {

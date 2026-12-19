@@ -179,6 +179,7 @@ pub enum DragMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarMenu {
     None,
+    ShapeGroup,
     ArrowGroup,
     TextGroup,
     Qr,
@@ -189,6 +190,7 @@ pub enum ToolbarAction {
     Tool(ToolKind),
     ToggleArrowMenu,
     ToggleTextMenu,
+    SelectShapeKind(ShapeKind),
     SelectArrowGroupTool(ToolKind),
     SelectTextGroupTool(ToolKind),
     Undo,
@@ -238,7 +240,9 @@ impl ToolbarAction {
             Self::Tool(ToolKind::Eraser) => ("橡皮擦", &[]),
             Self::ToggleArrowMenu => ("切换箭头 / 折线", &[]),
             Self::ToggleTextMenu => ("切换文本 / 水印", &[]),
-            Self::SelectArrowGroupTool(_) | Self::SelectTextGroupTool(_) => ("", &[]),
+            Self::SelectShapeKind(_)
+            | Self::SelectArrowGroupTool(_)
+            | Self::SelectTextGroupTool(_) => ("", &[]),
             Self::Undo => ("撤销", &["Ctrl", "Z"]),
             Self::LongScreenshot => ("长截图", &["L"]),
             Self::RecordScreen => ("录屏", &["G"]),
@@ -272,6 +276,11 @@ pub struct ToolbarMenuLayout {
     pub kind: ToolbarMenu,
     pub rect: PhysicalRect,
     pub items: [(ToolKind, &'static str, &'static str, PhysicalRect); 2],
+}
+
+pub struct ShapeMenuLayout {
+    pub rect: PhysicalRect,
+    pub items: [(ShapeKind, &'static str, PhysicalRect); 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1969,11 +1978,14 @@ impl CaptureSession {
             self.style_popover = StylePopover::None;
             return None;
         }
-        // 右键主工具栏图形按钮：循环切换图形种类（直线 / 圆形 / 椭圆 / 矩形）并激活图形工具。
+        // 右键主工具栏图形按钮：弹出屏幕画笔风格的图形选择菜单（直线 / 圆形 / 椭圆 / 矩形）。
         if self.hit_toolbar(self.cursor) == Some(ToolbarAction::Tool(ToolKind::Shape)) {
-            let next = self.canvas.shape_kind.cycle();
-            self.canvas.set_shape_kind(next);
-            self.canvas.select_tool(ToolKind::Shape);
+            self.toolbar_menu = if self.toolbar_menu == ToolbarMenu::ShapeGroup {
+                ToolbarMenu::None
+            } else {
+                ToolbarMenu::ShapeGroup
+            };
+            self.style_popover = StylePopover::None;
             return None;
         }
         // 右键二级样式条上的颜色色块：切换对应颜色标注的简易图层显隐（不删除标注）。

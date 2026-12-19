@@ -57,6 +57,17 @@ pub enum ShapeKind {
 }
 
 impl ShapeKind {
+    pub const ALL: [Self; 4] = [Self::Line, Self::Circle, Self::Ellipse, Self::Rect];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Line => "直线",
+            Self::Circle => "圆形",
+            Self::Ellipse => "椭圆",
+            Self::Rect => "矩形",
+        }
+    }
+
     pub const fn cycle(self) -> Self {
         match self {
             Self::Line => Self::Circle,

@@ -20,8 +20,16 @@ pub(crate) struct BackdropStyle {
     pub blur_radius_px: u32,
     /// 着色蒙版的最大不透明度（会再与浮层原底色自身的 Alpha 取较小值）。
     pub tint_alpha: u8,
-    /// 饱和度倍率（与 DKMaterial 面板参数的 115% 保持一致）。
+    /// 可选材质色调目标色（来自设置中心的「材质色调」）。
+    pub tint_color: Option<Rgba>,
+    /// 材质染色混合权重（0.0–0.65，来自「染色强度」）。
+    pub tint_mix: f32,
+    /// 饱和度倍率（来自设置中心的「色彩饱和度」，默认 1.15）。
     pub saturation: f32,
+    /// 画面亮度倍率（来自设置中心的「画面亮度」，默认 1.0）。
+    pub brightness: f32,
+    /// 亮度归一/云母通透混合权重（0.0–0.30，来自「系统亮度」与材质模式）。
+    pub luminosity_mix: f32,
     /// 忽略截图黑色遮罩，直接采样未压暗原图，使浅色与暗色模式下的半透明浮层保持清晰通透。
     pub ignore_veil: bool,
 }
@@ -35,19 +43,50 @@ pub(crate) fn style_for_config(cfg: &MaterialConfig, scale: f32) -> Option<Backd
     if !cfg.kind.is_enabled() {
         return None;
     }
-    let blur_radius_px = if cfg.kind == MaterialKind::AlphaTransparency {
+    let s = scale.max(1.0);
+    let blur_radius_px = match cfg.kind {
         // "透明"模式：只做半透明着色，不模糊。
-        0
-    } else {
-        // 设置里 0–100 的模糊强度按 0.5 DIP/级 换算成高斯 σ，再按显示器缩放转成物理像素。
-        ((cfg.blur as f32) * 0.5 * scale.max(1.0))
-            .round()
-            .clamp(0.0, 64.0) as u32
+        MaterialKind::AlphaTransparency => 0,
+        // Mica / MicaAlt：更柔和的大半径环境模糊。
+        MaterialKind::Mica | MaterialKind::MicaAlt => {
+            ((cfg.blur.max(36) as f32) * 0.65 * s).round().clamp(0.0, 64.0) as u32
+        }
+        // 亚克力 / 高斯模糊 / Aero：按 0.5 DIP/级 换算成高斯 σ，再按显示器缩放转成物理像素。
+        _ => ((cfg.blur as f32) * 0.5 * s).round().clamp(0.0, 64.0) as u32,
     };
+    let base_alpha = scale_alpha(45, 225, cfg.opacity) as f32;
+    let overlay_delta = (cfg.overlay.clamp(0, 100) as f32 - 24.0) * 0.9;
+    let kind_bias = match cfg.kind {
+        MaterialKind::Mica | MaterialKind::MicaAlt => 18.0,
+        MaterialKind::AlphaTransparency => -12.0,
+        _ => 0.0,
+    };
+    let tint_alpha = (base_alpha + overlay_delta + kind_bias)
+        .round()
+        .clamp(24.0, 240.0) as u8;
+    let tint_color = cfg.tint.panel_tint(cfg.is_dark());
+    let tint_mix = if tint_color.is_some() {
+        ((cfg.tint_strength.clamp(0, 100) as f32 + 12.0).clamp(0.0, 100.0) / 100.0) * 0.65
+    } else {
+        0.0
+    };
+    let saturation = (cfg.saturation.clamp(0, 200) as f32) / 100.0;
+    let brightness = (cfg.brightness.clamp(0, 200) as f32) / 100.0;
+    let luma_scale = if matches!(cfg.kind, MaterialKind::Mica | MaterialKind::MicaAlt) {
+        0.30
+    } else {
+        0.12
+    };
+    let luminosity_mix = ((cfg.luminosity.clamp(0, 100) as f32) / 100.0) * luma_scale;
+
     Some(BackdropStyle {
         blur_radius_px,
-        tint_alpha: scale_alpha(70, 220, cfg.opacity),
-        saturation: 1.15,
+        tint_alpha,
+        tint_color,
+        tint_mix,
+        saturation,
+        brightness,
+        luminosity_mix,
         ignore_veil: true,
     })
 }
@@ -104,7 +143,34 @@ impl Surface<'_> {
         self.draw_soft_shadow(r, radius, shadow_offset_y);
 
         let tint_a = style.tint_alpha.min(color.a);
-        self.paint_backdrop(r, radius, clip, &backdrop, color, tint_a, style.saturation);
+        let effective_tint = if let Some(tc) = style.tint_color {
+            let w = style.tint_mix;
+            Rgba::new(
+                (color.r as f32 * (1.0 - w) + tc.r as f32 * w)
+                    .round()
+                    .clamp(0.0, 255.0) as u8,
+                (color.g as f32 * (1.0 - w) + tc.g as f32 * w)
+                    .round()
+                    .clamp(0.0, 255.0) as u8,
+                (color.b as f32 * (1.0 - w) + tc.b as f32 * w)
+                    .round()
+                    .clamp(0.0, 255.0) as u8,
+                color.a,
+            )
+        } else {
+            color
+        };
+        self.paint_backdrop(
+            r,
+            radius,
+            clip,
+            &backdrop,
+            effective_tint,
+            tint_a,
+            style.saturation,
+            style.brightness,
+            style.luminosity_mix,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -117,6 +183,8 @@ impl Surface<'_> {
         tint: Rgba,
         tint_a: u8,
         saturation: f32,
+        brightness: f32,
+        luminosity_mix: f32,
     ) {
         let cw = clip.width as usize;
         let cx = r.x as f32 + r.width as f32 * 0.5;
@@ -147,6 +215,20 @@ impl Surface<'_> {
                     backdrop[si + 2] as f32,
                 ];
                 saturate(&mut m, saturation);
+                if (brightness - 1.0).abs() >= f32::EPSILON {
+                    for c in &mut m {
+                        *c = (*c * brightness).clamp(0.0, 255.0);
+                    }
+                }
+                if luminosity_mix > 0.0 {
+                    let luma = 0.0722 * m[0] + 0.7152 * m[1] + 0.2126 * m[2];
+                    let target_luma =
+                        0.0722 * tint_rgb[0] + 0.7152 * tint_rgb[1] + 0.2126 * tint_rgb[2];
+                    let lift = (target_luma - luma) * luminosity_mix;
+                    for c in &mut m {
+                        *c = (*c + lift).clamp(0.0, 255.0);
+                    }
+                }
                 let di = (py as usize * self.width + px as usize) * 4;
                 for c in 0..3 {
                     let mat = m[c] * (1.0 - ta) + tint_rgb[c] * ta;
@@ -356,6 +438,8 @@ mod tests {
                 Rgba::new(255, 255, 255, 255),
                 128,
                 1.0,
+                1.0,
+                0.0,
             );
         }
         // 面板中心：条纹被模糊成中间灰，再叠 50% 白 → 明显偏亮且不再是纯黑/纯白。
@@ -407,5 +491,39 @@ mod tests {
                 "mode = {theme_mode:?}, center = {center_b}"
             );
         }
+    }
+
+    #[test]
+    fn backdrop_style_reflects_material_params() {
+        let low = MaterialConfig {
+            kind: MaterialKind::GaussianBlur,
+            blur: 10,
+            opacity: 30,
+            overlay: 10,
+            saturation: 80,
+            brightness: 70,
+            tint: crate::theme::MaterialTint::Auto,
+            ..MaterialConfig::default()
+        };
+        let high = MaterialConfig {
+            kind: MaterialKind::Mica,
+            blur: 40,
+            opacity: 80,
+            overlay: 75,
+            saturation: 160,
+            brightness: 135,
+            tint: crate::theme::MaterialTint::Ocean,
+            tint_strength: 60,
+            ..MaterialConfig::default()
+        };
+        let s_low = style_for_config(&low, 1.0).unwrap();
+        let s_high = style_for_config(&high, 1.0).unwrap();
+        assert!(s_high.blur_radius_px > s_low.blur_radius_px);
+        assert!(s_high.tint_alpha > s_low.tint_alpha);
+        assert!(s_high.saturation > s_low.saturation);
+        assert!(s_high.brightness > s_low.brightness);
+        assert!(s_low.tint_color.is_none());
+        assert!(s_high.tint_color.is_some());
+        assert!(s_high.tint_mix > 0.0);
     }
 }

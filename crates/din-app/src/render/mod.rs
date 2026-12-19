@@ -148,6 +148,7 @@ enum LayerKey {
     Toolbar {
         bar_rect: PhysicalRect,
         active_tool: Option<ToolKind>,
+        shape_kind: ShapeKind,
         arrow_group_tool: ToolKind,
         text_group_tool: ToolKind,
         toolbar_menu: ToolbarMenu,
@@ -531,6 +532,7 @@ pub fn render_monitor_incremental(
                 curr_keys[LAYER_TOOLBAR] = LayerKey::Toolbar {
                     bar_rect: layout.bar_rect,
                     active_tool: session.canvas.active_tool,
+                    shape_kind: session.canvas.shape_kind,
                     arrow_group_tool: session.arrow_group_tool,
                     text_group_tool: session.text_group_tool,
                     toolbar_menu: session.toolbar_menu,

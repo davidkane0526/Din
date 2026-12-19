@@ -14,9 +14,9 @@ use crate::text::{measure_text_width, TextStyle};
 use crate::theme::ToolbarTheme;
 
 use super::{
-    CaptureOutcome, CaptureSession, DragMode, PopupLayout, QrMenuLayout, SliderTarget, StyleAction,
-    StyleBarLayout, StyleItem, StylePopover, StyleWidget, ToolbarAction, ToolbarButton,
-    ToolbarLayout, ToolbarMenu, ToolbarMenuLayout,
+    CaptureOutcome, CaptureSession, DragMode, PopupLayout, QrMenuLayout, ShapeMenuLayout,
+    SliderTarget, StyleAction, StyleBarLayout, StyleItem, StylePopover, StyleWidget,
+    ToolbarAction, ToolbarButton, ToolbarLayout, ToolbarMenu, ToolbarMenuLayout,
 };
 
 impl CaptureSession {
@@ -175,7 +175,7 @@ impl CaptureSession {
         let anchor_btn = match self.toolbar_menu {
             ToolbarMenu::ArrowGroup => bar.buttons[2].rect,
             ToolbarMenu::TextGroup => bar.buttons[3].rect,
-            ToolbarMenu::None | ToolbarMenu::Qr => return None,
+            ToolbarMenu::None | ToolbarMenu::ShapeGroup | ToolbarMenu::Qr => return None,
         };
         let anchor_x = anchor_btn.x - (6.0 * scale).round() as i32;
         let mx = anchor_x.clamp(mb.x + 8, (mb.right() - menu_w - 8).max(mb.x + 8));
@@ -201,10 +201,53 @@ impl CaptureSession {
                 (ToolKind::Text, "文本", "Shift+8", r0),
                 (ToolKind::Watermark, "水印", "Shift+-", r1),
             ],
-            ToolbarMenu::None | ToolbarMenu::Qr => return None,
+            ToolbarMenu::None | ToolbarMenu::ShapeGroup | ToolbarMenu::Qr => return None,
         };
         Some(ToolbarMenuLayout {
             kind: self.toolbar_menu,
+            rect: PhysicalRect::new(mx, my, menu_w as u32, menu_h as u32),
+            items,
+        })
+    }
+
+    /// 图形按钮右键弹出的屏幕画笔风格紧凑选择卡片（直线 / 圆形 / 椭圆 / 矩形）。
+    pub fn shape_menu_layout(&self) -> Option<ShapeMenuLayout> {
+        if self.toolbar_menu != ToolbarMenu::ShapeGroup {
+            return None;
+        }
+        let bar = self.toolbar_layout()?;
+        let monitor = self.monitor_for(PhysicalPoint::new(bar.bar_rect.x, bar.bar_rect.y))?;
+        let mb = monitor.bounds;
+        let scale = monitor.scale_factor().clamp(1.0, 3.0);
+
+        let pad = (6.0 * scale).round() as i32;
+        let row_h = (30.0 * scale).round() as i32;
+        let row_gap = (2.0 * scale).round() as i32;
+        let item_w = (128.0 * scale).round() as i32;
+        let menu_w = item_w + pad * 2;
+        let menu_h = pad * 2 + row_h * 4 + row_gap * 3;
+        let gap_y = (8.0 * scale).round() as i32;
+
+        let anchor_btn = bar.buttons[0].rect;
+        let anchor_x = anchor_btn.x - (6.0 * scale).round() as i32;
+        let mx = anchor_x.clamp(mb.x + 8, (mb.right() - menu_w - 8).max(mb.x + 8));
+        let my = if bar.bar_rect.y - gap_y - menu_h >= mb.y + 8 {
+            bar.bar_rect.y - gap_y - menu_h
+        } else {
+            (bar.bar_rect.bottom() + gap_y).min((mb.bottom() - menu_h - 8).max(mb.y + 8))
+        };
+
+        let items = std::array::from_fn(|idx| {
+            let kind = ShapeKind::ALL[idx];
+            let r = PhysicalRect::new(
+                mx + pad,
+                my + pad + idx as i32 * (row_h + row_gap),
+                item_w as u32,
+                row_h as u32,
+            );
+            (kind, kind.label(), r)
+        });
+        Some(ShapeMenuLayout {
             rect: PhysicalRect::new(mx, my, menu_w as u32, menu_h as u32),
             items,
         })
@@ -1100,12 +1143,17 @@ impl CaptureSession {
     }
 
     pub fn hit_toolbar(&self, pt: PhysicalPoint) -> Option<ToolbarAction> {
+        if let Some(menu) = self.shape_menu_layout() {
+            if let Some(&(kind, _, _)) = menu.items.iter().find(|(_, _, r)| r.contains(pt)) {
+                return Some(ToolbarAction::SelectShapeKind(kind));
+            }
+        }
         if let Some(menu) = self.toolbar_menu_layout() {
             if let Some(&(kind, _, _, _)) = menu.items.iter().find(|(_, _, _, r)| r.contains(pt)) {
                 return Some(match menu.kind {
                     ToolbarMenu::ArrowGroup => ToolbarAction::SelectArrowGroupTool(kind),
                     ToolbarMenu::TextGroup => ToolbarAction::SelectTextGroupTool(kind),
-                    ToolbarMenu::None | ToolbarMenu::Qr => return None,
+                    ToolbarMenu::None | ToolbarMenu::ShapeGroup | ToolbarMenu::Qr => return None,
                 });
             }
         }
@@ -1182,12 +1230,30 @@ impl CaptureSession {
                 None
             }
             ToolbarAction::QrCopy | ToolbarAction::QrOpenUrl => None,
+            ToolbarAction::SelectShapeKind(kind) => {
+                self.toolbar_menu = ToolbarMenu::None;
+                self.style_popover = StylePopover::None;
+                self.canvas.set_shape_kind(kind);
+                self.canvas.select_tool(ToolKind::Shape);
+                None
+            }
             ToolbarAction::SelectArrowGroupTool(kind) => {
                 self.select_arrow_group_tool(kind);
                 None
             }
             ToolbarAction::SelectTextGroupTool(kind) => {
                 self.select_text_group_tool(kind);
+                None
+            }
+            ToolbarAction::Tool(ToolKind::Shape) => {
+                self.toolbar_menu = ToolbarMenu::None;
+                self.style_popover = StylePopover::None;
+                if self.canvas.active_tool == Some(ToolKind::Shape) {
+                    let next = self.canvas.shape_kind.cycle();
+                    self.canvas.set_shape_kind(next);
+                } else {
+                    self.canvas.select_tool(ToolKind::Shape);
+                }
                 None
             }
             ToolbarAction::Tool(kind) => {
