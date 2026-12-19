@@ -48,9 +48,9 @@ pub(crate) fn style_for_config(cfg: &MaterialConfig, scale: f32) -> Option<Backd
         // "透明"模式：只做半透明着色，不模糊。
         MaterialKind::AlphaTransparency => 0,
         // Mica / MicaAlt：更柔和的大半径环境模糊。
-        MaterialKind::Mica | MaterialKind::MicaAlt => {
-            ((cfg.blur.max(36) as f32) * 0.65 * s).round().clamp(0.0, 64.0) as u32
-        }
+        MaterialKind::Mica | MaterialKind::MicaAlt => ((cfg.blur.max(36) as f32) * 0.65 * s)
+            .round()
+            .clamp(0.0, 64.0) as u32,
         // 亚克力 / 高斯模糊 / Aero：按 0.5 DIP/级 换算成高斯 σ，再按显示器缩放转成物理像素。
         _ => ((cfg.blur as f32) * 0.5 * s).round().clamp(0.0, 64.0) as u32,
     };

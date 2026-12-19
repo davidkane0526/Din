@@ -15,8 +15,8 @@ use crate::theme::ToolbarTheme;
 
 use super::{
     CaptureOutcome, CaptureSession, DragMode, PopupLayout, QrMenuLayout, ShapeMenuLayout,
-    SliderTarget, StyleAction, StyleBarLayout, StyleItem, StylePopover, StyleWidget,
-    ToolbarAction, ToolbarButton, ToolbarLayout, ToolbarMenu, ToolbarMenuLayout,
+    SliderTarget, StyleAction, StyleBarLayout, StyleItem, StylePopover, StyleWidget, ToolbarAction,
+    ToolbarButton, ToolbarLayout, ToolbarMenu, ToolbarMenuLayout,
 };
 
 impl CaptureSession {
