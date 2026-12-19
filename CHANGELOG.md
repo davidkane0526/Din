@@ -1,5 +1,20 @@
 # 更新日志
 
+## [v0.6.15] - 2026-12-19 — 截图浮层独立 DKMaterial 窗口统一与设置中心首次前置加固
+
+### ✨ 新增功能
+- **截图浮层全面升级为独立 `DKMaterial` 窗口**：将截图遮罩中的快捷键提示卡、标注主工具栏、二级样式条、工具栏下拉菜单与样式弹层拆分为 5 个独立的鼠标穿透（`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`）原生 `DKMaterial` 浮窗，与设置中心、托盘菜单及屏幕画笔共享同一套 GPU 材质引擎与调色盘，视觉观感彻底统一。
+- **独立浮窗底图自动抠除黑幕**：底层截图遮罩自动抠除独立浮窗圆角区域背后的压暗黑幕（同时跳过选区高亮区域不破坏标注），避免透明材质与黑幕叠加发灰。
+
+### 🐛 问题修复
+- **加固设置中心首次点击前置与显示**：`UpdateLayeredWindow` 显式传入窗口左上角坐标；`bring_settings_to_front` 每次呼出均执行 `HWND_TOPMOST -> HWND_NOTOPMOST` + `SetForegroundWindow`（带 `AttachThreadInput` 兜底）并在首帧提交后立即同步 `material.on_resize` / `material.sync`；50ms 兜底定时器同步检测不可见或未获焦状态并重新置前，彻底消除偶发需点击两次才显示的问题。
+
+### 📦 下载与校验
+- GitHub Releases：`https://github.com/davidkane0526/Din/releases/tag/v0.6.15`
+- 产物清单：
+  - `Din-Setup-v0.6.15-x64.exe` / `Din-Setup-v0.6.15-x64.exe.sha256`（Windows x64 安装版及校验文件）
+  - `din.exe` / `din.exe.sha256`（Windows x64 单文件便携版及校验文件）
+
 ## [v0.6.14] - 2026-12-19 — 截图秒开提速与设置中心首次显示加固
 
 ### 🚀 优化与性能
