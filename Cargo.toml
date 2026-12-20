@@ -37,7 +37,8 @@ panic = "abort"
 debug = false
 incremental = false
 
-# 像素编解码与拼接热点保留速度优化（opt-level=s：速度导向但压体积，
+# PNG 编解码热点保留速度优化（opt-level=s），其余热点包 opt-level=z 压体积
+# （din.exe 硬上限 2 MiB 且要留余量，CI 有体积门禁）；原注释：
 # din.exe 硬上限 2 MiB，CI 有体积门禁），其余 UI/控制模块优先压减体积
 [profile.release.package.png]
 opt-level = "s"
@@ -46,13 +47,13 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.flate2]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.miniz_oxide]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.din-stitch]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.din-recorder]
-opt-level = "s"
+opt-level = "z"
