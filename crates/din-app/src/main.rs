@@ -278,6 +278,10 @@ impl AppController {
         }
         pin::apply_pin_preferences(
             &next.pin_card_style,
+            &next.pin_glow_color,
+            next.pin_glow_thickness,
+            next.pin_glow_brightness,
+            &next.pin_glow_display,
             &next.pin_double_click,
             next.pin_default_topmost,
         );
@@ -750,6 +754,10 @@ fn run_app() -> Result<(), PlatformError> {
     material_host::set_active_config(material_host::MaterialConfig::from_app_config(&config));
     pin::apply_pin_preferences(
         &config.pin_card_style,
+        &config.pin_glow_color,
+        config.pin_glow_thickness,
+        config.pin_glow_brightness,
+        &config.pin_glow_display,
         &config.pin_double_click,
         config.pin_default_topmost,
     );

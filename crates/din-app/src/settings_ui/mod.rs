@@ -251,6 +251,34 @@ pub(super) const PIN_CARD_STYLE_OPTIONS: [(&str, &str); 2] = [
     ("minimal", "极简柔和灰影"),
 ];
 
+pub(super) const PIN_GLOW_COLOR_OPTIONS: [(&str, &str); 7] = [
+    ("blue", "蓝色（默认）"),
+    ("cyan", "青色"),
+    ("purple", "紫色"),
+    ("pink", "粉色"),
+    ("orange", "橙色"),
+    ("green", "绿色"),
+    ("white", "白色"),
+];
+
+pub(super) const PIN_GLOW_THICKNESS_OPTIONS: [(u32, &str); 4] = [
+    (60, "细（60%）"),
+    (100, "标准（100%）"),
+    (150, "粗（150%）"),
+    (200, "特粗（200%）"),
+];
+
+pub(super) const PIN_GLOW_BRIGHTNESS_OPTIONS: [(u32, &str); 5] = [
+    (50, "柔和（50%）"),
+    (75, "偏柔和（75%）"),
+    (100, "标准（100%）"),
+    (125, "明亮（125%）"),
+    (150, "醒目（150%）"),
+];
+
+pub(super) const PIN_GLOW_DISPLAY_OPTIONS: [(&str, &str); 2] =
+    [("always", "始终显示"), ("hover", "鼠标悬停时显示")];
+
 pub(super) const PIN_DBLCLK_OPTIONS: [(&str, &str); 3] = [
     ("close", "关闭贴图（默认）"),
     ("reset", "还原 100% 原始尺寸"),
@@ -371,6 +399,10 @@ pub(super) enum DropdownId {
     HistoryLimit,
     SnapMode,
     PinCardStyle,
+    PinGlowColor,
+    PinGlowThickness,
+    PinGlowBrightness,
+    PinGlowDisplay,
     PinDoubleClick,
     SaveNameFormat,
     AnnoThickness,
@@ -2561,6 +2593,30 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
             if let Some(&(k, _)) = PIN_CARD_STYLE_OPTIONS.get(idx) {
                 st.config.pin_card_style = k.to_string();
                 persist_config(st, "贴图光晕外观已实时更新", false);
+            }
+        }
+        DropdownId::PinGlowColor => {
+            if let Some(&(k, _)) = PIN_GLOW_COLOR_OPTIONS.get(idx) {
+                st.config.pin_glow_color = k.to_string();
+                persist_config(st, "贴图光晕颜色已实时更新", false);
+            }
+        }
+        DropdownId::PinGlowThickness => {
+            if let Some(&(v, _)) = PIN_GLOW_THICKNESS_OPTIONS.get(idx) {
+                st.config.pin_glow_thickness = v;
+                persist_config(st, "贴图光晕粗细已实时更新", false);
+            }
+        }
+        DropdownId::PinGlowBrightness => {
+            if let Some(&(v, _)) = PIN_GLOW_BRIGHTNESS_OPTIONS.get(idx) {
+                st.config.pin_glow_brightness = v;
+                persist_config(st, "贴图光晕亮度已实时更新", false);
+            }
+        }
+        DropdownId::PinGlowDisplay => {
+            if let Some(&(k, _)) = PIN_GLOW_DISPLAY_OPTIONS.get(idx) {
+                st.config.pin_glow_display = k.to_string();
+                persist_config(st, "贴图光晕显示方式已实时更新", false);
             }
         }
         DropdownId::PinDoubleClick => {

@@ -108,6 +108,14 @@ pub struct AppConfig {
     pub file_prefix: String,
     pub save_name_format: String,
     pub pin_card_style: String,
+    /// 贴图光晕颜色预设（blue/cyan/purple/pink/orange/green/white）。
+    pub pin_glow_color: String,
+    /// 贴图光晕粗细（百分比，60/100/150/200）。
+    pub pin_glow_thickness: u32,
+    /// 贴图光晕亮度（百分比，50/75/100/125/150）。
+    pub pin_glow_brightness: u32,
+    /// 贴图光晕显示方式：always 始终显示，hover 仅鼠标悬停时显示。
+    pub pin_glow_display: String,
     pub pin_double_click: String,
     pub pin_default_topmost: bool,
     pub ocr_engine: String,
@@ -378,6 +386,10 @@ impl Default for AppConfig {
             file_prefix: "Din".into(),
             save_name_format: "datetime".into(),
             pin_card_style: "elevated".into(),
+            pin_glow_color: "blue".into(),
+            pin_glow_thickness: 100,
+            pin_glow_brightness: 100,
+            pin_glow_display: "always".into(),
             pin_double_click: "close".into(),
             pin_default_topmost: true,
             record_format: "mp4".into(),
@@ -641,6 +653,22 @@ impl AppConfig {
         out.push_str(&format!(
             "pin_card_style = \"{}\"\n",
             escape_toml(&self.pin_card_style)
+        ));
+        out.push_str(&format!(
+            "pin_glow_color = \"{}\"\n",
+            escape_toml(&self.pin_glow_color)
+        ));
+        out.push_str(&format!(
+            "pin_glow_thickness = {}\n",
+            self.pin_glow_thickness
+        ));
+        out.push_str(&format!(
+            "pin_glow_brightness = {}\n",
+            self.pin_glow_brightness
+        ));
+        out.push_str(&format!(
+            "pin_glow_display = \"{}\"\n",
+            escape_toml(&self.pin_glow_display)
         ));
         out.push_str(&format!(
             "pin_double_click = \"{}\"\n",
@@ -1166,6 +1194,31 @@ impl AppConfig {
                     let s = unescape_toml(val);
                     if matches!(s.as_str(), "elevated" | "minimal") {
                         cfg.pin_card_style = s;
+                    }
+                }
+                "pin_glow_color" => {
+                    let s = unescape_toml(val);
+                    if matches!(
+                        s.as_str(),
+                        "blue" | "cyan" | "purple" | "pink" | "orange" | "green" | "white"
+                    ) {
+                        cfg.pin_glow_color = s;
+                    }
+                }
+                "pin_glow_thickness" => {
+                    if let Ok(v) = val.parse::<u32>() {
+                        cfg.pin_glow_thickness = v.clamp(40, 250);
+                    }
+                }
+                "pin_glow_brightness" => {
+                    if let Ok(v) = val.parse::<u32>() {
+                        cfg.pin_glow_brightness = v.clamp(20, 200);
+                    }
+                }
+                "pin_glow_display" => {
+                    let s = unescape_toml(val);
+                    if matches!(s.as_str(), "always" | "hover") {
+                        cfg.pin_glow_display = s;
                     }
                 }
                 "pin_double_click" => {
@@ -1847,6 +1900,10 @@ mod tests {
             file_prefix: "Shot".into(),
             save_name_format: "timestamp".into(),
             pin_card_style: "minimal".into(),
+            pin_glow_color: "purple".into(),
+            pin_glow_thickness: 150,
+            pin_glow_brightness: 75,
+            pin_glow_display: "hover".into(),
             pin_double_click: "reset".into(),
             pin_default_topmost: false,
             record_format: "gif".into(),

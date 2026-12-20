@@ -83,6 +83,14 @@ enum PinDoubleClick {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PinPrefs {
     elevated_card: bool,
+    /// 光晕颜色（RGB），边框与外发光共用。
+    glow_rgb: (u8, u8, u8),
+    /// 光晕粗细百分比（扩散范围与窗口阴影边距同步缩放）。
+    glow_thickness: u32,
+    /// 光晕亮度百分比（峰值不透明度缩放）。
+    glow_brightness: u32,
+    /// true 时光晕仅在鼠标悬停贴图时显示，平时只留中性柔和投影。
+    glow_on_hover: bool,
     double_click: PinDoubleClick,
     default_topmost: bool,
 }
@@ -91,9 +99,26 @@ impl Default for PinPrefs {
     fn default() -> Self {
         Self {
             elevated_card: true,
+            glow_rgb: glow_color_rgb("blue"),
+            glow_thickness: 100,
+            glow_brightness: 100,
+            glow_on_hover: false,
             double_click: PinDoubleClick::Close,
             default_topmost: true,
         }
+    }
+}
+
+/// 光晕颜色预设，未知键回退默认蓝色。
+const fn glow_color_rgb(key: &str) -> (u8, u8, u8) {
+    match key.as_bytes() {
+        b"cyan" => (34, 211, 238),
+        b"purple" => (168, 85, 247),
+        b"pink" => (236, 72, 153),
+        b"orange" => (249, 115, 22),
+        b"green" => (34, 197, 94),
+        b"white" => (226, 232, 240),
+        _ => (37, 124, 255),
     }
 }
 
@@ -107,13 +132,15 @@ struct PinChromeMetrics {
 }
 
 impl PinChromeMetrics {
-    const fn for_style(elevated: bool) -> Self {
+    fn for_style(elevated: bool, glow_thickness: u32) -> Self {
         if elevated {
-            // 参考 PixPin 贴图效果：紧贴原图的 1px 主题蓝边框 + 四周柔和对称蓝色外发光光晕，零多余白边。
+            // 参考 PixPin 贴图效果：紧贴原图的 1px 彩色边框 + 四周柔和对称外发光光晕，零多余白边。
+            // 光晕粗细同步缩放阴影边距，避免粗光晕被窗口边缘裁切。
+            let shadow = (12 * glow_thickness / 100).clamp(8, 28) as i32;
             Self {
-                shadow_x: 12,
-                shadow_top: 12,
-                shadow_bottom: 12,
+                shadow_x: shadow,
+                shadow_top: shadow,
+                shadow_bottom: shadow,
                 mat_pad: 1,
                 card_radius: 1.0,
             }
@@ -150,10 +177,23 @@ pub fn set_controller_hwnd(hwnd: HWND) {
     CONTROLLER_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
 }
 
-/// 同步设置中心的贴图偏好（外观卡片背景、双击行为、默认置顶），并实时刷新所有已打开的贴图外观。
-pub fn apply_pin_preferences(card_style: &str, double_click: &str, default_topmost: bool) {
+/// 同步设置中心的贴图偏好（外观/光晕、双击行为、默认置顶），并实时刷新所有已打开的贴图外观。
+#[allow(clippy::too_many_arguments)]
+pub fn apply_pin_preferences(
+    card_style: &str,
+    glow_color: &str,
+    glow_thickness: u32,
+    glow_brightness: u32,
+    glow_display: &str,
+    double_click: &str,
+    default_topmost: bool,
+) {
     let next = PinPrefs {
         elevated_card: card_style != "minimal",
+        glow_rgb: glow_color_rgb(glow_color),
+        glow_thickness: glow_thickness.clamp(40, 250),
+        glow_brightness: glow_brightness.clamp(20, 200),
+        glow_on_hover: glow_display == "hover",
         double_click: match double_click {
             "reset" => PinDoubleClick::Reset,
             "none" => PinDoubleClick::None,
@@ -168,7 +208,7 @@ pub fn apply_pin_preferences(card_style: &str, double_click: &str, default_topmo
         old
     });
 
-    if prev.elevated_card != next.elevated_card {
+    if prev != next {
         let hwnds: Vec<HWND> = ACTIVE_PINS.with(|v| v.borrow().clone());
         for hwnd in hwnds {
             unsafe {
@@ -180,8 +220,8 @@ pub fn apply_pin_preferences(card_style: &str, double_click: &str, default_topmo
                     continue;
                 }
                 let state = &mut *ptr;
-                let old_m = PinChromeMetrics::for_style(state.elevated_card);
-                let new_m = PinChromeMetrics::for_style(next.elevated_card);
+                let old_m = PinChromeMetrics::for_style(state.elevated_card, state.glow_thickness);
+                let new_m = PinChromeMetrics::for_style(next.elevated_card, next.glow_thickness);
                 let mut rc = RECT::default();
                 let next_pos = if GetWindowRect(hwnd, &mut rc).is_ok() {
                     let img_x = rc.left + old_m.img_offset_x();
@@ -194,6 +234,7 @@ pub fn apply_pin_preferences(card_style: &str, double_click: &str, default_topmo
                     None
                 };
                 state.elevated_card = next.elevated_card;
+                state.glow_thickness = next.glow_thickness;
                 present_layered_pin(hwnd, state, next_pos);
             }
         }
@@ -247,6 +288,7 @@ struct PinState {
     collapsed: bool,
     topmost: bool,
     elevated_card: bool,
+    glow_thickness: u32,
     hovered: bool,
     tracking_mouse: bool,
 }
@@ -270,7 +312,7 @@ impl PinState {
     }
 
     fn metrics(&self) -> PinChromeMetrics {
-        PinChromeMetrics::for_style(self.elevated_card)
+        PinChromeMetrics::for_style(self.elevated_card, self.glow_thickness)
     }
 }
 
@@ -279,7 +321,7 @@ pub fn spawn_pin_window(frame: CapturedFrame) -> Result<(), windows::core::Error
     register_pin_class();
 
     let prefs = PIN_PREFS.with(|slot| *slot.borrow());
-    let metrics = PinChromeMetrics::for_style(prefs.elevated_card);
+    let metrics = PinChromeMetrics::for_style(prefs.elevated_card, prefs.glow_thickness);
     let hinstance = unsafe { GetModuleHandleW(None)? };
     let b = frame.bounds;
     let init_x = b.x - metrics.img_offset_x();
@@ -294,6 +336,7 @@ pub fn spawn_pin_window(frame: CapturedFrame) -> Result<(), windows::core::Error
         collapsed: false,
         topmost: prefs.default_topmost,
         elevated_card: prefs.elevated_card,
+        glow_thickness: prefs.glow_thickness,
         hovered: false,
         tracking_mouse: false,
     });
@@ -1056,11 +1099,12 @@ unsafe fn resize_centered(hwnd: HWND, state: &PinState) {
 /// 并通过 `UpdateLayeredWindow` 原子提交，避免缩放/悬停/调透明度时的闪烁。
 unsafe fn present_layered_pin(hwnd: HWND, state: &PinState, pos: Option<POINT>) {
     let (img_w, img_h) = state.display_image_size();
+    let prefs = PIN_PREFS.with(|slot| *slot.borrow());
     let (win_w, win_h, premul_bgra) = compose_pin_card_premul(
         &state.frame,
         img_w,
         img_h,
-        state.elevated_card,
+        prefs,
         state.topmost,
         state.hovered,
     );
@@ -1132,11 +1176,12 @@ fn compose_pin_card_premul(
     frame: &CapturedFrame,
     img_w: i32,
     img_h: i32,
-    elevated_card: bool,
+    prefs: PinPrefs,
     topmost: bool,
     hovered: bool,
 ) -> (i32, i32, Vec<u8>) {
-    let m = PinChromeMetrics::for_style(elevated_card);
+    let elevated_card = prefs.elevated_card;
+    let m = PinChromeMetrics::for_style(elevated_card, prefs.glow_thickness);
     let win_w = m.total_w(img_w);
     let win_h = m.total_h(img_h);
     let w_usize = win_w as usize;
@@ -1156,31 +1201,42 @@ fn compose_pin_card_premul(
     let img_y = m.img_offset_y();
 
     // 边框与外发光配色：
-    // - 蓝光晕模式（默认）置顶时采用清澈主题蓝细边框 + 对称蓝色光晕，深色/浅色屏幕均可清晰分离；
-    // - 取消置顶或极简模式采用低饱和中性灰影。
-    let use_blue_glow = elevated_card && topmost;
-    let border_rgb: (f32, f32, f32, f32) = if hovered {
-        (66.0, 152.0, 255.0, 0.98)
-    } else if use_blue_glow {
-        (43.0, 127.0, 255.0, 0.94)
+    // - 光晕模式置顶时采用所选颜色的细边框 + 对称外发光，深色/浅色屏幕均可清晰分离；
+    // - 显示方式为「悬停时显示」且未悬停、取消置顶或极简模式时，采用低饱和中性灰影。
+    let glow_visible = elevated_card && topmost && (!prefs.glow_on_hover || hovered);
+    let brightness = prefs.glow_brightness as f32 / 100.0;
+    let thickness = prefs.glow_thickness as f32 / 100.0;
+    let (gr, gg, gb) = prefs.glow_rgb;
+    let lighten = if hovered { 1.18 } else { 1.0 };
+    let border_rgb: (f32, f32, f32, f32) = if glow_visible {
+        (
+            (gr as f32 * lighten).min(255.0),
+            (gg as f32 * lighten).min(255.0),
+            (gb as f32 * lighten).min(255.0),
+            if hovered { 0.98 } else { 0.94 },
+        )
     } else if topmost {
         (110.0, 124.0, 145.0, 0.80)
     } else {
         (134.0, 146.0, 165.0, 0.72)
     };
 
-    let (glow_r, glow_g, glow_b, glow_peak, glow_sigma) = if use_blue_glow {
-        if hovered {
-            (46.0f32, 138.0f32, 255.0f32, 0.60f32, 5.1f32)
-        } else {
-            (37.0f32, 124.0f32, 255.0f32, 0.48f32, 4.7f32)
-        }
+    let (glow_r, glow_g, glow_b, glow_peak, glow_sigma) = if glow_visible {
+        let base_peak = if hovered { 0.60f32 } else { 0.48f32 };
+        let base_sigma = if hovered { 5.1f32 } else { 4.7f32 };
+        (
+            gr as f32,
+            gg as f32,
+            gb as f32,
+            (base_peak * brightness).clamp(0.05, 0.85),
+            base_sigma * thickness,
+        )
     } else if elevated_card {
-        (24.0, 32.0, 48.0, 0.28, 4.8)
+        (24.0, 32.0, 48.0, 0.28, 4.8 * thickness)
     } else {
         (15.0, 23.0, 42.0, 0.20, 3.4)
     };
-    let dark_ambient_peak = if use_blue_glow { 0.14f32 } else { 0.0f32 };
+    let dark_ambient_peak = if glow_visible { 0.14f32 } else { 0.0f32 };
 
     // 第一阶段：绘制外圈柔和外发光投影与紧贴截图的 1px 精致边框（跳过内部截图区，零多余开销）。
     for py in 0..win_h {
@@ -1217,7 +1273,7 @@ fn compose_pin_card_premul(
                         dst_a = aa;
                     }
                 }
-                // 再叠加平滑蓝光晕（或中性柔和投影）。
+                // 再叠加平滑彩色光晕（或中性柔和投影）。
                 let ga = glow_peak * (-(d_out / glow_sigma).powf(1.55)).exp();
                 if ga > 0.002 {
                     let inv = 1.0 - ga;
@@ -1510,8 +1566,8 @@ mod tests {
         }
         let frame = CapturedFrame::new(PhysicalRect::new(0, 0, w, h), dark).unwrap();
         let (win_w, win_h, buf) =
-            compose_pin_card_premul(&frame, w as i32, h as i32, true, true, false);
-        let m = PinChromeMetrics::for_style(true);
+            compose_pin_card_premul(&frame, w as i32, h as i32, PinPrefs::default(), true, false);
+        let m = PinChromeMetrics::for_style(true, 100);
         assert_eq!(win_w, m.total_w(w as i32));
         assert_eq!(win_h, m.total_h(h as i32));
 
@@ -1538,5 +1594,36 @@ mod tests {
         let top_left_img =
             (m.img_offset_y() as usize * win_w as usize + m.img_offset_x() as usize) * 4;
         assert_eq!(&buf[top_left_img..top_left_img + 4], &[30, 28, 26, 255]);
+    }
+
+    #[test]
+    fn pin_glow_hover_only_hides_glow_until_hovered_and_thickness_scales_margin() {
+        let w = 64u32;
+        let h = 48u32;
+        let frame = CapturedFrame::new(
+            PhysicalRect::new(0, 0, w, h),
+            vec![30u8; (w * h * 4) as usize],
+        )
+        .unwrap();
+        let prefs = PinPrefs {
+            glow_rgb: glow_color_rgb("pink"),
+            glow_thickness: 200,
+            glow_on_hover: true,
+            ..PinPrefs::default()
+        };
+        // 粗细 200% 时阴影边距翻倍，光晕不被窗口裁切。
+        let m = PinChromeMetrics::for_style(true, prefs.glow_thickness);
+        assert_eq!(m.shadow_x, 24);
+
+        // 未悬停：无粉色光晕，外圈只有中性灰影（R 不高于 B 太多）。
+        let (win_w, _, buf) =
+            compose_pin_card_premul(&frame, w as i32, h as i32, prefs, true, false);
+        assert_eq!(win_w, m.total_w(w as i32));
+        let glow_idx = ((m.shadow_top - 4) as usize * win_w as usize + (win_w / 2) as usize) * 4;
+        assert!(buf[glow_idx + 2] <= buf[glow_idx] + 10);
+
+        // 悬停：粉色光晕出现（R 通道明显高于 B 通道）。
+        let (_, _, buf) = compose_pin_card_premul(&frame, w as i32, h as i32, prefs, true, true);
+        assert!(buf[glow_idx + 2] > buf[glow_idx] + 30);
     }
 }
