@@ -108,6 +108,18 @@ jobs:
           name: din-installer
           path: dist/Din-Setup-*.exe*
 
+      # din.exe 硬上限 2 MiB（David 要求）：超限直接失败，防止体积悄悄膨胀。
+      - name: Check binary size (<= 2 MiB)
+        shell: pwsh
+        run: |
+          $size = (Get-Item dist/din.exe).Length
+          Write-Host "din.exe size: $size bytes (limit 2097152)"
+          Write-Host "::notice title=din.exe size::$size bytes (limit 2097152)"
+          if ($size -gt 2097152) {
+            Write-Error "din.exe 超过 2 MiB 上限：$size > 2097152"
+            exit 1
+          }
+
       - name: Render UI snapshots (visual check)
         continue-on-error: true
         shell: pwsh
