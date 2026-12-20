@@ -1,5 +1,6 @@
 pub mod clipboard;
 pub mod dpi;
+pub mod elevation;
 pub mod error;
 pub mod hotkey;
 pub mod instance;
@@ -14,6 +15,10 @@ pub use clipboard::{
     read_clipboard_content, write_image_to_clipboard, write_text_to_clipboard, ClipboardContent,
 };
 pub use dpi::enable_per_monitor_v2;
+pub use elevation::{
+    has_elevated_handoff_arg, is_elevated, relaunch_as_admin, run_as_admin_and_wait,
+    should_request_admin_on_startup, ELEVATED_HANDOFF_ARG,
+};
 pub use error::PlatformError;
 pub use hotkey::{
     format_hotkey, is_capture_hotkey_id, parse_hotkey, HotKeyRegistration, ParsedHotKey,
@@ -37,7 +42,8 @@ pub use save::{
 };
 pub use tray::{
     TrayIcon, TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY,
-    CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTORE_PIN, CMD_SCREEN_DRAW,
-    CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE, WM_TRAY_ICON,
+    CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,
+    CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
+    WM_TRAY_ICON,
 };
 pub use window::{collect_window_elements, enumerate_visible_windows, SnapWindow};

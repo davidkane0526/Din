@@ -122,6 +122,11 @@ pub struct AppConfig {
     pub ai_ocr_model: String,
     pub ai_ocr_api_key: String,
     pub auto_start: bool,
+    /// 启动时以管理员身份运行（未提权时每次启动弹一次 UAC，取消则普通权限继续）。
+    pub run_as_admin: bool,
+    /// 管理员开机自启动：由最高权限计划任务在登录时以管理员身份拉起（免 UAC）。
+    /// 开启时普通开机自启注册表项会被移除，避免普通/管理员两个实例竞态。
+    pub admin_auto_start: bool,
     pub show_floating_dock: bool,
     pub floating_dock_layout: String,
     /// 检查更新源：`cnb` / `github`。
@@ -414,6 +419,8 @@ impl Default for AppConfig {
             ai_ocr_model: String::new(),
             ai_ocr_api_key: String::new(),
             auto_start: false,
+            run_as_admin: false,
+            admin_auto_start: false,
             show_floating_dock: true,
             floating_dock_layout: "vertical".into(),
             update_source: "github".into(),
@@ -688,6 +695,8 @@ impl AppConfig {
             escape_toml(&self.ai_ocr_api_key)
         ));
         out.push_str(&format!("auto_start = {}\n", self.auto_start));
+        out.push_str(&format!("run_as_admin = {}\n", self.run_as_admin));
+        out.push_str(&format!("admin_auto_start = {}\n", self.admin_auto_start));
         out.push_str(&format!(
             "show_floating_dock = {}\n",
             self.show_floating_dock
@@ -953,6 +962,16 @@ impl AppConfig {
                 "auto_start" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.auto_start = b;
+                    }
+                }
+                "run_as_admin" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.run_as_admin = b;
+                    }
+                }
+                "admin_auto_start" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.admin_auto_start = b;
                     }
                 }
                 "show_floating_dock" => {
@@ -1853,6 +1872,8 @@ mod tests {
             ai_ocr_model: "gpt-4o-mini".into(),
             ai_ocr_api_key: "sk-test-123".into(),
             auto_start: true,
+            run_as_admin: true,
+            admin_auto_start: true,
             show_floating_dock: false,
             floating_dock_layout: "horizontal".into(),
             update_source: "github".into(),

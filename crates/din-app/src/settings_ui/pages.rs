@@ -96,7 +96,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     let cfg = view.config;
     let path_h = ctx.path_row_height();
 
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 4 + path_h;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 6 + path_h;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -111,6 +111,26 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         true,
         cfg.auto_start,
         ControlId::CheckAutoStart,
+        true,
+    );
+    ry += pt.row_h;
+
+    ctx.checkbox_row(
+        ry,
+        "启动时以管理员身份运行（每次启动请求 UAC 授权）",
+        false,
+        cfg.run_as_admin,
+        ControlId::CheckRunAsAdmin,
+        true,
+    );
+    ry += pt.row_h;
+
+    ctx.checkbox_row(
+        ry,
+        "管理员开机自启动（计划任务，登录时免 UAC）",
+        false,
+        cfg.admin_auto_start,
+        ControlId::CheckAdminAutoStart,
         true,
     );
     ry += pt.row_h;

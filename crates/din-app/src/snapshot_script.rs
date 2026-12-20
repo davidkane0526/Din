@@ -382,6 +382,7 @@ fn show_demo_tray(hwnd: HWND) {
             pins_hidden: false,
             recent_colors: &colors,
             available_update: None,
+            is_elevated: false,
         },
     );
 }

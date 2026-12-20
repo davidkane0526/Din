@@ -9,8 +9,8 @@ use std::mem::size_of;
 use din_core::{PhysicalRect, Rgba};
 use din_platform::{
     SurfaceRole, TrayIcon, TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT,
-    CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTORE_PIN,
-    CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
+    CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,
+    CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -39,7 +39,7 @@ use crate::icons::{
     draw_checkmark_icon, draw_line_icon, draw_oval_icon, draw_shape_ellipse_icon,
     draw_toolbar_icon_sized,
 };
-use crate::material_host::{active_palette, WindowMaterial};
+use crate::material_host::{active_palette, flush_composition, WindowMaterial};
 use crate::render::Surface;
 use crate::session::ToolbarAction;
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
@@ -69,6 +69,8 @@ enum Entry {
         shortcut: Option<String>,
         accent: bool,
         icon: Option<PopupIcon>,
+        /// 置灰不可点（如已以管理员身份运行时的提权项）。
+        disabled: bool,
     },
     Separator,
     /// 最近取色：一排色块，点击复制。
@@ -99,6 +101,9 @@ struct MenuState {
     closing: bool,
     /// 菜单曾经成为前台窗口（之后失去前台即关闭）。
     was_foreground: bool,
+    /// 伴生材质首帧还没合成上屏时先用不透明底色呈现，
+    /// 避免第一次打开时能看到菜单从透明慢慢变成磨砂。
+    first_frame_opaque: bool,
 }
 
 thread_local! {
@@ -121,6 +126,7 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
         shortcut: shortcut.map(str::to_string),
         accent: false,
         icon: None,
+        disabled: false,
     };
     let mut out = Vec::with_capacity(20);
     if let Some(tag) = state.available_update {
@@ -130,6 +136,7 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
             shortcut: None,
             accent: true,
             icon: None,
+            disabled: false,
         });
         out.push(item(CMD_IGNORE_UPDATE, "暂不提醒此版本", None));
         out.push(item(CMD_DISABLE_UPDATE_NOTIFY, "关闭自动更新提醒", None));
@@ -181,6 +188,18 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
         },
         None,
     ));
+    out.push(Entry::Item {
+        cmd: CMD_RESTART_AS_ADMIN,
+        label: if state.is_elevated {
+            "已以管理员身份运行".to_string()
+        } else {
+            "以管理员身份重启 Din".to_string()
+        },
+        shortcut: None,
+        accent: false,
+        icon: None,
+        disabled: state.is_elevated,
+    });
     out.push(Entry::Separator);
     out.push(item(CMD_EXIT, "退出 Din", None));
     out
@@ -324,6 +343,7 @@ fn show_popup_with_min_width(owner: HWND, entries: Vec<PopupEntry>, min_w_dip: f
                 shortcut: None,
                 accent: checked,
                 icon,
+                disabled: false,
             },
             PopupEntry::Separator => Entry::Separator,
         })
@@ -433,7 +453,10 @@ fn show_custom(
         texts: Vec::new(),
         closing: false,
         was_foreground: false,
+        first_frame_opaque: true,
     };
+    // 首帧先以不透明底色呈现：伴生毛玻璃的合成是异步的，
+    // 直接用半透明调色板会在第一次打开时露出透明空窗再变磨砂。
     menu.present(Some((x, y)));
     menu.material
         .on_resize(width as u32, height as u32, 96.0 * scale);
@@ -444,12 +467,30 @@ fn show_custom(
         let _ = SetForegroundWindow(hwnd);
         SetTimer(hwnd, TIMER_OUTSIDE, 40, None);
     }
+    // 等伴生材质首帧真正合成上屏，再切回半透明调色板重绘一帧；
+    // 两帧之间只差一层底色，不再有透明到磨砂的可见过渡。
+    MENU.with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(menu) = guard.as_mut() {
+                menu.material.sync();
+            }
+        }
+    });
+    flush_composition();
+    MENU.with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if let Some(menu) = guard.as_mut() {
+                menu.first_frame_opaque = false;
+                menu.present(None);
+            }
+        }
+    });
     Ok(())
 }
 
 impl MenuState {
     fn present(&mut self, pos: Option<(i32, i32)>) {
-        let palette = active_palette(self.material.is_translucent());
+        let palette = active_palette(self.material.is_translucent() && !self.first_frame_opaque);
         self.render(&palette);
         present_layered_premultiplied(
             self.hwnd,
@@ -494,15 +535,18 @@ impl MenuState {
                     shortcut,
                     accent,
                     icon,
+                    disabled,
                     ..
                 } => {
                     if *accent && icon.is_some() {
                         surface.fill_rounded_rect(row.rect, item_radius, palette.active_bg);
-                    } else if hovered_here.is_some() {
+                    } else if hovered_here.is_some() && !*disabled {
                         surface.fill_rounded_rect(row.rect, item_radius, palette.hover);
                     }
                     let mut label_x = row.rect.x + m.text_x;
-                    let fg = if *accent {
+                    let fg = if *disabled {
+                        palette.text_hint
+                    } else if *accent {
                         ACCENT
                     } else {
                         palette.text_primary
@@ -623,7 +667,9 @@ impl MenuState {
         let pt = din_core::PhysicalPoint::new(x, y);
         for (ri, row) in self.rows.iter().enumerate() {
             match &row.entry {
-                Entry::Item { .. } if row.rect.contains(pt) => return Some((ri, None)),
+                Entry::Item { disabled, .. } if !*disabled && row.rect.contains(pt) => {
+                    return Some((ri, None))
+                }
                 Entry::Swatches(_) => {
                     for (si, r) in row.swatch_rects.iter().enumerate() {
                         let grow = PhysicalRect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6);
@@ -641,7 +687,7 @@ impl MenuState {
     fn command_of(&self, hit: (usize, Option<usize>)) -> Option<usize> {
         let row = self.rows.get(hit.0)?;
         match (&row.entry, hit.1) {
-            (Entry::Item { cmd, .. }, None) => Some(*cmd),
+            (Entry::Item { cmd, disabled, .. }, None) if !*disabled => Some(*cmd),
             (Entry::Swatches(list), Some(si)) => list.get(si).map(|(cmd, _, _)| *cmd),
             _ => None,
         }
@@ -651,7 +697,15 @@ impl MenuState {
         self.rows
             .iter()
             .enumerate()
-            .filter(|(_, r)| matches!(r.entry, Entry::Item { .. }))
+            .filter(|(_, r)| {
+                matches!(
+                    r.entry,
+                    Entry::Item {
+                        disabled: false,
+                        ..
+                    }
+                )
+            })
             .map(|(i, _)| i)
             .collect()
     }

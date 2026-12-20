@@ -15,8 +15,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     GetSystemMetrics, LoadImageW, PostMessageW, SetForegroundWindow, TrackPopupMenu, HICON,
-    ICONINFO, IMAGE_ICON, LR_DEFAULTCOLOR, MF_POPUP, MF_SEPARATOR, MF_STRING, SM_CXSMICON,
-    SM_CYSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_NULL, WM_USER,
+    ICONINFO, IMAGE_ICON, LR_DEFAULTCOLOR, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_NULL, WM_USER,
 };
 
 use crate::error::PlatformError;
@@ -34,6 +34,7 @@ pub const CMD_UPDATE: usize = 1009;
 pub const CMD_IGNORE_UPDATE: usize = 1010;
 pub const CMD_DISABLE_UPDATE_NOTIFY: usize = 1011;
 pub const CMD_SCREEN_DRAW: usize = 1012;
+pub const CMD_RESTART_AS_ADMIN: usize = 1013;
 pub const CMD_RECENT_COLOR_BASE: usize = 1100;
 
 pub struct TrayMenuState<'a> {
@@ -45,6 +46,8 @@ pub struct TrayMenuState<'a> {
     pub pins_hidden: bool,
     pub recent_colors: &'a [String],
     pub available_update: Option<&'a str>,
+    /// 当前进程是否已以管理员身份运行（决定托盘提权项文案与可用状态）。
+    pub is_elevated: bool,
 }
 
 pub struct TrayIcon {
@@ -133,6 +136,7 @@ impl TrayIcon {
         let pins_hidden = state.pins_hidden;
         let recent_colors = state.recent_colors;
         let available_update = state.available_update;
+        let is_elevated = state.is_elevated;
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
@@ -215,6 +219,11 @@ impl TrayIcon {
             }
             .encode_utf16()
             .collect();
+            let admin_label: Vec<u16> = if is_elevated {
+                "已以管理员身份运行\0".encode_utf16().collect()
+            } else {
+                "以管理员身份重启 Din\0".encode_utf16().collect()
+            };
             let exit_label: Vec<u16> = "退出\0".encode_utf16().collect();
 
             let _ = AppendMenuW(menu, MF_STRING, CMD_CAPTURE, PCWSTR(capture_label.as_ptr()));
@@ -275,6 +284,17 @@ impl TrayIcon {
                 MF_STRING,
                 CMD_SETTINGS,
                 PCWSTR(settings_label.as_ptr()),
+            );
+            let admin_flags = if is_elevated {
+                MF_STRING | MF_GRAYED
+            } else {
+                MF_STRING
+            };
+            let _ = AppendMenuW(
+                menu,
+                admin_flags,
+                CMD_RESTART_AS_ADMIN,
+                PCWSTR(admin_label.as_ptr()),
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, PCWSTR(exit_label.as_ptr()));

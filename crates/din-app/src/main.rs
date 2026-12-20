@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod admin_autostart;
 mod canvas;
 mod color_picker;
 mod config;
@@ -41,13 +42,14 @@ use std::time::Instant;
 use din_capture::capture_desktop;
 use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{
-    enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, is_capture_hotkey_id,
-    save_png_with_dialog, write_image_to_clipboard, write_text_to_clipboard, HotKeyRegistration,
-    PlatformError, SingleInstance, TrayIcon, TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY,
-    CMD_EXIT, CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE,
-    CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
-    HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID,
-    WM_TRAY_ICON,
+    enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, has_elevated_handoff_arg,
+    is_capture_hotkey_id, is_elevated, relaunch_as_admin, save_png_with_dialog,
+    should_request_admin_on_startup, write_image_to_clipboard, write_text_to_clipboard,
+    HotKeyRegistration, PlatformError, SingleInstance, TrayIcon, TrayMenuState, CMD_CAPTURE,
+    CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD,
+    CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN, CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS,
+    CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID,
+    HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
 };
 use tracing::{error, info, warn};
 use windows::core::w;
@@ -65,6 +67,10 @@ const TIMER_IDLE_MAINTENANCE: usize = 0x4101;
 const IDLE_MAINTENANCE_MS: u32 = 60_000;
 const TIMER_BG_UPDATE_CHECK: usize = 0x4102;
 const BG_UPDATE_CHECK_DELAY_MS: u32 = 6_000;
+const TIMER_MATERIAL_PREWARM: usize = 0x4103;
+/// 启动后稍等托盘就绪再预热材质管线，避免和冷启动抢资源，
+/// 又赶在用户第一次打开右键菜单/设置中心之前完成首次合成初始化。
+const MATERIAL_PREWARM_DELAY_MS: u32 = 1_200;
 const WM_BG_UPDATE_DONE: u32 = WM_USER + 140;
 const WM_OPEN_UPDATE_SETTINGS: u32 = WM_USER + 141;
 
@@ -627,7 +633,20 @@ fn main() {
     logging::init_logging();
     enable_per_monitor_v2();
 
-    let _instance = match SingleInstance::acquire() {
+    // 提权辅助模式（创建/删除管理员开机自启动任务）：做完即退出，
+    // 不抢单实例锁、不进托盘，避免和正在运行的 Din 互相干扰。
+    if let Some(code) = admin_autostart::run_helper_if_requested() {
+        std::process::exit(code);
+    }
+
+    // 提权重启交接时旧进程可能还没退出，等待其释放单实例锁再接管。
+    let handoff = has_elevated_handoff_arg();
+    let instance_result = if handoff {
+        SingleInstance::acquire_with_retry(std::time::Duration::from_secs(5))
+    } else {
+        SingleInstance::acquire()
+    };
+    let _instance = match instance_result {
         Ok(lock) => lock,
         Err(PlatformError::AlreadyRunning) => {
             warn!("Din is already running");
@@ -638,6 +657,34 @@ fn main() {
             return;
         }
     };
+
+    // 「启动时以管理员身份运行」：未提权时请求一次 UAC 并交接给管理员新进程；
+    // 用户取消或请求失败则继续以普通权限运行，不循环弹窗。
+    let startup_config = AppConfig::load();
+    if !ui_snapshot::enabled()
+        && should_request_admin_on_startup(startup_config.run_as_admin, is_elevated(), handoff)
+    {
+        match relaunch_as_admin() {
+            Ok(true) => {
+                info!("relaunched as administrator, exiting unelevated instance");
+                return;
+            }
+            Ok(false) => {
+                warn!("administrator authorization cancelled, continuing unelevated");
+            }
+            Err(err) => {
+                warn!("failed to relaunch as administrator: {err}");
+            }
+        }
+    }
+    // 管理员开机自启动任务按当前 exe 路径自愈（Din 被移动后自动修正指向）。
+    if startup_config.admin_auto_start && is_elevated() && !ui_snapshot::enabled() {
+        std::thread::spawn(|| {
+            if let Err(err) = admin_autostart::install_task() {
+                warn!("failed to refresh admin autostart task: {err}");
+            }
+        });
+    }
 
     updater::cleanup_stale_update_files();
     // 后台找一次本机微信 OCR，首次识别和设置页状态都不用再等扫描。
@@ -753,6 +800,14 @@ fn run_app() -> Result<(), PlatformError> {
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, controller_ptr as isize);
         SetTimer(hwnd, TIMER_IDLE_MAINTENANCE, IDLE_MAINTENANCE_MS, None);
+        if !ui_snapshot::enabled() {
+            SetTimer(
+                hwnd,
+                TIMER_MATERIAL_PREWARM,
+                MATERIAL_PREWARM_DELAY_MS,
+                None,
+            );
+        }
         if auto_check_update && !ui_snapshot::enabled() {
             SetTimer(hwnd, TIMER_BG_UPDATE_CHECK, BG_UPDATE_CHECK_DELAY_MS, None);
         }
@@ -783,6 +838,7 @@ fn run_app() -> Result<(), PlatformError> {
 
         let _ = KillTimer(hwnd, TIMER_IDLE_MAINTENANCE);
         let _ = KillTimer(hwnd, TIMER_BG_UPDATE_CHECK);
+        let _ = KillTimer(hwnd, TIMER_MATERIAL_PREWARM);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = DestroyWindow(hwnd);
         drop(Box::from_raw(controller_ptr));
@@ -884,6 +940,11 @@ unsafe extern "system" fn controller_wnd_proc(
         }
         WM_TIMER if wparam.0 == snapshot_script::TIMER_UI_SNAPSHOT => {
             snapshot_script::on_timer(hwnd, controller);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_MATERIAL_PREWARM => {
+            let _ = KillTimer(hwnd, TIMER_MATERIAL_PREWARM);
+            material_host::prewarm();
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_IDLE_MAINTENANCE => {
@@ -1007,6 +1068,7 @@ unsafe extern "system" fn controller_wnd_proc(
                             pins_hidden: crate::pin::are_pins_hidden(),
                             recent_colors: &colors,
                             available_update: available_tag.as_deref(),
+                            is_elevated: is_elevated(),
                         },
                     );
                 }
@@ -1107,6 +1169,31 @@ unsafe extern "system" fn controller_wnd_proc(
                         false,
                         &c.config.ignored_update_version,
                     );
+                }
+                CMD_RESTART_AS_ADMIN => {
+                    if is_elevated() || ui_snapshot::enabled() {
+                        // 已是管理员（菜单项本应置灰）或快照模式：什么都不做。
+                    } else {
+                        match relaunch_as_admin() {
+                            Ok(true) => {
+                                info!("relaunched as administrator from tray menu");
+                                screen_draw::hide_floating_dock();
+                                PostQuitMessage(0);
+                            }
+                            Ok(false) => {
+                                info!("administrator restart cancelled by user");
+                                toast::show_pill_toast("已取消管理员授权".to_string());
+                            }
+                            Err(err) => {
+                                error!("failed to restart as administrator: {err}");
+                                toast::show_toast(
+                                    "无法以管理员身份重启".to_string(),
+                                    format!("{err}"),
+                                    None,
+                                );
+                            }
+                        }
+                    }
                 }
                 CMD_EXIT => {
                     screen_draw::hide_floating_dock();

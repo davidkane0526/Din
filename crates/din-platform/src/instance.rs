@@ -10,6 +10,23 @@ pub struct SingleInstance {
 }
 
 impl SingleInstance {
+    /// 在超时内重试获取单实例锁。
+    ///
+    /// 提权重启交接时新进程可能先于旧进程退出而启动，旧进程还握着锁；
+    /// 直接判定「已在运行」会让管理员新进程退出、旧进程又已决定退出，
+    /// 结果 Din 整个消失。这里短暂等待旧进程释放锁再接管。
+    pub fn acquire_with_retry(timeout: std::time::Duration) -> Result<Self, PlatformError> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match Self::acquire() {
+                Err(PlatformError::AlreadyRunning) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                result => return result,
+            }
+        }
+    }
+
     pub fn acquire() -> Result<Self, PlatformError> {
         let handle = unsafe { CreateMutexW(None, false, w!("Local\\Din.SingleInstance"))? };
         let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;

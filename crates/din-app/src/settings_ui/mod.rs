@@ -58,7 +58,9 @@ use crate::floating_ui::{
     track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
 };
 use crate::icons::{draw_settings_icon, SettingsIconKind};
-use crate::material_host::{active_palette, set_active_config, MaterialConfig, WindowMaterial};
+use crate::material_host::{
+    active_palette, flush_composition, set_active_config, MaterialConfig, WindowMaterial,
+};
 use crate::render::Surface;
 use crate::text::FontSet;
 use crate::theme::PanelTheme;
@@ -425,6 +427,8 @@ pub(super) enum ControlId {
     Tab(SettingsTab),
     ResetDefaults,
     CheckAutoStart,
+    CheckRunAsAdmin,
+    CheckAdminAutoStart,
     CheckShowFloatingDock,
     CheckAutoSave,
     CheckShowGuide,
@@ -518,6 +522,8 @@ struct SettingsState {
     inline_edit_font: HFONT,
     edit_bg_brush: HBRUSH,
     material: WindowMaterial,
+    /// 伴生材质首帧未合成上屏前先不透明呈现，避免透明到磨砂的可见过渡。
+    material_first_frame_pending: bool,
     syncing_edit: bool,
     scale: f32,
     width: i32,
@@ -846,6 +852,7 @@ fn open_settings_window_inner(
             inline_edit_font,
             edit_bg_brush,
             material,
+            material_first_frame_pending: true,
             syncing_edit: false,
             scale,
             width: cw,
@@ -887,6 +894,9 @@ fn open_settings_window_inner(
         }
     });
 
+    // 首帧不透明：伴生材质合成是异步的，先以实色呈现，
+    // 等材质首帧上屏后再切回半透明，避免透明到磨砂的可见过渡。
+    crate::glass_host::set_first_frame_opaque(hwnd, true);
     crate::glass_host::prepare_for_show(hwnd);
     bring_settings_to_front(hwnd);
     Ok(())
@@ -943,7 +953,7 @@ fn bring_settings_to_front(hwnd: HWND) {
     // 首次 ShowWindow 期间 WM_SHOWWINDOW 到达时 IsWindowVisible 仍为 false，
     // 伴生 BackdropHost 会跳过展示；窗口正式可见后再补一次尺寸与分层提交，确保单次点击即见界面。
     crate::glass_host::present_now(hwnd);
-    SETTINGS_WIN.with(|slot| {
+    let first_frame_pending = SETTINGS_WIN.with(|slot| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
                 if st.width > 0 && st.height > 0 {
@@ -951,9 +961,27 @@ fn bring_settings_to_front(hwnd: HWND) {
                         .on_resize(st.width as u32, st.height as u32, 96.0 * st.scale);
                 }
                 st.material.sync();
+                return st.material_first_frame_pending;
             }
         }
+        false
     });
+    if first_frame_pending {
+        // 等伴生材质首帧真正合成上屏，再切回半透明调色板重绘。
+        flush_composition();
+        SETTINGS_WIN.with(|slot| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                if let Some(st) = guard.as_mut() {
+                    st.material_first_frame_pending = false;
+                }
+            }
+        });
+        crate::glass_host::set_first_frame_opaque(hwnd, false);
+        crate::glass_host::present_now(hwnd);
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
 }
 
 fn sync_cached_update_into_state(st: &mut SettingsState) {
@@ -1078,6 +1106,54 @@ fn clear_reset_confirm(st: &mut SettingsState) {
     }
 }
 
+/// 切换「管理员开机自启动」：创建/删除最高权限计划任务需要管理员权限，
+/// 当前未提权时一次性提权运行辅助模式（弹一次 UAC）；取消或失败则保持原开关。
+fn toggle_admin_auto_start(st: &mut SettingsState) {
+    let desired = !st.config.admin_auto_start;
+    let result: Result<(), String> = if din_platform::is_elevated() {
+        let op = if desired {
+            crate::admin_autostart::install_task()
+        } else {
+            crate::admin_autostart::remove_task()
+        };
+        op.map_err(|err| err.to_string())
+    } else {
+        let arg = if desired {
+            crate::admin_autostart::INSTALL_ARG
+        } else {
+            crate::admin_autostart::REMOVE_ARG
+        };
+        match din_platform::run_as_admin_and_wait(&[arg]) {
+            Ok(Some(0)) => Ok(()),
+            Ok(Some(code)) => Err(format!("辅助进程退出码 {code}")),
+            Ok(None) => Err("已取消管理员授权，未更改设置".to_string()),
+            Err(err) => Err(err.to_string()),
+        }
+    };
+    match result {
+        Ok(()) if crate::admin_autostart::task_exists() == desired => {
+            st.config.admin_auto_start = desired;
+            let notice = if desired {
+                "已开启管理员开机自启动（登录时免 UAC）"
+            } else {
+                "已关闭管理员开机自启动"
+            };
+            persist_config(st, notice, true);
+        }
+        Ok(()) => {
+            set_notice(
+                st,
+                NoticeKind::Warning,
+                "计划任务状态与预期不一致，未更改设置",
+                true,
+            );
+        }
+        Err(msg) => {
+            set_notice(st, NoticeKind::Warning, msg, true);
+        }
+    }
+}
+
 fn persist_config(st: &mut SettingsState, notice: &str, sync_autostart: bool) {
     if let Err(err) = st.config.save() {
         error!("failed to save config: {err}");
@@ -1090,7 +1166,10 @@ fn persist_config(st: &mut SettingsState, notice: &str, sync_autostart: bool) {
         return;
     }
     if sync_autostart {
-        if let Err(err) = apply_auto_start(st.config.auto_start) {
+        // 管理员开机自启动由计划任务拉起时，普通 Run 注册表项必须移除，
+        // 否则普通权限实例可能先抢到单实例锁，管理员实例反而退出。
+        let registry_autostart = st.config.auto_start && !st.config.admin_auto_start;
+        if let Err(err) = apply_auto_start(registry_autostart) {
             error!("failed to sync auto-start registry: {err}");
         }
     }
@@ -1179,7 +1258,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
 
     let pt = settings_theme(st.scale);
     let s = pt.scale;
-    let translucent = st.material.is_translucent();
+    let translucent = st.material.is_translucent() && !st.material_first_frame_pending;
     let palette = active_palette(translucent);
     let material_status = st.material.status_summary();
     let header_h = settings_header_h(s);
@@ -1721,6 +1800,20 @@ unsafe extern "system" fn settings_wnd_proc(
                             st.open_dropdown = None;
                             st.config.auto_start = !st.config.auto_start;
                             persist_config(st, "设置已自动保存", true);
+                        }
+                        Some((ControlId::CheckRunAsAdmin, _)) => {
+                            st.open_dropdown = None;
+                            st.config.run_as_admin = !st.config.run_as_admin;
+                            let notice = if st.config.run_as_admin {
+                                "已开启：下次启动时将请求管理员授权"
+                            } else {
+                                "已关闭启动时管理员授权"
+                            };
+                            persist_config(st, notice, false);
+                        }
+                        Some((ControlId::CheckAdminAutoStart, _)) => {
+                            st.open_dropdown = None;
+                            toggle_admin_auto_start(st);
                         }
                         Some((ControlId::CheckShowFloatingDock, _)) => {
                             st.open_dropdown = None;
