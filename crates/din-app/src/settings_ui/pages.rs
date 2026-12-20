@@ -34,8 +34,10 @@ use super::{
     MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
     MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
     MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS,
-    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS,
-    THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS,
+    PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS,
+    SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS,
+    WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -96,7 +98,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     let cfg = view.config;
     let path_h = ctx.path_row_height();
 
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 4 + path_h;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 6 + path_h;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -111,6 +113,26 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         true,
         cfg.auto_start,
         ControlId::CheckAutoStart,
+        true,
+    );
+    ry += pt.row_h;
+
+    ctx.checkbox_row(
+        ry,
+        "启动时以管理员身份运行（每次启动请求 UAC 授权）",
+        false,
+        cfg.run_as_admin,
+        ControlId::CheckRunAsAdmin,
+        true,
+    );
+    ry += pt.row_h;
+
+    ctx.checkbox_row(
+        ry,
+        "管理员开机自启动（计划任务，登录时免 UAC）",
+        false,
+        cfg.admin_auto_start,
+        ControlId::CheckAdminAutoStart,
         true,
     );
     ry += pt.row_h;
@@ -474,7 +496,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
     ctx.draw_section_title(cy, "桌面贴图");
     cy += (42.0 * s).round() as i32;
 
-    let card2_h = pt.card_pad_y * 2 + pt.row_h * 3;
+    let card2_h = pt.card_pad_y * 2 + pt.row_h * 7;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card2_h as u32),
@@ -493,6 +515,62 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         "贴图边框与光晕",
         pin_style_label,
         DropdownId::PinCardStyle,
+        true,
+    );
+    ry2 += pt.row_h;
+
+    let glow_color_label = PIN_GLOW_COLOR_OPTIONS
+        .iter()
+        .find(|(k, _)| *k == cfg.pin_glow_color)
+        .map(|(_, l)| *l)
+        .unwrap_or("蓝色（默认）");
+    ctx.dropdown_row(
+        ry2,
+        "光晕颜色",
+        glow_color_label,
+        DropdownId::PinGlowColor,
+        true,
+    );
+    ry2 += pt.row_h;
+
+    let glow_thickness_label = PIN_GLOW_THICKNESS_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == cfg.pin_glow_thickness)
+        .map(|(_, l)| *l)
+        .unwrap_or("标准（100%）");
+    ctx.dropdown_row(
+        ry2,
+        "光晕粗细",
+        glow_thickness_label,
+        DropdownId::PinGlowThickness,
+        true,
+    );
+    ry2 += pt.row_h;
+
+    let glow_brightness_label = PIN_GLOW_BRIGHTNESS_OPTIONS
+        .iter()
+        .find(|(v, _)| *v == cfg.pin_glow_brightness)
+        .map(|(_, l)| *l)
+        .unwrap_or("标准（100%）");
+    ctx.dropdown_row(
+        ry2,
+        "光晕亮度",
+        glow_brightness_label,
+        DropdownId::PinGlowBrightness,
+        true,
+    );
+    ry2 += pt.row_h;
+
+    let glow_display_label = PIN_GLOW_DISPLAY_OPTIONS
+        .iter()
+        .find(|(k, _)| *k == cfg.pin_glow_display)
+        .map(|(_, l)| *l)
+        .unwrap_or("始终显示");
+    ctx.dropdown_row(
+        ry2,
+        "光晕显示",
+        glow_display_label,
+        DropdownId::PinGlowDisplay,
         true,
     );
     ry2 += pt.row_h;

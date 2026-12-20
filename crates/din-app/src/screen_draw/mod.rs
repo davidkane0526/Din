@@ -32,12 +32,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongW, GetWindowRect,
     KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SetCursor, SetTimer, SetWindowLongW,
-    SetWindowPos, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_TOPMOST,
-    IDC_ARROW, IDC_CROSS, IDC_IBEAM, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    ULW_ALPHA, WM_CHAR, WM_COMMAND, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    SetWindowPos, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HTTRANSPARENT,
+    HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IDC_IBEAM, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, ULW_ALPHA, WM_CHAR, WM_COMMAND, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::floating_ui::{
@@ -1293,20 +1293,30 @@ fn handle_menu_command(cmd: usize) {
     }
 }
 
-/// 判断当前屏幕光标是否位于悬浮工具坞矩形内部（绘图阶段需避让并立即恢复正常光标）。
-fn cursor_in_toolbar_rect() -> bool {
+/// 判断屏幕坐标是否位于悬浮工具坞矩形内部。
+fn point_in_toolbar_rect(pt: POINT) -> bool {
     let toolbar_hwnd = ACTIVE_SESSION.with(|slot| slot.borrow().as_ref().map(|s| s.toolbar_hwnd));
     let Some(tb) = toolbar_hwnd else {
         return false;
     };
-    let mut pt = POINT::default();
     let mut rc = RECT::default();
     unsafe {
-        if GetCursorPos(&mut pt).is_err() || GetWindowRect(tb, &mut rc).is_err() {
+        if GetWindowRect(tb, &mut rc).is_err() {
             return false;
         }
     }
     pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom
+}
+
+/// 判断当前屏幕光标是否位于悬浮工具坞矩形内部（绘图阶段需避让并立即恢复正常光标）。
+fn cursor_in_toolbar_rect() -> bool {
+    let mut pt = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut pt).is_err() {
+            return false;
+        }
+    }
+    point_in_toolbar_rect(pt)
 }
 
 unsafe extern "system" fn canvas_wnd_proc(
@@ -1317,6 +1327,21 @@ unsafe extern "system" fn canvas_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_NCHITTEST => {
+            // 画布是全屏置顶窗口，z 序偶尔会盖到悬浮面板上方（材质伴生窗/重排时序），
+            // 之前只把光标换成箭头却吞掉点击，面板按钮点不了。命中面板矩形时返回
+            // HTTRANSPARENT，让鼠标消息落到同线程下方的面板窗口，悬停/点击/拖动都由面板处理。
+            // 已按下开始的笔画走 SetCapture，不经过命中测试，拖过面板不会断笔。
+            let pt = POINT {
+                x: (lparam.0 & 0xffff) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xffff) as i16 as i32,
+            };
+            if point_in_toolbar_rect(pt) {
+                LRESULT(HTTRANSPARENT as isize)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
         WM_SETCURSOR => {
             if cursor_in_toolbar_rect() {
                 if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {

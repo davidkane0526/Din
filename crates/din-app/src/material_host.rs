@@ -6,18 +6,25 @@
 //! - 同步 DWM 深浅标题栏属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`）、透明客户区扩展（`DwmExtendFrameIntoClientArea`）
 //!   以及屏蔽截屏属性（`WDA_EXCLUDEFROMCAPTURE` 透传至 `DKMaterial.BackdropHost`）。
 
+use std::cell::RefCell;
 use std::mem::size_of;
+use std::sync::Once;
 
 use din_platform::{
     find_backdrop_host_hwnd, BlendPolicy, GlassFlags, GlassParams, MaterialBackend,
     MaterialFallbackReason, MaterialKind, MaterialResult, MaterialSession, SurfaceRole,
 };
-use windows::Win32::Foundation::HWND;
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE,
+    DwmExtendFrameIntoClientArea, DwmFlush, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
-use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, IsZoomed, RegisterClassW, ShowWindow, SW_HIDE,
+    SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+};
 
 use crate::config::AppConfig;
 use crate::floating_ui::exclude_window_from_capture;
@@ -133,6 +140,106 @@ pub fn active_config() -> MaterialConfig {
     {
         TEST_MATERIAL_CONFIG.with(|slot| slot.get())
     }
+}
+
+/// 等待 DWM 把当前已提交的合成帧真正呈现上屏。
+///
+/// 伴生毛玻璃的视觉树提交是异步的：窗口刚显示时材质可能还没合成出来，
+/// 直接用半透明调色板呈现会先露出透明空窗、再变成磨砂。首帧先不透明
+/// 呈现、同步材质后调用本函数等一帧，再切回半透明，就看不到这段过渡。
+pub fn flush_composition() {
+    unsafe {
+        let _ = DwmFlush();
+    }
+}
+
+thread_local! {
+    /// 预热用的离屏材质会话：进程内常驻隐藏，避免首次打开菜单/设置时
+    /// 才付 DispatcherQueue、Compositor、模糊特效工厂与延迟加载 DLL 的初始化成本。
+    static PREWARM_SESSION: RefCell<Option<(HWND, WindowMaterial)>> = const { RefCell::new(None) };
+}
+
+static REGISTER_PREWARM_CLASS: Once = Once::new();
+
+unsafe extern "system" fn prewarm_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+/// 预热材质合成管线（启动后空闲时调用一次）。
+///
+/// 第一次挂载材质要创建 DispatcherQueue 与 WinRT Compositor、编译
+/// 高斯模糊+饱和度特效、加载延迟加载的 CoreMessaging/D3D/DirectWrite
+/// 等 DLL，这些成本若落在用户第一次打开右键菜单/设置中心时，就会
+/// 明显看到材质从透明慢慢合成成磨砂。这里提前用一个离屏小窗走完
+/// 完整挂载+首帧合成流程，再隐藏常驻，后续打开只剩窗口自身创建。
+/// 材质管线是否已在本进程内成功挂载过（悬浮坞等已先打开时无需再预热）。
+static PIPELINE_WARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn prewarm() {
+    if !active_config().kind.is_enabled()
+        || PIPELINE_WARMED.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return;
+    }
+    PREWARM_SESSION.with(|slot| {
+        if slot.borrow().is_some() {
+            return;
+        }
+        // DirectWrite 字体格式同样是延迟加载，顺手一起预热。
+        drop(crate::text::FontSet::new(1.0));
+
+        let Ok(hinstance) = (unsafe { GetModuleHandleW(None) }) else {
+            return;
+        };
+        REGISTER_PREWARM_CLASS.call_once(|| unsafe {
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(prewarm_wnd_proc),
+                hInstance: hinstance.into(),
+                lpszClassName: w!("Din.MaterialPrewarm"),
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+        });
+        // 离屏放置并短暂显示：伴生宿主只在宿主窗口可见时才同步合成，
+        // 显示一帧把首帧成本付掉，随后隐藏常驻、不参与桌面合成。
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("Din.MaterialPrewarm"),
+                w!("Din Material Prewarm"),
+                WS_POPUP,
+                -32000,
+                -32000,
+                320,
+                200,
+                None,
+                None,
+                hinstance,
+                None,
+            )
+        };
+        let Ok(hwnd) = hwnd else {
+            return;
+        };
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        let mut material = WindowMaterial::new_floating(hwnd, SurfaceRole::Menu, 10.0, 22.0, true);
+        material.on_resize(320, 200, 96.0);
+        material.sync();
+        flush_composition();
+        material.set_visible(false);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        *slot.borrow_mut() = Some((hwnd, material));
+        tracing::info!("material pipeline prewarmed");
+    });
 }
 
 /// 根据当前全局主题设置与窗口透明激活状态计算运行时调色板。
@@ -253,6 +360,9 @@ impl WindowMaterial {
         let active = attach_ok
             && (res.is_some_and(|r| r.is_active())
                 || effective_kind == MaterialKind::AlphaTransparency);
+        if active {
+            PIPELINE_WARMED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
 
         if active {
             self.session.set_visible(true);
