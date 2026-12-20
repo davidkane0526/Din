@@ -102,37 +102,35 @@ enum UpdateEvent {
 }
 
 pub(super) const AI_PROTOCOL_OPTIONS: [(&str, &str); 3] = [
-    ("openai", "OpenAI 兼容协议（/chat/completions）"),
-    ("ollama", "Ollama 原生协议（/api/chat）"),
-    ("anthropic", "Anthropic 协议（/v1/messages）"),
+    ("openai", "OpenAI 兼容协议"),
+    ("ollama", "Ollama 原生协议"),
+    ("anthropic", "Anthropic 协议"),
 ];
 
 pub(super) const HISTORY_LIMIT_OPTIONS: [(usize, &str); 4] = [
     (20, "保留 20 条"),
-    (50, "保留 50 条（推荐）"),
+    (50, "保留 50 条"),
     (100, "保留 100 条"),
     (200, "保留 200 条"),
 ];
 
-pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] = [
-    ("vertical", "竖向工具坞（Epic Pen 风格）"),
-    ("horizontal", "横向工具栏（单排紧凑）"),
-];
+pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] =
+    [("vertical", "竖向工具坞"), ("horizontal", "横向工具栏")];
 
 pub(super) const MATERIAL_KIND_OPTIONS: [(&str, &str); 9] = [
-    ("desktop_acrylic", "桌面亚克力（推荐）"),
-    ("mica", "Mica 云母 (Win11)"),
-    ("mica_alt", "Mica Alt 深层云母 (Win11)"),
-    ("persistent_acrylic", "持久亚克力（失焦不变灰）"),
-    ("gaussian_blur", "高斯模糊（Composition）"),
+    ("desktop_acrylic", "桌面亚克力"),
+    ("mica", "Mica 云母"),
+    ("mica_alt", "Mica Alt 深层云母"),
+    ("persistent_acrylic", "持久亚克力"),
+    ("gaussian_blur", "高斯模糊"),
     ("liquid_glass", "光学液态玻璃"),
     ("aero", "Aero 毛玻璃"),
-    ("alpha", "透明混合（不模糊）"),
-    ("solid", "纯色（关闭材质）"),
+    ("alpha", "透明混合"),
+    ("solid", "纯色"),
 ];
 
 pub(super) const MATERIAL_TINT_OPTIONS: [(&str, &str); 7] = [
-    ("auto", "中性（默认）"),
+    ("auto", "中性"),
     ("slate", "冷灰"),
     ("graphite", "石墨"),
     ("indigo", "靛蓝"),
@@ -141,119 +139,112 @@ pub(super) const MATERIAL_TINT_OPTIONS: [(&str, &str); 7] = [
     ("rose", "玫瑰"),
 ];
 
-pub(super) const THEME_MODE_OPTIONS: [(&str, &str); 3] = [
-    ("light", "浅色外观"),
-    ("dark", "深色外观"),
-    ("system", "跟随系统"),
-];
+pub(super) const THEME_MODE_OPTIONS: [(&str, &str); 3] =
+    [("light", "浅色"), ("dark", "深色"), ("system", "跟随系统")];
 
 pub(super) const MATERIAL_BLUR_OPTIONS: [(u32, &str); 8] = [
-    (6, "极轻 (6)"),
-    (12, "柔和 (12)"),
-    (20, "适中 (20)"),
-    (28, "标准 (28 · 推荐)"),
-    (40, "较强 (40)"),
-    (56, "浓郁 (56)"),
-    (72, "极致 (72)"),
-    (96, "最大 (96)"),
+    (6, "6"),
+    (12, "12"),
+    (20, "20"),
+    (28, "28"),
+    (40, "40"),
+    (56, "56"),
+    (72, "72"),
+    (96, "96"),
 ];
 
 pub(super) const MATERIAL_OPACITY_OPTIONS: [(u32, &str); 8] = [
-    (25, "25%（几乎全透）"),
-    (35, "35%（通透）"),
-    (45, "45%（清透）"),
-    (55, "55%（轻雾）"),
-    (68, "68%（均衡 · 推荐）"),
-    (75, "75%（稳重）"),
-    (82, "82%（高对比）"),
-    (90, "90%（接近纯色）"),
+    (25, "25%"),
+    (35, "35%"),
+    (45, "45%"),
+    (55, "55%"),
+    (68, "68%"),
+    (75, "75%"),
+    (82, "82%"),
+    (90, "90%"),
 ];
 
 pub(super) const MATERIAL_TINT_STRENGTH_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%（无染色）"),
-    (8, "8%（极淡）"),
-    (14, "14%（标准 · 推荐）"),
-    (24, "24%（适中）"),
-    (40, "40%（浓郁）"),
-    (65, "65%（深沉）"),
-    (85, "85%（极浓）"),
+    (0, "0%"),
+    (8, "8%"),
+    (14, "14%"),
+    (24, "24%"),
+    (40, "40%"),
+    (65, "65%"),
+    (85, "85%"),
 ];
 
 pub(super) const MATERIAL_OVERLAY_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%（关闭叠层）"),
-    (12, "12%（轻薄）"),
-    (24, "24%（标准 · 推荐）"),
-    (36, "36%（适中）"),
-    (50, "50%（厚重）"),
-    (70, "70%（高遮盖）"),
-    (90, "90%（近不透）"),
+    (0, "0%"),
+    (12, "12%"),
+    (24, "24%"),
+    (36, "36%"),
+    (50, "50%"),
+    (70, "70%"),
+    (90, "90%"),
 ];
 
 pub(super) const MATERIAL_SATURATION_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%（灰度）"),
-    (60, "60%（低饱和）"),
-    (100, "100%（原始）"),
-    (115, "115%（标准 · 推荐）"),
-    (135, "135%（鲜艳）"),
-    (165, "165%（高饱和）"),
-    (200, "200%（最大）"),
+    (0, "0%"),
+    (60, "60%"),
+    (100, "100%"),
+    (115, "115%"),
+    (135, "135%"),
+    (165, "165%"),
+    (200, "200%"),
 ];
 
 pub(super) const MATERIAL_BRIGHTNESS_OPTIONS: [(u32, &str); 7] = [
-    (60, "60%（偏暗）"),
-    (80, "80%（微暗）"),
-    (100, "100%（标准 · 推荐）"),
-    (115, "115%（微亮）"),
-    (135, "135%（明亮）"),
-    (165, "165%（高亮）"),
-    (200, "200%（最大）"),
+    (60, "60%"),
+    (80, "80%"),
+    (100, "100%"),
+    (115, "115%"),
+    (135, "135%"),
+    (165, "165%"),
+    (200, "200%"),
 ];
 
 pub(super) const MATERIAL_LUMINOSITY_OPTIONS: [(u32, &str); 6] = [
-    (20, "20%（通透）"),
-    (40, "40%（偏透）"),
-    (65, "65%（深色推荐）"),
-    (72, "72%（浅色推荐）"),
-    (85, "85%（偏实）"),
-    (100, "100%（不透）"),
+    (20, "20%"),
+    (40, "40%"),
+    (65, "65%"),
+    (72, "72%"),
+    (85, "85%"),
+    (100, "100%"),
 ];
 
 pub(super) const MATERIAL_CORNER_RADIUS_OPTIONS: [(u32, &str); 6] = [
-    (0, "0 DIP（直角）"),
-    (4, "4 DIP（微圆角）"),
-    (8, "8 DIP（标准 · 推荐）"),
-    (12, "12 DIP（柔圆角）"),
-    (16, "16 DIP（大圆角）"),
-    (24, "24 DIP（超大圆角）"),
+    (0, "0 DIP"),
+    (4, "4 DIP"),
+    (8, "8 DIP"),
+    (12, "12 DIP"),
+    (16, "16 DIP"),
+    (24, "24 DIP"),
 ];
 
 pub(super) const MATERIAL_SHADOW_OPTIONS: [(u32, &str); 6] = [
-    (0, "0%（关闭）"),
-    (15, "15%（极轻）"),
-    (30, "30%（柔和）"),
-    (50, "50%（标准）"),
-    (75, "75%（明显）"),
-    (100, "100%（最大）"),
+    (0, "0%"),
+    (15, "15%"),
+    (30, "30%"),
+    (50, "50%"),
+    (75, "75%"),
+    (100, "100%"),
 ];
 
 pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, &str); 3] = [
-    ("multi_layer", "多层宿主合成（默认）"),
-    ("single_layer", "单层直出合成"),
-    ("calibrated_acrylic", "校准系统亚克力"),
+    ("multi_layer", "多层合成"),
+    ("single_layer", "单层直出"),
+    ("calibrated_acrylic", "校准亚克力"),
 ];
 
-pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] = [
-    (false, "智能最小 UI 元素（推荐）"),
-    (true, "仅检测顶层窗口"),
-];
+pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] =
+    [(false, "智能最小元素"), (true, "仅检测顶层窗口")];
 
-pub(super) const PIN_CARD_STYLE_OPTIONS: [(&str, &str); 2] = [
-    ("elevated", "蓝光晕阴影（推荐）"),
-    ("minimal", "极简柔和灰影"),
-];
+pub(super) const PIN_CARD_STYLE_OPTIONS: [(&str, &str); 2] =
+    [("elevated", "蓝光晕"), ("minimal", "极简灰影")];
 
 pub(super) const PIN_GLOW_COLOR_OPTIONS: [(&str, &str); 7] = [
-    ("blue", "蓝色（默认）"),
+    ("blue", "蓝色"),
     ("cyan", "青色"),
     ("purple", "紫色"),
     ("pink", "粉色"),
@@ -262,74 +253,56 @@ pub(super) const PIN_GLOW_COLOR_OPTIONS: [(&str, &str); 7] = [
     ("white", "白色"),
 ];
 
-pub(super) const PIN_GLOW_THICKNESS_OPTIONS: [(u32, &str); 4] = [
-    (60, "细（60%）"),
-    (100, "标准（100%）"),
-    (150, "粗（150%）"),
-    (200, "特粗（200%）"),
-];
+pub(super) const PIN_GLOW_THICKNESS_OPTIONS: [(u32, &str); 4] =
+    [(60, "细"), (100, "标准"), (150, "粗"), (200, "特粗")];
 
 pub(super) const PIN_GLOW_BRIGHTNESS_OPTIONS: [(u32, &str); 5] = [
-    (50, "柔和（50%）"),
-    (75, "偏柔和（75%）"),
-    (100, "标准（100%）"),
-    (125, "明亮（125%）"),
-    (150, "醒目（150%）"),
+    (50, "柔和"),
+    (75, "偏柔和"),
+    (100, "标准"),
+    (125, "明亮"),
+    (150, "醒目"),
 ];
 
 pub(super) const PIN_GLOW_DISPLAY_OPTIONS: [(&str, &str); 2] =
-    [("always", "始终显示"), ("hover", "鼠标悬停时显示")];
+    [("always", "始终显示"), ("hover", "悬停时")];
 
 pub(super) const PIN_DBLCLK_OPTIONS: [(&str, &str); 3] = [
-    ("close", "关闭贴图（默认）"),
-    ("reset", "还原 100% 原始尺寸"),
+    ("close", "关闭贴图"),
+    ("reset", "还原原始尺寸"),
     ("none", "无动作"),
 ];
 
-pub(super) const SAVE_NAME_FORMAT_OPTIONS: [(&str, &str); 2] = [
-    ("datetime", "日期时间（推荐）"),
-    ("timestamp", "Unix 时间戳"),
-];
+pub(super) const SAVE_NAME_FORMAT_OPTIONS: [(&str, &str); 2] =
+    [("datetime", "日期时间"), ("timestamp", "Unix 时间戳")];
 
 pub(super) const ANNO_THICKNESS_OPTIONS: [(u32, &str); 5] = [
-    (2, "2 px（极细）"),
-    (4, "4 px（偏细）"),
-    (6, "6 px（推荐）"),
-    (10, "10 px（偏粗）"),
-    (16, "16 px（醒目）"),
+    (2, "2 px"),
+    (4, "4 px"),
+    (6, "6 px"),
+    (10, "10 px"),
+    (16, "16 px"),
 ];
 
 pub(super) const ANNO_TEXT_SIZE_OPTIONS: [(u32, &str); 5] = [
     (16, "16 px"),
     (22, "22 px"),
     (36, "36 px"),
-    (50, "50 px（默认）"),
+    (50, "50 px"),
     (64, "64 px"),
 ];
 
-pub(super) const ANNO_CORNER_RADIUS_OPTIONS: [(u32, &str); 4] = [
-    (0, "0 px（直角）"),
-    (6, "6 px（微圆角）"),
-    (12, "12 px（柔圆角）"),
-    (24, "24 px（大圆角）"),
-];
+pub(super) const ANNO_CORNER_RADIUS_OPTIONS: [(u32, &str); 4] =
+    [(0, "0 px"), (6, "6 px"), (12, "12 px"), (24, "24 px")];
 
-pub(super) const WATERMARK_ANGLE_OPTIONS: [(i32, &str); 4] = [
-    (-30, "-30°（推荐）"),
-    (-45, "-45°"),
-    (0, "0°（水平）"),
-    (30, "30°"),
-];
+pub(super) const WATERMARK_ANGLE_OPTIONS: [(i32, &str); 4] =
+    [(-30, "-30°"), (-45, "-45°"), (0, "0°"), (30, "30°")];
 
-pub(super) const WATERMARK_OPACITY_OPTIONS: [(u8, &str); 4] = [
-    (15, "15%（极淡）"),
-    (28, "28%（推荐）"),
-    (45, "45%（适中）"),
-    (65, "65%（清晰）"),
-];
+pub(super) const WATERMARK_OPACITY_OPTIONS: [(u8, &str); 4] =
+    [(15, "15%"), (28, "28%"), (45, "45%"), (65, "65%")];
 
 pub(super) const OCR_OPTIONS: [(&str, &str); 4] = [
-    ("local", "本地 OCR（默认）"),
+    ("local", "本地 OCR"),
     ("windows", "Windows 原生 OCR"),
     ("pp_ocr", "PP-OCR 离线引擎"),
     ("ai", "AI 多模态 OCR"),
@@ -364,6 +337,20 @@ impl SettingsTab {
         Self::ConfigMigration,
         Self::About,
     ];
+
+    /// 页标题下的一行描述（设计稿：页标题 + 描述 + 分组卡片）。
+    pub(super) const fn description(self) -> &'static str {
+        match self {
+            Self::System => "启动方式、权限与桌面悬浮画笔",
+            Self::Capture => "选区行为与桌面贴图外观",
+            Self::Annotation => "画笔、形状与文字的默认样式",
+            Self::Save => "截图的保存位置与命名",
+            Self::Ocr => "OCR 引擎与 AI 接口",
+            Self::Shortcuts => "点击右侧按键重新录制",
+            Self::ConfigMigration => "导出、导入配置与恢复默认",
+            Self::About => "版本、更新与诊断",
+        }
+    }
 
     pub(super) const fn label(self) -> &'static str {
         match self {
@@ -471,6 +458,14 @@ pub(super) enum ControlId {
     CheckAutoCheckUpdate,
     Dropdown(DropdownId),
     DropdownOption(DropdownId, usize),
+    /// 分段控件/色板圆点：与下拉选项共用 apply_dropdown_choice 落盘逻辑。
+    Segment(DropdownId, usize),
+    /// 滑杆轨道：点击/拖动按位置吸附到离散选项档位。
+    Slider(DropdownId),
+    /// 侧边栏搜索框：点击后键盘输入过滤设置项。
+    SearchBox,
+    /// 搜索结果行：点击跳到对应分页。
+    SearchResult(SettingsTab),
     Input(InputId),
     BrowseFolder(PathField),
     BrowseFile(PathField),
@@ -589,6 +584,12 @@ struct SettingsState {
     update_installing: bool,
     download_progress: Option<DownloadProgress>,
     update_events: Option<Receiver<UpdateEvent>>,
+    /// 侧边栏搜索关键词；非空时内容区显示跨页搜索结果。
+    search_query: String,
+    search_focused: bool,
+    /// 滑杆拖动中的下拉 id 与上次已落盘档位，避免拖动时重复保存。
+    dragging_slider: Option<DropdownId>,
+    slider_last_idx: Option<usize>,
     hits: Vec<HitItem>,
     on_saved: Box<dyn Fn(AppConfig) -> (ActiveHotkeys, Option<String>)>,
 }
@@ -796,8 +797,8 @@ fn open_settings_window_inner(
     let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     let scale = window_scale_factor(HWND::default());
-    let win_w = ((900.0 * scale).round() as i32).min(sx - 64).max(720);
-    let win_h = ((650.0 * scale).round() as i32).min(sy - 80).max(520);
+    let win_w = ((920.0 * scale).round() as i32).min(sx - 64).max(760);
+    let win_h = ((640.0 * scale).round() as i32).min(sy - 80).max(520);
     let x = ((sx - win_w) / 2).max(16);
     let y = ((sy - win_h) / 2).max(16);
 
@@ -919,7 +920,11 @@ fn open_settings_window_inner(
             update_installing: false,
             download_progress: None,
             update_events: None,
-            hits: Vec::with_capacity(36),
+            search_query: String::new(),
+            search_focused: false,
+            dragging_slider: None,
+            slider_last_idx: None,
+            hits: Vec::with_capacity(48),
             on_saved: Box::new(on_saved),
         });
         if let Some(st) = slot.borrow_mut().as_mut() {
@@ -1263,41 +1268,64 @@ pub(super) fn draw_tab_icon(
 pub(super) fn settings_theme(scale: f32) -> PanelTheme {
     let mut pt = PanelTheme::for_scale(scale);
     let s = pt.scale;
-    pt.sidebar_w = 0;
-    pt.content_pad = (28.0 * s).round() as i32;
-    pt.card_radius = 8.0 * s;
+    pt.sidebar_w = settings_sidebar_w(s);
+    pt.content_pad = (32.0 * s).round() as i32;
+    pt.card_radius = 13.0 * s;
     pt.card_pad_x = (18.0 * s).round() as i32;
-    pt.card_pad_y = (2.0 * s).round() as i32;
-    pt.row_h = (52.0 * s).round() as i32;
-    pt.ctrl_radius = 6.0 * s;
-    pt.btn_h = (32.0 * s).round() as i32;
-    pt.dropdown_w = (256.0 * s).round() as i32;
-    pt.dropdown_h = (32.0 * s).round() as i32;
+    pt.card_pad_y = (4.0 * s).round() as i32;
+    // 行高容纳「标题 + 灰色说明行」两行文字（设计稿行内边距约 15 DIP）。
+    pt.row_h = (60.0 * s).round() as i32;
+    pt.ctrl_radius = 9.0 * s;
+    pt.btn_h = (34.0 * s).round() as i32;
+    pt.dropdown_w = (224.0 * s).round() as i32;
+    pt.dropdown_h = (34.0 * s).round() as i32;
     pt
 }
 
-/// 顶部分页条的高度（DIP 换算后）。
-pub(super) fn settings_header_h(scale: f32) -> i32 {
-    settings_strip_gap(scale) + settings_strip_h(scale)
+/// 左侧边栏宽度（设计稿 204 DIP，含内边距）。
+pub(super) fn settings_sidebar_w(scale: f32) -> i32 {
+    (204.0 * scale).round() as i32
 }
 
-/// 分页条上方、下方（到第一张卡片）的同一间距。
-pub(super) fn settings_strip_gap(scale: f32) -> i32 {
-    (14.0 * scale).round() as i32
-}
-
-/// 分页条整体高度（含内边距）。
-pub(super) fn settings_strip_h(scale: f32) -> i32 {
-    (38.0 * scale).round() as i32
-}
-
-/// 内容列：居中、最宽 680 DIP。
+/// 内容列：侧边栏右侧，左右各留 content_pad，最宽 680 DIP。
 fn settings_column(w: i32, pt: PanelTheme) -> (i32, i32) {
     let s = pt.scale;
+    let sidebar_w = settings_sidebar_w(s);
     let max_w = (680.0 * s).round() as i32;
-    let avail = (w - pt.content_pad * 2 - (12.0 * s).round() as i32).max(320);
+    let avail = (w - sidebar_w - pt.content_pad * 2 - (12.0 * s).round() as i32).max(320);
     let cw = avail.min(max_w);
-    ((w - cw) / 2, cw)
+    (sidebar_w + pt.content_pad, cw)
+}
+
+/// 滑杆档位总数：滑杆按轨道位置吸附到离散选项，配置值语义与下拉完全一致。
+pub(super) fn dropdown_option_count(dd_id: DropdownId) -> usize {
+    match dd_id {
+        DropdownId::MaterialBlur(_) => MATERIAL_BLUR_OPTIONS.len(),
+        DropdownId::MaterialOpacity(_) => MATERIAL_OPACITY_OPTIONS.len(),
+        DropdownId::MaterialTintStrength(_) => MATERIAL_TINT_STRENGTH_OPTIONS.len(),
+        DropdownId::MaterialOverlay(_) => MATERIAL_OVERLAY_OPTIONS.len(),
+        DropdownId::MaterialSaturation(_) => MATERIAL_SATURATION_OPTIONS.len(),
+        DropdownId::MaterialBrightness(_) => MATERIAL_BRIGHTNESS_OPTIONS.len(),
+        DropdownId::MaterialLuminosity(_) => MATERIAL_LUMINOSITY_OPTIONS.len(),
+        DropdownId::MaterialCornerRadius(_) => MATERIAL_CORNER_RADIUS_OPTIONS.len(),
+        DropdownId::MaterialShadow(_) => MATERIAL_SHADOW_OPTIONS.len(),
+        DropdownId::PinGlowBrightness => PIN_GLOW_BRIGHTNESS_OPTIONS.len(),
+        DropdownId::AnnoThickness => ANNO_THICKNESS_OPTIONS.len(),
+        DropdownId::AnnoTextSize => ANNO_TEXT_SIZE_OPTIONS.len(),
+        DropdownId::AnnoCornerRadius => ANNO_CORNER_RADIUS_OPTIONS.len(),
+        DropdownId::WatermarkAngle => WATERMARK_ANGLE_OPTIONS.len(),
+        DropdownId::WatermarkOpacity => WATERMARK_OPACITY_OPTIONS.len(),
+        _ => 0,
+    }
+}
+
+/// 轨道横坐标 → 最近档位下标（纯函数，便于单测）。
+pub(super) fn slider_idx_at(x: i32, track: PhysicalRect, count: usize) -> usize {
+    if count <= 1 || track.width == 0 {
+        return 0;
+    }
+    let frac = ((x - track.x) as f32 / track.width as f32).clamp(0.0, 1.0);
+    (frac * (count - 1) as f32).round() as usize
 }
 
 fn render_settings(st: &mut SettingsState, hdc: HDC) {
@@ -1316,7 +1344,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
     let translucent = st.material.is_translucent() && !st.material_first_frame_pending;
     let palette = active_palette(translucent);
     let material_status = st.material.status_summary();
-    let header_h = settings_header_h(s);
+    let sidebar_w = settings_sidebar_w(s);
     let (content_x, content_w) = settings_column(w, pt);
 
     st.hits.clear();
@@ -1340,12 +1368,12 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             pass += 1;
             st.hits.truncate(content_hit_start);
             texts.clear();
-            // 1. 整窗一层底色（无侧栏），分页条画在第二阶段的吸顶层里。
+            // 1. 整窗一层底色；侧边栏在第二阶段顶层绘制，盖住滚动到其下方的命中与文字。
             //    用覆写而不是混合：第二遍重画时要彻底盖掉第一遍的内容。
             surface.replace_rect(0, 0, w, h, palette.canvas_bg);
 
-            // 2. 居中单列的可滚动内容
-            let start_y = header_h + settings_strip_gap(s) - st.scroll_y;
+            // 2. 侧边栏右侧的可滚动内容：页标题 + 描述 + 分组卡片。
+            let start_y = (26.0 * s).round() as i32 - st.scroll_y;
             let view = TabView {
                 config: &st.config,
                 active_hotkeys: &st.active_hotkeys,
@@ -1374,7 +1402,50 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
                     open_dropdown: st.open_dropdown,
                     focused_input: st.focused_input,
                 };
-                render_active_tab(tab, &mut ctx, &view, start_y)
+                let title_h = (30.0 * s).round() as i32;
+                let desc_h = (22.0 * s).round() as i32;
+                let searching = !st.search_query.trim().is_empty();
+                ctx.texts.push(crate::text::TextRun {
+                    x: content_x,
+                    y: start_y,
+                    width: content_w,
+                    height: title_h,
+                    text: if searching {
+                        "搜索结果".into()
+                    } else {
+                        tab.label().into()
+                    },
+                    style: crate::text::TextStyle::UiTitle,
+                    align: crate::text::TextAlign::Left,
+                    color: palette.text_primary,
+                });
+                ctx.texts.push(crate::text::TextRun {
+                    x: content_x,
+                    y: start_y + title_h,
+                    width: content_w,
+                    height: desc_h,
+                    text: if searching {
+                        format!(
+                            "与「{}」相关的设置项，点击跳到对应分页",
+                            st.search_query.trim()
+                        )
+                    } else {
+                        tab.description().into()
+                    },
+                    style: crate::text::TextStyle::UiRegular,
+                    align: crate::text::TextAlign::LeftEllipsis,
+                    color: palette.text_muted,
+                });
+                let body_y = start_y + title_h + desc_h + (18.0 * s).round() as i32;
+                if searching {
+                    crate::settings_ui::pages::render_search_results(
+                        &mut ctx,
+                        st.search_query.trim(),
+                        body_y,
+                    )
+                } else {
+                    render_active_tab(tab, &mut ctx, &view, body_y)
+                }
             };
 
             let total_content_h = cy + st.scroll_y + (28.0 * s).round() as i32;
@@ -1386,8 +1457,9 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
             break;
         }
 
-        // 内容区命中矩形裁切到分页条下方，滚出顶部的控件不能被点到。
-        let clip_vp = PhysicalRect::new(0, header_h, w.max(0) as u32, (h - header_h).max(0) as u32);
+        // 内容区命中矩形裁切到侧边栏右侧，滚出可视区的控件不能被点到。
+        let clip_vp =
+            PhysicalRect::new(sidebar_w, 0, (w - sidebar_w).max(0) as u32, h.max(0) as u32);
         let mut idx = content_hit_start;
         while idx < st.hits.len() {
             if let Some(inter) = st.hits[idx].rect.intersect(&clip_vp) {
@@ -1402,9 +1474,9 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         if st.max_scroll > 0 {
             let sb_w = (6.0 * s).round().max(5.0) as i32;
             let sb_x = w - sb_w - (5.0 * s).round() as i32;
-            let sb_y = header_h + (8.0 * s).round() as i32;
+            let sb_y = (8.0 * s).round() as i32;
             let sb_h = (h - sb_y - (10.0 * s).round() as i32).max(32);
-            let viewport_h = (h - header_h).max(1) as f32;
+            let viewport_h = h.max(1) as f32;
             let total_h = (viewport_h + st.max_scroll as f32).max(viewport_h);
             let thumb_h = ((viewport_h / total_h) * sb_h as f32)
                 .round()
@@ -1437,14 +1509,14 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
     let snap = OverlaySnapshot {
         width: w,
         height: h,
-        header_h,
-        content_x,
-        content_w,
+        sidebar_w,
         scale: s,
         palette,
         tab: st.tab,
         has_update_badge,
-        scroll_y: st.scroll_y,
+        search_query: st.search_query.clone(),
+        search_focused: st.search_focused,
+        update_available: st.update_available.as_ref().map(|(tag, _)| tag.clone()),
         saved_notice: st.saved_notice.clone(),
         scrollbar_track: st.scrollbar_track,
         scrollbar_thumb: st.scrollbar_thumb,
@@ -1540,7 +1612,7 @@ unsafe extern "system" fn settings_wnd_proc(
             let s = SETTINGS_WIN
                 .with(|slot| slot.borrow().as_ref().map(|st| st.scale))
                 .unwrap_or(1.0);
-            mmi.ptMinTrackSize.x = (740.0 * s).round() as i32;
+            mmi.ptMinTrackSize.x = (780.0 * s).round() as i32;
             mmi.ptMinTrackSize.y = (520.0 * s).round() as i32;
             LRESULT(0)
         }
@@ -1602,6 +1674,23 @@ unsafe extern "system" fn settings_wnd_proc(
                         track_mouse_leave(hwnd);
                         st.tracking = true;
                     }
+                    if let Some(dd_id) = st.dragging_slider {
+                        // 拖动滑杆：按当前指针位置吸附档位，档位变化才落盘，避免刷爆保存提示。
+                        if let Some(hit) = st
+                            .hits
+                            .iter()
+                            .find(|h| h.id == ControlId::Slider(dd_id))
+                            .copied()
+                        {
+                            let idx = slider_idx_at(pt.x, hit.rect, dropdown_option_count(dd_id));
+                            if st.slider_last_idx != Some(idx) {
+                                st.slider_last_idx = Some(idx);
+                                apply_dropdown_choice(st, dd_id, idx);
+                                let _ = InvalidateRect(hwnd, None, false);
+                            }
+                        }
+                        return;
+                    }
                     if let Some((grab_y, start_scroll)) = st.dragging_scrollbar {
                         if let (Some(track), Some(thumb)) = (st.scrollbar_track, st.scrollbar_thumb)
                         {
@@ -1631,6 +1720,11 @@ unsafe extern "system" fn settings_wnd_proc(
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     if st.dragging_scrollbar.take().is_some() {
+                        released = true;
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                    if st.dragging_slider.take().is_some() {
+                        st.slider_last_idx = None;
                         released = true;
                         let _ = InvalidateRect(hwnd, None, false);
                     }
@@ -1779,7 +1873,7 @@ unsafe extern "system" fn settings_wnd_proc(
             if wparam.0 == hwnd.0 as usize && hit_test == HTCLIENT {
                 let kind = SETTINGS_WIN.with(|slot| {
                     slot.borrow().as_ref().map(|st| match st.hovered {
-                        Some(ControlId::Input(_)) => CursorKind::IBeam,
+                        Some(ControlId::Input(_) | ControlId::SearchBox) => CursorKind::IBeam,
                         Some(_) => CursorKind::Hand,
                         None => CursorKind::Arrow,
                     })
@@ -1873,10 +1967,35 @@ unsafe extern "system" fn settings_wnd_proc(
                         }
                         Some((ControlId::Tab(tab), _)) => {
                             st.open_dropdown = None;
+                            st.search_query.clear();
+                            st.search_focused = false;
                             if st.tab != tab {
                                 st.tab = tab;
                                 st.scroll_y = 0;
                             }
+                        }
+                        Some((ControlId::SearchBox, _)) => {
+                            st.open_dropdown = None;
+                            st.search_focused = true;
+                        }
+                        Some((ControlId::SearchResult(tab), _)) => {
+                            st.open_dropdown = None;
+                            st.search_query.clear();
+                            st.search_focused = false;
+                            st.tab = tab;
+                            st.scroll_y = 0;
+                        }
+                        Some((ControlId::Segment(dd_id, idx), _)) => {
+                            st.open_dropdown = None;
+                            apply_dropdown_choice(st, dd_id, idx);
+                        }
+                        Some((ControlId::Slider(dd_id), rect)) => {
+                            st.open_dropdown = None;
+                            let idx = slider_idx_at(pt.x, rect, dropdown_option_count(dd_id));
+                            st.dragging_slider = Some(dd_id);
+                            st.slider_last_idx = Some(idx);
+                            start_sb_capture = true;
+                            apply_dropdown_choice(st, dd_id, idx);
                         }
                         Some((ControlId::CheckAutoStart, _)) => {
                             st.open_dropdown = None;
@@ -2227,6 +2346,7 @@ unsafe extern "system" fn settings_wnd_proc(
                         }
                         None => {
                             st.open_dropdown = None;
+                            st.search_focused = false;
                         }
                     }
                     let _ = InvalidateRect(hwnd, None, false);
@@ -2270,6 +2390,40 @@ unsafe extern "system" fn settings_wnd_proc(
                 });
             }
             LRESULT(0)
+        }
+        WM_CHAR => {
+            // 侧边栏搜索输入：WM_CHAR 拿到的是输入法合成后的字符，中文可直接输入。
+            let ch = char::from_u32(wparam.0 as u32);
+            let mut handled = false;
+            SETTINGS_WIN.with(|slot| {
+                if let Some(st) = slot.borrow_mut().as_mut() {
+                    if st.search_focused && st.recording_hotkey.is_none() {
+                        handled = true;
+                        match ch {
+                            Some('\u{8}') => {
+                                st.search_query.pop();
+                                st.scroll_y = 0;
+                            }
+                            Some('\u{1b}') => {
+                                st.search_query.clear();
+                                st.search_focused = false;
+                                st.scroll_y = 0;
+                            }
+                            Some(c) if !c.is_control() && st.search_query.chars().count() < 32 => {
+                                st.search_query.push(c);
+                                st.scroll_y = 0;
+                            }
+                            _ => {}
+                        }
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                }
+            });
+            if handled {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let raw_vk = wparam.0 as u16;
@@ -2392,6 +2546,11 @@ fn handle_settings_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool, shift: bool) 
             } else if vk == VK_ESCAPE.0 {
                 handled = true;
                 st.open_dropdown = None;
+                if st.search_focused || !st.search_query.is_empty() {
+                    st.search_query.clear();
+                    st.search_focused = false;
+                    st.scroll_y = 0;
+                }
                 clear_reset_confirm(st);
                 unsafe {
                     let _ = InvalidateRect(hwnd, None, false);
@@ -3110,5 +3269,23 @@ pub fn debug_close() {
         unsafe {
             let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slider_snaps_to_nearest_option() {
+        let track = PhysicalRect::new(100, 0, 200, 28);
+        assert_eq!(slider_idx_at(100, track, 5), 0);
+        assert_eq!(slider_idx_at(150, track, 5), 1);
+        assert_eq!(slider_idx_at(200, track, 5), 2);
+        assert_eq!(slider_idx_at(300, track, 5), 4);
+        // 拖出轨道两端时夹紧，不越界。
+        assert_eq!(slider_idx_at(0, track, 5), 0);
+        assert_eq!(slider_idx_at(999, track, 5), 4);
+        assert_eq!(slider_idx_at(200, track, 1), 0);
     }
 }
