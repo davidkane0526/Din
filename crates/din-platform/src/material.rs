@@ -294,6 +294,18 @@ pub struct DkmCapabilitiesV1 {
     pub reserved: u8,
 }
 
+/// 玻璃厚度（立体边，DKMaterial 1.2+），与 `DkmGlassEdgeV1` 一致。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct DkmGlassEdgeV1 {
+    pub struct_size: u32,
+    pub abi_version: u32,
+    pub thickness_dip: f32,
+    pub layers: u32,
+    pub light_angle_deg: f32,
+    pub intensity: f32,
+}
+
 #[cfg(target_os = "windows")]
 extern "system" {
     fn dkm_abi_version() -> u32;
@@ -315,6 +327,7 @@ extern "system" {
     fn dkm_detach(hwnd: usize);
     fn dkm_query_result_v1(hwnd: usize, out_result: *mut DkmMaterialResult) -> i32;
     fn dkm_last_error() -> i32;
+    fn dkm_set_glass_edge_v1(hwnd: usize, edge: *const DkmGlassEdgeV1) -> i32;
 }
 
 /// 材质外观参数配置。
@@ -367,6 +380,45 @@ impl GlassParams {
             shadow_strength: self.shadow_strength.clamp(0.0, 100.0),
             flags: self.flags,
             blend_policy: self.blend_policy as u32,
+        }
+    }
+}
+
+/// 玻璃厚度：在玻璃轮廓内侧叠几层高光描边，让面板看起来有厚度。
+///
+/// 由桌面亚克力（3）、液态玻璃（6）、持久亚克力（8）画在背后的伴生玻璃里；其他材质不画。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassEdge {
+    /// 整条立体边的宽度（0–16 DIP），0 = 不画。
+    pub thickness_dip: f32,
+    /// 叠几层描边（1–8），第 3 层起向内逐层变淡。
+    pub layers: u32,
+    /// 光从哪边来：0 上、90 右、180 下、270 左，315 = 左上。
+    pub light_angle_deg: f32,
+    /// 高光强度（0–200%），100 = 标准。
+    pub intensity: f32,
+}
+
+impl Default for GlassEdge {
+    fn default() -> Self {
+        Self {
+            thickness_dip: 4.0,
+            layers: 4,
+            light_angle_deg: 315.0,
+            intensity: 100.0,
+        }
+    }
+}
+
+impl GlassEdge {
+    pub fn to_abi(&self) -> DkmGlassEdgeV1 {
+        DkmGlassEdgeV1 {
+            struct_size: size_of::<DkmGlassEdgeV1>() as u32,
+            abi_version: DKM_ABI_VERSION_1,
+            thickness_dip: self.thickness_dip.clamp(0.0, 16.0),
+            layers: self.layers.clamp(1, 8),
+            light_angle_deg: self.light_angle_deg.rem_euclid(360.0),
+            intensity: self.intensity.clamp(0.0, 200.0),
         }
     }
 }
@@ -506,6 +558,20 @@ impl MaterialSession {
         }
         let abi = params.to_abi();
         let hr = unsafe { dkm_update_v1(self.hwnd, &abi) };
+        if hr >= 0 {
+            Ok(())
+        } else {
+            Err(hr)
+        }
+    }
+
+    /// 设置玻璃厚度（立体边）。当前后端不画立体边时返回 `E_NOTIMPL`，值仍会保留到下次挂载。
+    pub fn set_glass_edge(&self, edge: &GlassEdge) -> Result<(), i32> {
+        if self.hwnd == 0 {
+            return Err(-2147024890); // E_HANDLE
+        }
+        let abi = edge.to_abi();
+        let hr = unsafe { dkm_set_glass_edge_v1(self.hwnd, &abi) };
         if hr >= 0 {
             Ok(())
         } else {
@@ -675,6 +741,12 @@ mod tests {
         assert_eq!(size_of::<DkmControlShapeV1>(), 24);
         assert_eq!(size_of::<DkmMaterialResult>(), 20);
         assert_eq!(size_of::<DkmCapabilitiesV1>(), 28);
+        assert_eq!(size_of::<DkmGlassEdgeV1>(), 24);
+
+        let edge = GlassEdge::default().to_abi();
+        let edge_base = std::ptr::addr_of!(edge) as usize;
+        assert_eq!(std::ptr::addr_of!(edge.intensity) as usize - edge_base, 20);
+        assert_eq!(edge.struct_size, 24);
 
         let sample = GlassParams::default().to_abi();
         let base = std::ptr::addr_of!(sample) as usize;
@@ -701,6 +773,21 @@ mod tests {
             MaterialKind::from_key("unknown"),
             MaterialKind::DesktopAcrylic
         );
+    }
+
+    #[test]
+    fn glass_edge_abi_clamps() {
+        let edge = GlassEdge {
+            thickness_dip: 40.0,
+            layers: 0,
+            light_angle_deg: -45.0,
+            intensity: 900.0,
+        }
+        .to_abi();
+        assert_eq!(edge.thickness_dip, 16.0);
+        assert_eq!(edge.layers, 1);
+        assert_eq!(edge.light_angle_deg, 315.0);
+        assert_eq!(edge.intensity, 200.0);
     }
 
     #[test]
