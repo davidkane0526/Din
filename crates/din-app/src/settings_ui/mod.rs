@@ -75,6 +75,7 @@ use self::pages::{render_active_tab, TabView};
 
 const SETTINGS_CLASS: windows::core::PCWSTR = w!("Din.SettingsWindow");
 const WM_AI_TEST_DONE: u32 = WM_USER + 61;
+const WM_ADMIN_AUTOSTART_DONE: u32 = WM_USER + 62;
 /// 设置页内检查更新导致新版本状态变化时，通知主控制器刷新托盘提示。
 pub const WM_UPDATE_STATE_CHANGED: u32 = WM_USER + 142;
 const TIMER_UPDATE: usize = 103;
@@ -580,6 +581,8 @@ struct SettingsState {
     saved_notice: Option<(NoticeKind, String)>,
     ai_testing: bool,
     ai_test_status: Option<(bool, String)>,
+    /// 管理员开机自启动切换进行中（后台线程提权创建/删除计划任务），防重复点击。
+    admin_autostart_busy: bool,
     update_checking: bool,
     update_status: Option<(bool, String, Option<String>)>,
     update_available: Option<(String, UpdateSource)>,
@@ -909,6 +912,7 @@ fn open_settings_window_inner(
             saved_notice: None,
             ai_testing: false,
             ai_test_status: None,
+            admin_autostart_busy: false,
             update_checking: false,
             update_status: None,
             update_available: None,
@@ -1140,8 +1144,44 @@ fn clear_reset_confirm(st: &mut SettingsState) {
 
 /// 切换「管理员开机自启动」：创建/删除最高权限计划任务需要管理员权限，
 /// 当前未提权时一次性提权运行辅助模式（弹一次 UAC）；取消或失败则保持原开关。
+///
+/// 提权与等待必须在后台线程做：点击处理持有 SETTINGS_WIN 的 RefCell 借用，
+/// 在借用期间调用 ShellExecuteExW(runas) 并阻塞等待，会让 UAC/外壳派发的
+/// 重入消息再次借用同一 RefCell 而 panic，release 版 panic=abort 直接闪退
+/// （v0.6.16 实测 0xc0000409）。结果经 WM_ADMIN_AUTOSTART_DONE 回到 UI 线程落盘。
 fn toggle_admin_auto_start(st: &mut SettingsState) {
+    if st.admin_autostart_busy {
+        return;
+    }
+    st.admin_autostart_busy = true;
     let desired = !st.config.admin_auto_start;
+    let hwnd_raw = st.hwnd.0 as isize;
+    set_notice(
+        st,
+        NoticeKind::Success,
+        if desired {
+            "正在开启管理员开机自启动…"
+        } else {
+            "正在关闭管理员开机自启动…"
+        },
+        false,
+    );
+    std::thread::spawn(move || {
+        let result = apply_admin_auto_start(desired);
+        let payload = Box::new((desired, result));
+        unsafe {
+            let _ = PostMessageW(
+                HWND(hwnd_raw as *mut std::ffi::c_void),
+                WM_ADMIN_AUTOSTART_DONE,
+                WPARAM(0),
+                LPARAM(Box::into_raw(payload) as isize),
+            );
+        }
+    });
+}
+
+/// 后台线程执行计划任务创建/删除并核对状态，返回可直接展示的错误信息。
+fn apply_admin_auto_start(desired: bool) -> Result<(), String> {
     let result: Result<(), String> = if din_platform::is_elevated() {
         let op = if desired {
             crate::admin_autostart::install_task()
@@ -1163,26 +1203,9 @@ fn toggle_admin_auto_start(st: &mut SettingsState) {
         }
     };
     match result {
-        Ok(()) if crate::admin_autostart::task_exists() == desired => {
-            st.config.admin_auto_start = desired;
-            let notice = if desired {
-                "已开启管理员开机自启动（登录时免 UAC）"
-            } else {
-                "已关闭管理员开机自启动"
-            };
-            persist_config(st, notice, true);
-        }
-        Ok(()) => {
-            set_notice(
-                st,
-                NoticeKind::Warning,
-                "计划任务状态与预期不一致，未更改设置",
-                true,
-            );
-        }
-        Err(msg) => {
-            set_notice(st, NoticeKind::Warning, msg, true);
-        }
+        Ok(()) if crate::admin_autostart::task_exists() == desired => Ok(()),
+        Ok(()) => Err("计划任务状态与预期不一致，未更改设置".to_string()),
+        Err(msg) => Err(msg),
     }
 }
 
@@ -1709,6 +1732,33 @@ unsafe extern "system" fn settings_wnd_proc(
                             }
                             Err(err) => (false, format!("✗ {err}")),
                         });
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_ADMIN_AUTOSTART_DONE => {
+            if lparam.0 != 0 {
+                let payload = Box::from_raw(lparam.0 as *mut (bool, Result<(), String>));
+                let (desired, result) = *payload;
+                SETTINGS_WIN.with(|slot| {
+                    if let Some(st) = slot.borrow_mut().as_mut() {
+                        st.admin_autostart_busy = false;
+                        match result {
+                            Ok(()) => {
+                                st.config.admin_auto_start = desired;
+                                let notice = if desired {
+                                    "已开启管理员开机自启动（登录时免 UAC）"
+                                } else {
+                                    "已关闭管理员开机自启动"
+                                };
+                                persist_config(st, notice, true);
+                            }
+                            Err(msg) => {
+                                set_notice(st, NoticeKind::Warning, msg, true);
+                            }
+                        }
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 });
