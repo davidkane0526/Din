@@ -109,7 +109,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     let cfg = view.config;
     let path_h = ctx.path_row_height();
     let group_gap = (28.0 * s).round() as i32;
-    let title_h = (34.0 * s).round() as i32;
+    let title_h = (48.0 * s).round() as i32;
 
     // 分组 1：启动与权限
     ctx.draw_section_title(cy, "启动与权限");
@@ -297,7 +297,7 @@ fn render_material_set_card(
         "浅色主题材质"
     };
     ctx.draw_section_title(cy, title);
-    cy += (34.0 * s).round() as i32;
+    cy += (48.0 * s).round() as i32;
 
     let card_h = pt.card_pad_y * 2 + pt.row_h * 12;
     draw_panel_card_themed(
@@ -486,7 +486,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
 
     // 卡片 2：桌面贴图行为与光晕边框外观
     ctx.draw_section_title(cy, "贴图边框与光晕");
-    cy += (34.0 * s).round() as i32;
+    cy += (48.0 * s).round() as i32;
 
     let card2_h = pt.card_pad_y * 2 + pt.row_h * 7;
     draw_panel_card_themed(
@@ -726,7 +726,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     // 卡片 2：斜铺水印默认设置
     ctx.draw_section_title(cy, "平铺水印默认样式");
-    cy += (34.0 * s).round() as i32;
+    cy += (48.0 * s).round() as i32;
 
     let card2_h = pt.card_pad_y * 2 + pt.row_h * 4;
     draw_panel_card_themed(
@@ -1012,7 +1012,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
     // 卡片 2：当前引擎专属参数配置（Windows 原生 OCR 无需参数，不展示空说明卡片）
     cy += (22.0 * s).round() as i32;
     ctx.draw_section_title(cy, "引擎参数配置");
-    cy += (34.0 * s).round() as i32;
+    cy += (48.0 * s).round() as i32;
 
     match cfg.ocr_engine.as_str() {
         "local" => {
@@ -1299,7 +1299,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
 
     // 1. 全局快捷键自定义录制卡片
     ctx.draw_section_title(cy, "全局快捷键");
-    cy += (34.0 * s).round() as i32;
+    cy += (48.0 * s).round() as i32;
 
     enum ShortcutRowKind {
         Hotkey {
@@ -1590,7 +1590,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
 
     // 2. 内置快捷键参考表
     ctx.draw_section_title(cy, "截图、标注与贴图内置快捷键");
-    cy += (34.0 * s).round() as i32;
+    cy += (48.0 * s).round() as i32;
 
     let items: [(&str, &str); 14] = [
         (
@@ -1680,7 +1680,7 @@ fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mu
     let pt = ctx.pt;
     let s = ctx.scale();
     ctx.draw_section_title(cy, "备份");
-    cy += (34.0 * s).round() as i32;
+    cy += (48.0 * s).round() as i32;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 2;
     draw_panel_card_themed(
         ctx.surface,
@@ -1717,7 +1717,7 @@ fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mu
     cy += card_h + (28.0 * s).round() as i32;
 
     ctx.draw_section_title(cy, "重置");
-    cy += (34.0 * s).round() as i32;
+    cy += (48.0 * s).round() as i32;
     let card2_h = pt.card_pad_y * 2 + pt.row_h;
     draw_panel_card_themed(
         ctx.surface,

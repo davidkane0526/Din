@@ -106,12 +106,13 @@ impl PageCtx<'_, '_> {
         );
     }
 
-    /// 分组标题：组上方一行小号次要色文字，贴近下面的分组。
+    /// 分组标题：组上方一行小号次要色文字；标题槽高 48 DIP，
+    /// 文字与下方卡片轮廓之间留约 12 DIP 间距（David 反馈原间距太近）。
     pub fn draw_section_title(&mut self, y: i32, title: &str) {
         let s = self.scale();
         self.texts.push(TextRun {
             x: self.content_x + (4.0 * s).round() as i32,
-            y: y + (14.0 * s).round() as i32,
+            y: y + (12.0 * s).round() as i32,
             width: self.content_w,
             height: (24.0 * s).round() as i32,
             text: title.into(),
@@ -1358,14 +1359,6 @@ fn draw_sidebar(
         if active {
             let bg = Rgba::new(ACCENT.r, ACCENT.g, ACCENT.b, 0x2E);
             surface.fill_rounded_rect(rect, 9.0 * s, bg);
-            // 左侧蓝色指示条（贴侧栏左缘）。
-            let ind = PhysicalRect::new(
-                0,
-                rect.y + (8.0 * s).round() as i32,
-                (3.0 * s).round().max(2.0) as u32,
-                (item_h - (16.0 * s).round() as i32).max(8) as u32,
-            );
-            surface.fill_rounded_rect(ind, 1.5 * s, ACCENT);
         } else if hovered {
             surface.fill_rounded_rect(rect, 9.0 * s, p.hover);
         }
