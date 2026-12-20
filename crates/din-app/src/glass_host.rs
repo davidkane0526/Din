@@ -123,6 +123,8 @@ impl CaptionButton {
 struct PanelState {
     /// 期望状态：伴生材质激活时为 true。
     want: bool,
+    /// 首帧不透明呈现：伴生材质还没合成上屏时标题栏先用不透明底色。
+    first_frame_opaque: bool,
     /// 当前是否已切换成无边框逐像素透明窗口。
     active: bool,
     hover: Option<CaptionButton>,
@@ -219,6 +221,17 @@ pub(crate) fn prepare_for_show(hwnd: HWND) {
             present(hwnd, window_scale_factor(hwnd));
         }
     }
+}
+
+/// 设置面板首帧是否不透明呈现（伴生材质首帧合成完成前使用）。
+pub(crate) fn set_first_frame_opaque(hwnd: HWND, opaque: bool) {
+    if hwnd.0.is_null() {
+        return;
+    }
+    PANELS.with(|m| {
+        let mut map = m.borrow_mut();
+        map.entry(key(hwnd)).or_default().first_frame_opaque = opaque;
+    });
 }
 
 /// 窗口已显示后立即同步提交一帧分层画面，避免首次 `ShowWindow` 后分层表面停留在透明空帧。
@@ -769,7 +782,12 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
     let Some(mut win) = DibCanvas::new(ww, wh) else {
         return;
     };
-    let palette = active_palette(true);
+    let first_frame_opaque = PANELS.with(|m| {
+        m.borrow()
+            .get(&key(hwnd))
+            .is_some_and(|st| st.first_frame_opaque)
+    });
+    let palette = active_palette(!first_frame_opaque);
     let zoomed = IsZoomed(hwnd).as_bool();
     let active = GetForegroundWindow() == hwnd;
 

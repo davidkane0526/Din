@@ -108,6 +108,14 @@ pub struct AppConfig {
     pub file_prefix: String,
     pub save_name_format: String,
     pub pin_card_style: String,
+    /// 贴图光晕颜色预设（blue/cyan/purple/pink/orange/green/white）。
+    pub pin_glow_color: String,
+    /// 贴图光晕粗细（百分比，60/100/150/200）。
+    pub pin_glow_thickness: u32,
+    /// 贴图光晕亮度（百分比，50/75/100/125/150）。
+    pub pin_glow_brightness: u32,
+    /// 贴图光晕显示方式：always 始终显示，hover 仅鼠标悬停时显示。
+    pub pin_glow_display: String,
     pub pin_double_click: String,
     pub pin_default_topmost: bool,
     pub ocr_engine: String,
@@ -122,6 +130,11 @@ pub struct AppConfig {
     pub ai_ocr_model: String,
     pub ai_ocr_api_key: String,
     pub auto_start: bool,
+    /// 启动时以管理员身份运行（未提权时每次启动弹一次 UAC，取消则普通权限继续）。
+    pub run_as_admin: bool,
+    /// 管理员开机自启动：由最高权限计划任务在登录时以管理员身份拉起（免 UAC）。
+    /// 开启时普通开机自启注册表项会被移除，避免普通/管理员两个实例竞态。
+    pub admin_auto_start: bool,
     pub show_floating_dock: bool,
     pub floating_dock_layout: String,
     /// 检查更新源：`cnb` / `github`。
@@ -373,6 +386,10 @@ impl Default for AppConfig {
             file_prefix: "Din".into(),
             save_name_format: "datetime".into(),
             pin_card_style: "elevated".into(),
+            pin_glow_color: "blue".into(),
+            pin_glow_thickness: 100,
+            pin_glow_brightness: 100,
+            pin_glow_display: "always".into(),
             pin_double_click: "close".into(),
             pin_default_topmost: true,
             record_format: "mp4".into(),
@@ -414,6 +431,8 @@ impl Default for AppConfig {
             ai_ocr_model: String::new(),
             ai_ocr_api_key: String::new(),
             auto_start: false,
+            run_as_admin: false,
+            admin_auto_start: false,
             show_floating_dock: true,
             floating_dock_layout: "vertical".into(),
             update_source: "github".into(),
@@ -636,6 +655,22 @@ impl AppConfig {
             escape_toml(&self.pin_card_style)
         ));
         out.push_str(&format!(
+            "pin_glow_color = \"{}\"\n",
+            escape_toml(&self.pin_glow_color)
+        ));
+        out.push_str(&format!(
+            "pin_glow_thickness = {}\n",
+            self.pin_glow_thickness
+        ));
+        out.push_str(&format!(
+            "pin_glow_brightness = {}\n",
+            self.pin_glow_brightness
+        ));
+        out.push_str(&format!(
+            "pin_glow_display = \"{}\"\n",
+            escape_toml(&self.pin_glow_display)
+        ));
+        out.push_str(&format!(
             "pin_double_click = \"{}\"\n",
             escape_toml(&self.pin_double_click)
         ));
@@ -688,6 +723,8 @@ impl AppConfig {
             escape_toml(&self.ai_ocr_api_key)
         ));
         out.push_str(&format!("auto_start = {}\n", self.auto_start));
+        out.push_str(&format!("run_as_admin = {}\n", self.run_as_admin));
+        out.push_str(&format!("admin_auto_start = {}\n", self.admin_auto_start));
         out.push_str(&format!(
             "show_floating_dock = {}\n",
             self.show_floating_dock
@@ -955,6 +992,16 @@ impl AppConfig {
                         cfg.auto_start = b;
                     }
                 }
+                "run_as_admin" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.run_as_admin = b;
+                    }
+                }
+                "admin_auto_start" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.admin_auto_start = b;
+                    }
+                }
                 "show_floating_dock" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.show_floating_dock = b;
@@ -1147,6 +1194,31 @@ impl AppConfig {
                     let s = unescape_toml(val);
                     if matches!(s.as_str(), "elevated" | "minimal") {
                         cfg.pin_card_style = s;
+                    }
+                }
+                "pin_glow_color" => {
+                    let s = unescape_toml(val);
+                    if matches!(
+                        s.as_str(),
+                        "blue" | "cyan" | "purple" | "pink" | "orange" | "green" | "white"
+                    ) {
+                        cfg.pin_glow_color = s;
+                    }
+                }
+                "pin_glow_thickness" => {
+                    if let Ok(v) = val.parse::<u32>() {
+                        cfg.pin_glow_thickness = v.clamp(40, 250);
+                    }
+                }
+                "pin_glow_brightness" => {
+                    if let Ok(v) = val.parse::<u32>() {
+                        cfg.pin_glow_brightness = v.clamp(20, 200);
+                    }
+                }
+                "pin_glow_display" => {
+                    let s = unescape_toml(val);
+                    if matches!(s.as_str(), "always" | "hover") {
+                        cfg.pin_glow_display = s;
                     }
                 }
                 "pin_double_click" => {
@@ -1828,6 +1900,10 @@ mod tests {
             file_prefix: "Shot".into(),
             save_name_format: "timestamp".into(),
             pin_card_style: "minimal".into(),
+            pin_glow_color: "purple".into(),
+            pin_glow_thickness: 150,
+            pin_glow_brightness: 75,
+            pin_glow_display: "hover".into(),
             pin_double_click: "reset".into(),
             pin_default_topmost: false,
             record_format: "gif".into(),
@@ -1853,6 +1929,8 @@ mod tests {
             ai_ocr_model: "gpt-4o-mini".into(),
             ai_ocr_api_key: "sk-test-123".into(),
             auto_start: true,
+            run_as_admin: true,
+            admin_auto_start: true,
             show_floating_dock: false,
             floating_dock_layout: "horizontal".into(),
             update_source: "github".into(),

@@ -26,8 +26,10 @@ use super::{
     MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
     MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
     MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS,
-    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS,
-    THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS,
+    PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS,
+    SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS,
+    WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 输入框行右侧可选附属控件（目前仅用于 API Key 明文显示/隐藏切换）。
@@ -809,6 +811,37 @@ pub(super) fn draw_overlay_layer(
             PIN_CARD_STYLE_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.pin_card_style)
+                .unwrap_or(0),
+        ),
+        DropdownId::PinGlowColor => (
+            PIN_GLOW_COLOR_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            PIN_GLOW_COLOR_OPTIONS
+                .iter()
+                .position(|(k, _)| *k == cfg.pin_glow_color)
+                .unwrap_or(0),
+        ),
+        DropdownId::PinGlowThickness => (
+            PIN_GLOW_THICKNESS_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            PIN_GLOW_THICKNESS_OPTIONS
+                .iter()
+                .position(|(v, _)| *v == cfg.pin_glow_thickness)
+                .unwrap_or(1),
+        ),
+        DropdownId::PinGlowBrightness => (
+            PIN_GLOW_BRIGHTNESS_OPTIONS
+                .iter()
+                .map(|(_, l)| *l)
+                .collect(),
+            PIN_GLOW_BRIGHTNESS_OPTIONS
+                .iter()
+                .position(|(v, _)| *v == cfg.pin_glow_brightness)
+                .unwrap_or(2),
+        ),
+        DropdownId::PinGlowDisplay => (
+            PIN_GLOW_DISPLAY_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            PIN_GLOW_DISPLAY_OPTIONS
+                .iter()
+                .position(|(k, _)| *k == cfg.pin_glow_display)
                 .unwrap_or(0),
         ),
         DropdownId::PinDoubleClick => (

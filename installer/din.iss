@@ -84,8 +84,19 @@ begin
   Result := '';
 end;
 
+procedure RemoveAdminAutostartTask();
+var
+  ResultCode: Integer;
+begin
+  { 管理员开机自启动的计划任务在卸载时一并删除；删除最高权限任务可能需要
+    管理员权限，失败时静默跳过（任务指向已卸载的 exe 不会再拉起任何程序，
+    也可在任务计划程序中手动删除 DinAdminAutostart）。 }
+  Exec(ExpandConstant('{sys}\schtasks.exe'), '/delete /tn DinAdminAutostart /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 function InitializeUninstall(): Boolean;
 begin
   StopRunningDin();
+  RemoveAdminAutostartTask();
   Result := True;
 end;
