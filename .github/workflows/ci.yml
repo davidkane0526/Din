@@ -114,6 +114,7 @@ jobs:
         run: |
           $size = (Get-Item dist/din.exe).Length
           Write-Host "din.exe size: $size bytes (limit 2097152)"
+          Write-Host "::notice title=din.exe size::$size bytes (limit 2097152)"
           if ($size -gt 2097152) {
             Write-Error "din.exe 超过 2 MiB 上限：$size > 2097152"
             exit 1
