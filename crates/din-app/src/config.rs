@@ -469,7 +469,8 @@ impl Default for AppConfig {
             material_overlay: 24,
             material_saturation: 115,
             material_brightness: 100,
-            material_luminosity: 72,
+            // 80: at 72 and below a black window under the light acrylic reads as grey.
+            material_luminosity: 80,
             material_corner_radius: 8,
             material_shadow: 0,
             material_blend_policy: "multi_layer".into(),

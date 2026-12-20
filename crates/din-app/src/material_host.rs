@@ -69,7 +69,7 @@ impl Default for MaterialConfig {
             overlay: 24,
             saturation: 115,
             brightness: 100,
-            luminosity: 72,
+            luminosity: 80,
             corner_radius: 8,
             shadow: 0,
             blend_policy: BlendPolicy::MultiLayerHost,
