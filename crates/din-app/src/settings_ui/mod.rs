@@ -102,37 +102,35 @@ enum UpdateEvent {
 }
 
 pub(super) const AI_PROTOCOL_OPTIONS: [(&str, &str); 3] = [
-    ("openai", "OpenAI 兼容协议（/chat/completions）"),
-    ("ollama", "Ollama 原生协议（/api/chat）"),
-    ("anthropic", "Anthropic 协议（/v1/messages）"),
+    ("openai", "OpenAI 兼容协议"),
+    ("ollama", "Ollama 原生协议"),
+    ("anthropic", "Anthropic 协议"),
 ];
 
 pub(super) const HISTORY_LIMIT_OPTIONS: [(usize, &str); 4] = [
     (20, "保留 20 条"),
-    (50, "保留 50 条（推荐）"),
+    (50, "保留 50 条"),
     (100, "保留 100 条"),
     (200, "保留 200 条"),
 ];
 
-pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] = [
-    ("vertical", "竖向工具坞（Epic Pen 风格）"),
-    ("horizontal", "横向工具栏（单排紧凑）"),
-];
+pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] =
+    [("vertical", "竖向工具坞"), ("horizontal", "横向工具栏")];
 
 pub(super) const MATERIAL_KIND_OPTIONS: [(&str, &str); 9] = [
-    ("desktop_acrylic", "桌面亚克力（推荐）"),
-    ("mica", "Mica 云母 (Win11)"),
-    ("mica_alt", "Mica Alt 深层云母 (Win11)"),
-    ("persistent_acrylic", "持久亚克力（失焦不变灰）"),
-    ("gaussian_blur", "高斯模糊（Composition）"),
+    ("desktop_acrylic", "桌面亚克力"),
+    ("mica", "Mica 云母"),
+    ("mica_alt", "Mica Alt 深层云母"),
+    ("persistent_acrylic", "持久亚克力"),
+    ("gaussian_blur", "高斯模糊"),
     ("liquid_glass", "光学液态玻璃"),
     ("aero", "Aero 毛玻璃"),
-    ("alpha", "透明混合（不模糊）"),
-    ("solid", "纯色（关闭材质）"),
+    ("alpha", "透明混合"),
+    ("solid", "纯色"),
 ];
 
 pub(super) const MATERIAL_TINT_OPTIONS: [(&str, &str); 7] = [
-    ("auto", "中性（默认）"),
+    ("auto", "中性"),
     ("slate", "冷灰"),
     ("graphite", "石墨"),
     ("indigo", "靛蓝"),
@@ -159,101 +157,97 @@ pub(super) const MATERIAL_BLUR_OPTIONS: [(u32, &str); 8] = [
 ];
 
 pub(super) const MATERIAL_OPACITY_OPTIONS: [(u32, &str); 8] = [
-    (25, "25%（几乎全透）"),
-    (35, "35%（通透）"),
-    (45, "45%（清透）"),
-    (55, "55%（轻雾）"),
-    (68, "68%（均衡 · 推荐）"),
-    (75, "75%（稳重）"),
-    (82, "82%（高对比）"),
-    (90, "90%（接近纯色）"),
+    (25, "25%"),
+    (35, "35%"),
+    (45, "45%"),
+    (55, "55%"),
+    (68, "68%"),
+    (75, "75%"),
+    (82, "82%"),
+    (90, "90%"),
 ];
 
 pub(super) const MATERIAL_TINT_STRENGTH_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%（无染色）"),
-    (8, "8%（极淡）"),
-    (14, "14%（标准 · 推荐）"),
-    (24, "24%（适中）"),
-    (40, "40%（浓郁）"),
-    (65, "65%（深沉）"),
-    (85, "85%（极浓）"),
+    (0, "0%"),
+    (8, "8%"),
+    (14, "14%"),
+    (24, "24%"),
+    (40, "40%"),
+    (65, "65%"),
+    (85, "85%"),
 ];
 
 pub(super) const MATERIAL_OVERLAY_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%（关闭叠层）"),
-    (12, "12%（轻薄）"),
-    (24, "24%（标准 · 推荐）"),
-    (36, "36%（适中）"),
-    (50, "50%（厚重）"),
-    (70, "70%（高遮盖）"),
-    (90, "90%（近不透）"),
+    (0, "0%"),
+    (12, "12%"),
+    (24, "24%"),
+    (36, "36%"),
+    (50, "50%"),
+    (70, "70%"),
+    (90, "90%"),
 ];
 
 pub(super) const MATERIAL_SATURATION_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%（灰度）"),
-    (60, "60%（低饱和）"),
-    (100, "100%（原始）"),
-    (115, "115%（标准 · 推荐）"),
-    (135, "135%（鲜艳）"),
-    (165, "165%（高饱和）"),
-    (200, "200%（最大）"),
+    (0, "0%"),
+    (60, "60%"),
+    (100, "100%"),
+    (115, "115%"),
+    (135, "135%"),
+    (165, "165%"),
+    (200, "200%"),
 ];
 
 pub(super) const MATERIAL_BRIGHTNESS_OPTIONS: [(u32, &str); 7] = [
-    (60, "60%（偏暗）"),
-    (80, "80%（微暗）"),
-    (100, "100%（标准 · 推荐）"),
-    (115, "115%（微亮）"),
-    (135, "135%（明亮）"),
-    (165, "165%（高亮）"),
-    (200, "200%（最大）"),
+    (60, "60%"),
+    (80, "80%"),
+    (100, "100%"),
+    (115, "115%"),
+    (135, "135%"),
+    (165, "165%"),
+    (200, "200%"),
 ];
 
 pub(super) const MATERIAL_LUMINOSITY_OPTIONS: [(u32, &str); 6] = [
-    (20, "20%（通透）"),
-    (40, "40%（偏透）"),
-    (65, "65%（深色推荐）"),
-    (72, "72%（浅色推荐）"),
-    (85, "85%（偏实）"),
-    (100, "100%（不透）"),
+    (20, "20%"),
+    (40, "40%"),
+    (65, "65%"),
+    (72, "72%"),
+    (85, "85%"),
+    (100, "100%"),
 ];
 
 pub(super) const MATERIAL_CORNER_RADIUS_OPTIONS: [(u32, &str); 6] = [
-    (0, "0 DIP（直角）"),
-    (4, "4 DIP（微圆角）"),
-    (8, "8 DIP（标准 · 推荐）"),
-    (12, "12 DIP（柔圆角）"),
-    (16, "16 DIP（大圆角）"),
-    (24, "24 DIP（超大圆角）"),
+    (0, "0 DIP"),
+    (4, "4 DIP"),
+    (8, "8 DIP"),
+    (12, "12 DIP"),
+    (16, "16 DIP"),
+    (24, "24 DIP"),
 ];
 
 pub(super) const MATERIAL_SHADOW_OPTIONS: [(u32, &str); 6] = [
-    (0, "0%（关闭）"),
-    (15, "15%（极轻）"),
-    (30, "30%（柔和）"),
-    (50, "50%（标准）"),
-    (75, "75%（明显）"),
-    (100, "100%（最大）"),
+    (0, "0%"),
+    (15, "15%"),
+    (30, "30%"),
+    (50, "50%"),
+    (75, "75%"),
+    (100, "100%"),
 ];
 
 pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, &str); 3] = [
-    ("multi_layer", "多层宿主合成（默认）"),
+    ("multi_layer", "多层宿主合成"),
     ("single_layer", "单层直出合成"),
     ("calibrated_acrylic", "校准系统亚克力"),
 ];
 
-pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] = [
-    (false, "智能最小 UI 元素（推荐）"),
-    (true, "仅检测顶层窗口"),
-];
+pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] =
+    [(false, "智能最小 UI 元素"), (true, "仅检测顶层窗口")];
 
-pub(super) const PIN_CARD_STYLE_OPTIONS: [(&str, &str); 2] = [
-    ("elevated", "蓝光晕阴影（推荐）"),
-    ("minimal", "极简柔和灰影"),
-];
+pub(super) const PIN_CARD_STYLE_OPTIONS: [(&str, &str); 2] =
+    [("elevated", "蓝光晕阴影"), ("minimal", "极简柔和灰影")];
 
 pub(super) const PIN_GLOW_COLOR_OPTIONS: [(&str, &str); 7] = [
-    ("blue", "蓝色（默认）"),
+    ("blue", "蓝色"),
     ("cyan", "青色"),
     ("purple", "紫色"),
     ("pink", "粉色"),
@@ -262,74 +256,56 @@ pub(super) const PIN_GLOW_COLOR_OPTIONS: [(&str, &str); 7] = [
     ("white", "白色"),
 ];
 
-pub(super) const PIN_GLOW_THICKNESS_OPTIONS: [(u32, &str); 4] = [
-    (60, "细（60%）"),
-    (100, "标准（100%）"),
-    (150, "粗（150%）"),
-    (200, "特粗（200%）"),
-];
+pub(super) const PIN_GLOW_THICKNESS_OPTIONS: [(u32, &str); 4] =
+    [(60, "细"), (100, "标准"), (150, "粗"), (200, "特粗")];
 
 pub(super) const PIN_GLOW_BRIGHTNESS_OPTIONS: [(u32, &str); 5] = [
-    (50, "柔和（50%）"),
-    (75, "偏柔和（75%）"),
-    (100, "标准（100%）"),
-    (125, "明亮（125%）"),
-    (150, "醒目（150%）"),
+    (50, "柔和"),
+    (75, "偏柔和"),
+    (100, "标准"),
+    (125, "明亮"),
+    (150, "醒目"),
 ];
 
 pub(super) const PIN_GLOW_DISPLAY_OPTIONS: [(&str, &str); 2] =
     [("always", "始终显示"), ("hover", "鼠标悬停时显示")];
 
 pub(super) const PIN_DBLCLK_OPTIONS: [(&str, &str); 3] = [
-    ("close", "关闭贴图（默认）"),
+    ("close", "关闭贴图"),
     ("reset", "还原 100% 原始尺寸"),
     ("none", "无动作"),
 ];
 
-pub(super) const SAVE_NAME_FORMAT_OPTIONS: [(&str, &str); 2] = [
-    ("datetime", "日期时间（推荐）"),
-    ("timestamp", "Unix 时间戳"),
-];
+pub(super) const SAVE_NAME_FORMAT_OPTIONS: [(&str, &str); 2] =
+    [("datetime", "日期时间"), ("timestamp", "Unix 时间戳")];
 
 pub(super) const ANNO_THICKNESS_OPTIONS: [(u32, &str); 5] = [
-    (2, "2 px（极细）"),
-    (4, "4 px（偏细）"),
-    (6, "6 px（推荐）"),
-    (10, "10 px（偏粗）"),
-    (16, "16 px（醒目）"),
+    (2, "2 px"),
+    (4, "4 px"),
+    (6, "6 px"),
+    (10, "10 px"),
+    (16, "16 px"),
 ];
 
 pub(super) const ANNO_TEXT_SIZE_OPTIONS: [(u32, &str); 5] = [
     (16, "16 px"),
     (22, "22 px"),
     (36, "36 px"),
-    (50, "50 px（默认）"),
+    (50, "50 px"),
     (64, "64 px"),
 ];
 
-pub(super) const ANNO_CORNER_RADIUS_OPTIONS: [(u32, &str); 4] = [
-    (0, "0 px（直角）"),
-    (6, "6 px（微圆角）"),
-    (12, "12 px（柔圆角）"),
-    (24, "24 px（大圆角）"),
-];
+pub(super) const ANNO_CORNER_RADIUS_OPTIONS: [(u32, &str); 4] =
+    [(0, "0 px"), (6, "6 px"), (12, "12 px"), (24, "24 px")];
 
-pub(super) const WATERMARK_ANGLE_OPTIONS: [(i32, &str); 4] = [
-    (-30, "-30°（推荐）"),
-    (-45, "-45°"),
-    (0, "0°（水平）"),
-    (30, "30°"),
-];
+pub(super) const WATERMARK_ANGLE_OPTIONS: [(i32, &str); 4] =
+    [(-30, "-30°"), (-45, "-45°"), (0, "0°"), (30, "30°")];
 
-pub(super) const WATERMARK_OPACITY_OPTIONS: [(u8, &str); 4] = [
-    (15, "15%（极淡）"),
-    (28, "28%（推荐）"),
-    (45, "45%（适中）"),
-    (65, "65%（清晰）"),
-];
+pub(super) const WATERMARK_OPACITY_OPTIONS: [(u8, &str); 4] =
+    [(15, "15%"), (28, "28%"), (45, "45%"), (65, "65%")];
 
 pub(super) const OCR_OPTIONS: [(&str, &str); 4] = [
-    ("local", "本地 OCR（默认）"),
+    ("local", "本地 OCR"),
     ("windows", "Windows 原生 OCR"),
     ("pp_ocr", "PP-OCR 离线引擎"),
     ("ai", "AI 多模态 OCR"),
