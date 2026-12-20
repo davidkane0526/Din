@@ -109,7 +109,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
 
     ctx.checkbox_row(
         ry,
-        "开机后自动启动 Din（当前用户）",
+        "开机后自动启动 Din",
         true,
         cfg.auto_start,
         ControlId::CheckAutoStart,
@@ -119,7 +119,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
 
     ctx.checkbox_row(
         ry,
-        "启动时以管理员身份运行（每次启动请求 UAC 授权）",
+        "启动时以管理员身份运行",
         false,
         cfg.run_as_admin,
         ControlId::CheckRunAsAdmin,
@@ -129,7 +129,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
 
     ctx.checkbox_row(
         ry,
-        "管理员开机自启动（计划任务，登录时免 UAC）",
+        "管理员开机自启动",
         false,
         cfg.admin_auto_start,
         ControlId::CheckAdminAutoStart,
@@ -139,7 +139,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
 
     ctx.checkbox_row(
         ry,
-        "显示桌面悬浮画笔图标（Epic Pen 风格）",
+        "显示桌面悬浮画笔图标",
         false,
         cfg.show_floating_dock,
         ControlId::CheckShowFloatingDock,
@@ -151,7 +151,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         .iter()
         .find(|(k, _)| *k == cfg.floating_dock_layout)
         .map(|(_, l)| *l)
-        .unwrap_or("竖向工具坞（Epic Pen 风格）");
+        .unwrap_or("竖向工具坞");
     ctx.dropdown_row(
         ry,
         "悬浮画笔展开方向",
@@ -165,7 +165,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         .iter()
         .find(|(v, _)| *v == cfg.history_limit)
         .map(|(_, l)| *l)
-        .unwrap_or("保留 50 条（推荐）");
+        .unwrap_or("保留 50 条");
     ctx.dropdown_row(
         ry,
         "截图历史保留条数",
@@ -482,7 +482,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .iter()
         .find(|(v, _)| *v == cfg.default_window_snap)
         .map(|(_, l)| *l)
-        .unwrap_or("智能最小 UI 元素（推荐）");
+        .unwrap_or("智能最小 UI 元素");
     ctx.dropdown_row(
         ry,
         "默认元素吸附模式",
@@ -509,7 +509,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .iter()
         .find(|(k, _)| *k == cfg.pin_card_style)
         .map(|(_, l)| *l)
-        .unwrap_or("蓝光晕阴影（推荐）");
+        .unwrap_or("蓝光晕阴影");
     ctx.dropdown_row(
         ry2,
         "贴图边框与光晕",
@@ -523,7 +523,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .iter()
         .find(|(k, _)| *k == cfg.pin_glow_color)
         .map(|(_, l)| *l)
-        .unwrap_or("蓝色（默认）");
+        .unwrap_or("蓝色");
     ctx.dropdown_row(
         ry2,
         "光晕颜色",
@@ -537,7 +537,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .iter()
         .find(|(v, _)| *v == cfg.pin_glow_thickness)
         .map(|(_, l)| *l)
-        .unwrap_or("标准（100%）");
+        .unwrap_or("标准");
     ctx.dropdown_row(
         ry2,
         "光晕粗细",
@@ -551,7 +551,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .iter()
         .find(|(v, _)| *v == cfg.pin_glow_brightness)
         .map(|(_, l)| *l)
-        .unwrap_or("标准（100%）");
+        .unwrap_or("标准");
     ctx.dropdown_row(
         ry2,
         "光晕亮度",
@@ -579,7 +579,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .iter()
         .find(|(k, _)| *k == cfg.pin_double_click)
         .map(|(_, l)| *l)
-        .unwrap_or("关闭贴图（默认）");
+        .unwrap_or("关闭贴图");
     ctx.dropdown_row(
         ry2,
         "双击贴图操作",
@@ -849,7 +849,7 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
         .iter()
         .find(|(k, _)| *k == cfg.save_name_format)
         .map(|(_, l)| *l)
-        .unwrap_or("日期时间（推荐）");
+        .unwrap_or("日期时间");
     ctx.dropdown_row(
         ry,
         "文件命名格式",
@@ -956,7 +956,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
         .iter()
         .find(|(k, _)| *k == cfg.ocr_engine)
         .map(|(_, l)| *l)
-        .unwrap_or("本地 OCR（默认）");
+        .unwrap_or("本地 OCR");
     ctx.dropdown_row(
         ry,
         "默认文字识别引擎",
@@ -1133,7 +1133,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
                 .iter()
                 .find(|(k, _)| *k == cfg.ai_ocr_protocol)
                 .map(|(_, l)| *l)
-                .unwrap_or("OpenAI 兼容协议（/chat/completions）");
+                .unwrap_or("OpenAI 兼容协议");
             ctx.dropdown_row(r2, "接口协议", proto_label, DropdownId::AiProtocol, true);
             r2 += pt.row_h;
 
