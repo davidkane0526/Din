@@ -60,6 +60,9 @@ fn build_and_link_dkmaterial() {
         .arg("-A")
         .arg(arch)
         .arg(format!("-DCMAKE_MSVC_RUNTIME_LIBRARY={crt}"))
+        // 体积优先：/O1 按大小优化，/Gy /Gw 让链接器按函数和数据裁掉没用到的部分。
+        // DKMaterial 只在创建和更新材质时运行，不在逐帧路径上，速度差别可以忽略。
+        .arg("-DCMAKE_CXX_FLAGS_RELEASE=/O1 /Ob1 /DNDEBUG /Gy /Gw")
         .arg("-DDKMATERIAL_BUILD_STATIC=ON")
         .arg("-DDKMATERIAL_BUILD_SHARED=OFF")
         .arg("-DDKMATERIAL_BUILD_TESTS=OFF")
