@@ -31,13 +31,14 @@ use super::{
     AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
     ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
     MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
-    MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
-    MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
-    MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS,
-    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS,
-    PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS,
-    SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS,
-    WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LAYERS_OPTIONS,
+    MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_KIND_OPTIONS,
+    MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS,
+    MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS,
+    MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS,
+    PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS,
+    PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS,
+    UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -299,7 +300,7 @@ fn render_material_set_card(
     ctx.draw_section_title(cy, title);
     cy += (48.0 * s).round() as i32;
 
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 12;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 16;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -428,6 +429,65 @@ fn render_material_set_card(
         DropdownId::MaterialShadow(dark),
         MATERIAL_SHADOW_OPTIONS,
         set.shadow,
+        "{}%"
+    );
+    // 玻璃厚度（DKMaterial 立体边）：桌面亚克力、液态玻璃、持久亚克力有效。
+    {
+        let label = MATERIAL_EDGE_THICKNESS_OPTIONS
+            .iter()
+            .find(|(v, _)| *v == set.edge_thickness)
+            .map(|(_, l)| *l)
+            .unwrap_or("4 DIP");
+        let idx = MATERIAL_EDGE_THICKNESS_OPTIONS
+            .iter()
+            .position(|(v, _)| *v == set.edge_thickness)
+            .unwrap_or(3);
+        ctx.slider_row(
+            ry,
+            "玻璃厚度",
+            None,
+            DropdownId::MaterialEdgeThickness(dark),
+            MATERIAL_EDGE_THICKNESS_OPTIONS.len(),
+            idx,
+            label,
+            true,
+        );
+        ry += pt.row_h;
+    }
+    slider!(
+        "立体边层数",
+        DropdownId::MaterialEdgeLayers(dark),
+        MATERIAL_EDGE_LAYERS_OPTIONS,
+        set.edge_layers,
+        "{} 层"
+    );
+    {
+        let label = MATERIAL_EDGE_LIGHT_OPTIONS
+            .iter()
+            .find(|(v, _)| *v == set.edge_light)
+            .map(|(_, l)| *l)
+            .unwrap_or("左上");
+        let idx = MATERIAL_EDGE_LIGHT_OPTIONS
+            .iter()
+            .position(|(v, _)| *v == set.edge_light)
+            .unwrap_or(7);
+        ctx.slider_row(
+            ry,
+            "光照方向",
+            None,
+            DropdownId::MaterialEdgeLight(dark),
+            MATERIAL_EDGE_LIGHT_OPTIONS.len(),
+            idx,
+            label,
+            true,
+        );
+        ry += pt.row_h;
+    }
+    slider!(
+        "边缘高光",
+        DropdownId::MaterialEdgeIntensity(dark),
+        MATERIAL_EDGE_INTENSITY_OPTIONS,
+        set.edge_intensity,
         "{}%"
     );
 

@@ -11,7 +11,7 @@ use std::mem::size_of;
 use std::sync::Once;
 
 use din_platform::{
-    find_backdrop_host_hwnd, BlendPolicy, GlassFlags, GlassParams, MaterialBackend,
+    find_backdrop_host_hwnd, BlendPolicy, GlassEdge, GlassFlags, GlassParams, MaterialBackend,
     MaterialFallbackReason, MaterialKind, MaterialResult, MaterialSession, SurfaceRole,
 };
 use windows::core::w;
@@ -49,6 +49,12 @@ pub struct MaterialConfig {
     pub corner_radius: u32,
     pub shadow: u32,
     pub blend_policy: BlendPolicy,
+    /// 玻璃厚度（立体边宽度，DIP）；0 = 不画。
+    pub edge_thickness: u32,
+    pub edge_layers: u32,
+    /// 光照方向（度，0 上、顺时针）。
+    pub edge_light: u32,
+    pub edge_intensity: u32,
 }
 
 impl Default for MaterialConfig {
@@ -63,10 +69,14 @@ impl Default for MaterialConfig {
             overlay: 24,
             saturation: 115,
             brightness: 100,
-            luminosity: 72,
+            luminosity: 80,
             corner_radius: 8,
             shadow: 0,
             blend_policy: BlendPolicy::MultiLayerHost,
+            edge_thickness: crate::config::DEFAULT_EDGE_THICKNESS,
+            edge_layers: crate::config::DEFAULT_EDGE_LAYERS,
+            edge_light: crate::config::DEFAULT_EDGE_LIGHT,
+            edge_intensity: crate::config::DEFAULT_EDGE_INTENSITY,
         }
     }
 }
@@ -90,6 +100,20 @@ impl MaterialConfig {
             corner_radius: set.corner_radius.clamp(0, 32),
             shadow: set.shadow.clamp(0, 100),
             blend_policy: BlendPolicy::from_key(set.blend_policy),
+            edge_thickness: set.edge_thickness.clamp(0, 16),
+            edge_layers: set.edge_layers.clamp(1, 8),
+            edge_light: set.edge_light % 360,
+            edge_intensity: set.edge_intensity.clamp(0, 200),
+        }
+    }
+
+    /// DKMaterial 的玻璃厚度（立体边）参数。
+    pub fn glass_edge(&self) -> GlassEdge {
+        GlassEdge {
+            thickness_dip: self.edge_thickness as f32,
+            layers: self.edge_layers,
+            light_angle_deg: self.edge_light as f32,
+            intensity: self.edge_intensity as f32,
         }
     }
 
@@ -365,6 +389,8 @@ impl WindowMaterial {
         }
 
         if active {
+            // 立体边由 DKMaterial 画在伴生玻璃里；不画立体边的后端（Mica、Aero 等）会返回 E_NOTIMPL，忽略即可。
+            let _ = self.session.set_glass_edge(&cfg.glass_edge());
             self.session.set_visible(true);
             self.session.sync();
         } else {
