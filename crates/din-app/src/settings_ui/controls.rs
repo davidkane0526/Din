@@ -23,13 +23,14 @@ use super::{
     AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
     ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
     MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
-    MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
-    MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
-    MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS,
-    PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS,
-    PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS,
-    SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS,
-    WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LAYERS_OPTIONS,
+    MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_KIND_OPTIONS,
+    MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS,
+    MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS,
+    MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS,
+    PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS,
+    PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS,
+    UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 输入框行右侧可选附属控件（目前仅用于 API Key 明文显示/隐藏切换）。
@@ -1020,6 +1021,58 @@ pub(super) fn draw_overlay_layer(
                     .iter()
                     .position(|(v, _)| *v == cur)
                     .unwrap_or(0),
+            )
+        }
+        DropdownId::MaterialEdgeThickness(dark) => {
+            let cur = cfg.material_set(dark).edge_thickness;
+            (
+                MATERIAL_EDGE_THICKNESS_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_EDGE_THICKNESS_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(3),
+            )
+        }
+        DropdownId::MaterialEdgeLayers(dark) => {
+            let cur = cfg.material_set(dark).edge_layers;
+            (
+                MATERIAL_EDGE_LAYERS_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_EDGE_LAYERS_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(3),
+            )
+        }
+        DropdownId::MaterialEdgeLight(dark) => {
+            let cur = cfg.material_set(dark).edge_light;
+            (
+                MATERIAL_EDGE_LIGHT_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_EDGE_LIGHT_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(7),
+            )
+        }
+        DropdownId::MaterialEdgeIntensity(dark) => {
+            let cur = cfg.material_set(dark).edge_intensity;
+            (
+                MATERIAL_EDGE_INTENSITY_OPTIONS
+                    .iter()
+                    .map(|(_, l)| *l)
+                    .collect(),
+                MATERIAL_EDGE_INTENSITY_OPTIONS
+                    .iter()
+                    .position(|(v, _)| *v == cur)
+                    .unwrap_or(3),
             )
         }
         DropdownId::MaterialBlendPolicy(dark) => {

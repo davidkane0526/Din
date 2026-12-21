@@ -231,6 +231,50 @@ pub(super) const MATERIAL_SHADOW_OPTIONS: [(u32, &str); 6] = [
     (100, "100%"),
 ];
 
+pub(super) const MATERIAL_EDGE_THICKNESS_OPTIONS: [(u32, &str); 8] = [
+    (0, "关"),
+    (2, "2 DIP"),
+    (3, "3 DIP"),
+    (4, "4 DIP"),
+    (6, "6 DIP"),
+    (8, "8 DIP"),
+    (12, "12 DIP"),
+    (16, "16 DIP"),
+];
+
+pub(super) const MATERIAL_EDGE_LAYERS_OPTIONS: [(u32, &str); 8] = [
+    (1, "1 层"),
+    (2, "2 层"),
+    (3, "3 层"),
+    (4, "4 层"),
+    (5, "5 层"),
+    (6, "6 层"),
+    (7, "7 层"),
+    (8, "8 层"),
+];
+
+/// 光照方向：滑杆从正上方顺时针转一圈。
+pub(super) const MATERIAL_EDGE_LIGHT_OPTIONS: [(u32, &str); 8] = [
+    (0, "上方"),
+    (45, "右上"),
+    (90, "右侧"),
+    (135, "右下"),
+    (180, "下方"),
+    (225, "左下"),
+    (270, "左侧"),
+    (315, "左上"),
+];
+
+pub(super) const MATERIAL_EDGE_INTENSITY_OPTIONS: [(u32, &str); 7] = [
+    (25, "25%"),
+    (50, "50%"),
+    (75, "75%"),
+    (100, "100%"),
+    (125, "125%"),
+    (150, "150%"),
+    (200, "200%"),
+];
+
 pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, &str); 3] = [
     ("multi_layer", "多层合成"),
     ("single_layer", "单层直出"),
@@ -381,6 +425,10 @@ pub(super) enum DropdownId {
     MaterialLuminosity(bool),
     MaterialCornerRadius(bool),
     MaterialShadow(bool),
+    MaterialEdgeThickness(bool),
+    MaterialEdgeLayers(bool),
+    MaterialEdgeLight(bool),
+    MaterialEdgeIntensity(bool),
     MaterialBlendPolicy(bool),
     FloatingDockLayout,
     UpdateSource,
@@ -1309,6 +1357,10 @@ pub(super) fn dropdown_option_count(dd_id: DropdownId) -> usize {
         DropdownId::MaterialLuminosity(_) => MATERIAL_LUMINOSITY_OPTIONS.len(),
         DropdownId::MaterialCornerRadius(_) => MATERIAL_CORNER_RADIUS_OPTIONS.len(),
         DropdownId::MaterialShadow(_) => MATERIAL_SHADOW_OPTIONS.len(),
+        DropdownId::MaterialEdgeThickness(_) => MATERIAL_EDGE_THICKNESS_OPTIONS.len(),
+        DropdownId::MaterialEdgeLayers(_) => MATERIAL_EDGE_LAYERS_OPTIONS.len(),
+        DropdownId::MaterialEdgeLight(_) => MATERIAL_EDGE_LIGHT_OPTIONS.len(),
+        DropdownId::MaterialEdgeIntensity(_) => MATERIAL_EDGE_INTENSITY_OPTIONS.len(),
         DropdownId::PinGlowBrightness => PIN_GLOW_BRIGHTNESS_OPTIONS.len(),
         DropdownId::AnnoThickness => ANNO_THICKNESS_OPTIONS.len(),
         DropdownId::AnnoTextSize => ANNO_TEXT_SIZE_OPTIONS.len(),
@@ -2769,6 +2821,34 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
         DropdownId::MaterialShadow(dark) => {
             if let Some(&(v, _)) = MATERIAL_SHADOW_OPTIONS.get(idx) {
                 st.config.set_material_shadow(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialEdgeThickness(dark) => {
+            if let Some(&(v, _)) = MATERIAL_EDGE_THICKNESS_OPTIONS.get(idx) {
+                st.config.set_material_edge_thickness(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialEdgeLayers(dark) => {
+            if let Some(&(v, _)) = MATERIAL_EDGE_LAYERS_OPTIONS.get(idx) {
+                st.config.set_material_edge_layers(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialEdgeLight(dark) => {
+            if let Some(&(v, _)) = MATERIAL_EDGE_LIGHT_OPTIONS.get(idx) {
+                st.config.set_material_edge_light(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialEdgeIntensity(dark) => {
+            if let Some(&(v, _)) = MATERIAL_EDGE_INTENSITY_OPTIONS.get(idx) {
+                st.config.set_material_edge_intensity(dark, v);
                 sync_settings_material(st);
                 persist_config(st, material_toast(dark), false);
             }

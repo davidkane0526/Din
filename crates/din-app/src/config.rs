@@ -185,6 +185,14 @@ pub struct AppConfig {
     pub material_shadow: u32,
     /// 浅色主题下的 DKMaterial 混合策略（`multi_layer` / `single_layer` / `calibrated_acrylic`）。
     pub material_blend_policy: String,
+    /// 浅色主题下的玻璃厚度（立体边宽度，DIP，0..=16；0 = 不画）。
+    pub material_edge_thickness: u32,
+    /// 浅色主题下立体边叠几层描边（1..=8）。
+    pub material_edge_layers: u32,
+    /// 浅色主题下立体边的光照方向（度，0 上、90 右、180 下、270 左）。
+    pub material_edge_light: u32,
+    /// 浅色主题下立体边的高光强度（0..=200）。
+    pub material_edge_intensity: u32,
     /// 深色主题下的材质模式；以上 `material_*` 是浅色主题的那一套。
     pub dark_material_kind: String,
     pub dark_material_blur: u32,
@@ -198,6 +206,10 @@ pub struct AppConfig {
     pub dark_material_corner_radius: u32,
     pub dark_material_shadow: u32,
     pub dark_material_blend_policy: String,
+    pub dark_material_edge_thickness: u32,
+    pub dark_material_edge_layers: u32,
+    pub dark_material_edge_light: u32,
+    pub dark_material_edge_intensity: u32,
 }
 
 /// 材质色调预设的合法取值。
@@ -217,6 +229,12 @@ const MATERIAL_KIND_KEYS: [&str; 9] = [
     "alpha",
 ];
 
+/// 玻璃厚度默认值：4 DIP、4 层、光从左上、标准强度。
+pub const DEFAULT_EDGE_THICKNESS: u32 = 4;
+pub const DEFAULT_EDGE_LAYERS: u32 = 4;
+pub const DEFAULT_EDGE_LIGHT: u32 = 315;
+pub const DEFAULT_EDGE_INTENSITY: u32 = 100;
+
 const MATERIAL_BLEND_POLICY_KEYS: [&str; 3] = ["multi_layer", "single_layer", "calibrated_acrylic"];
 
 /// 某一主题（浅色或深色）下的一整套材质参数。
@@ -234,6 +252,10 @@ pub struct MaterialSet<'a> {
     pub corner_radius: u32,
     pub shadow: u32,
     pub blend_policy: &'a str,
+    pub edge_thickness: u32,
+    pub edge_layers: u32,
+    pub edge_light: u32,
+    pub edge_intensity: u32,
 }
 
 impl AppConfig {
@@ -253,6 +275,10 @@ impl AppConfig {
                 corner_radius: self.dark_material_corner_radius,
                 shadow: self.dark_material_shadow,
                 blend_policy: &self.dark_material_blend_policy,
+                edge_thickness: self.dark_material_edge_thickness,
+                edge_layers: self.dark_material_edge_layers,
+                edge_light: self.dark_material_edge_light,
+                edge_intensity: self.dark_material_edge_intensity,
             }
         } else {
             MaterialSet {
@@ -268,6 +294,10 @@ impl AppConfig {
                 corner_radius: self.material_corner_radius,
                 shadow: self.material_shadow,
                 blend_policy: &self.material_blend_policy,
+                edge_thickness: self.material_edge_thickness,
+                edge_layers: self.material_edge_layers,
+                edge_light: self.material_edge_light,
+                edge_intensity: self.material_edge_intensity,
             }
         }
     }
@@ -369,6 +399,42 @@ impl AppConfig {
         }
     }
 
+    pub fn set_material_edge_thickness(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 16);
+        if dark {
+            self.dark_material_edge_thickness = v;
+        } else {
+            self.material_edge_thickness = v;
+        }
+    }
+
+    pub fn set_material_edge_layers(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(1, 8);
+        if dark {
+            self.dark_material_edge_layers = v;
+        } else {
+            self.material_edge_layers = v;
+        }
+    }
+
+    pub fn set_material_edge_light(&mut self, dark: bool, val: u32) {
+        let v = val % 360;
+        if dark {
+            self.dark_material_edge_light = v;
+        } else {
+            self.material_edge_light = v;
+        }
+    }
+
+    pub fn set_material_edge_intensity(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 200);
+        if dark {
+            self.dark_material_edge_intensity = v;
+        } else {
+            self.material_edge_intensity = v;
+        }
+    }
+
     pub fn set_material_blend_policy(&mut self, dark: bool, policy: &str) {
         if dark {
             self.dark_material_blend_policy = policy.to_string();
@@ -403,10 +469,15 @@ impl Default for AppConfig {
             material_overlay: 24,
             material_saturation: 115,
             material_brightness: 100,
-            material_luminosity: 72,
+            // 80: at 72 and below a black window under the light acrylic reads as grey.
+            material_luminosity: 80,
             material_corner_radius: 8,
             material_shadow: 0,
             material_blend_policy: "multi_layer".into(),
+            material_edge_thickness: DEFAULT_EDGE_THICKNESS,
+            material_edge_layers: DEFAULT_EDGE_LAYERS,
+            material_edge_light: DEFAULT_EDGE_LIGHT,
+            material_edge_intensity: DEFAULT_EDGE_INTENSITY,
             dark_material_kind: "desktop_acrylic".into(),
             dark_material_blur: 28,
             dark_material_opacity: 68,
@@ -419,6 +490,10 @@ impl Default for AppConfig {
             dark_material_corner_radius: 8,
             dark_material_shadow: 0,
             dark_material_blend_policy: "multi_layer".into(),
+            dark_material_edge_thickness: DEFAULT_EDGE_THICKNESS,
+            dark_material_edge_layers: DEFAULT_EDGE_LAYERS,
+            dark_material_edge_light: DEFAULT_EDGE_LIGHT,
+            dark_material_edge_intensity: DEFAULT_EDGE_INTENSITY,
             ocr_engine: "local".into(),
             ocr_fallback_windows: true,
             local_ocr_bridge: String::new(),
@@ -799,6 +874,22 @@ impl AppConfig {
             escape_toml(&self.material_blend_policy)
         ));
         out.push_str(&format!(
+            "material_edge_thickness = {}\n",
+            self.material_edge_thickness
+        ));
+        out.push_str(&format!(
+            "material_edge_layers = {}\n",
+            self.material_edge_layers
+        ));
+        out.push_str(&format!(
+            "material_edge_light = {}\n",
+            self.material_edge_light
+        ));
+        out.push_str(&format!(
+            "material_edge_intensity = {}\n",
+            self.material_edge_intensity
+        ));
+        out.push_str(&format!(
             "dark_material_kind = \"{}\"\n",
             escape_toml(&self.dark_material_kind)
         ));
@@ -845,6 +936,22 @@ impl AppConfig {
         out.push_str(&format!(
             "dark_material_blend_policy = \"{}\"\n",
             escape_toml(&self.dark_material_blend_policy)
+        ));
+        out.push_str(&format!(
+            "dark_material_edge_thickness = {}\n",
+            self.dark_material_edge_thickness
+        ));
+        out.push_str(&format!(
+            "dark_material_edge_layers = {}\n",
+            self.dark_material_edge_layers
+        ));
+        out.push_str(&format!(
+            "dark_material_edge_light = {}\n",
+            self.dark_material_edge_light
+        ));
+        out.push_str(&format!(
+            "dark_material_edge_intensity = {}\n",
+            self.dark_material_edge_intensity
         ));
         out.push_str(&format!(
             "hotkey_capture = \"{}\"\n",
@@ -1175,6 +1282,46 @@ impl AppConfig {
                     let s = unescape_toml(val);
                     if MATERIAL_BLEND_POLICY_KEYS.contains(&s.as_str()) {
                         cfg.dark_material_blend_policy = s;
+                    }
+                }
+                "material_edge_thickness" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_edge_thickness = n.clamp(0, 16);
+                    }
+                }
+                "material_edge_layers" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_edge_layers = n.clamp(1, 8);
+                    }
+                }
+                "material_edge_light" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_edge_light = n % 360;
+                    }
+                }
+                "material_edge_intensity" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_edge_intensity = n.clamp(0, 200);
+                    }
+                }
+                "dark_material_edge_thickness" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_edge_thickness = n.clamp(0, 16);
+                    }
+                }
+                "dark_material_edge_layers" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_edge_layers = n.clamp(1, 8);
+                    }
+                }
+                "dark_material_edge_light" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_edge_light = n % 360;
+                    }
+                }
+                "dark_material_edge_intensity" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_edge_intensity = n.clamp(0, 200);
                     }
                 }
                 "save_dir" => cfg.save_dir = unescape_toml(val),
@@ -1917,6 +2064,13 @@ mod tests {
             dark_material_blur: 72,
             dark_material_opacity: 82,
             dark_material_tint: "indigo".into(),
+            material_edge_thickness: 8,
+            material_edge_layers: 6,
+            material_edge_light: 0,
+            material_edge_intensity: 150,
+            dark_material_edge_thickness: 0,
+            dark_material_edge_layers: 2,
+            dark_material_edge_light: 270,
             ocr_engine: "ai".into(),
             ocr_fallback_windows: false,
             local_ocr_bridge: r"C:\Tools\ocr_bridge.exe".into(),
