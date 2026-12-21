@@ -275,6 +275,18 @@ pub(super) const MATERIAL_EDGE_INTENSITY_OPTIONS: [(u32, &str); 7] = [
     (200, "200%"),
 ];
 
+/// 防发灰强度：浅色主题抬高黑底上的亮度（地板），深色主题压低白底上的亮度（天花板）；0 = 关。
+pub(super) const MATERIAL_GLASS_TONE_OPTIONS: [(u32, &str); 8] = [
+    (0, "关"),
+    (20, "20%"),
+    (40, "40%"),
+    (50, "50%"),
+    (60, "60%"),
+    (70, "70%"),
+    (85, "85%"),
+    (100, "100%"),
+];
+
 pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, &str); 3] = [
     ("multi_layer", "多层合成"),
     ("single_layer", "单层直出"),
@@ -429,6 +441,7 @@ pub(super) enum DropdownId {
     MaterialEdgeLayers(bool),
     MaterialEdgeLight(bool),
     MaterialEdgeIntensity(bool),
+    MaterialGlassTone(bool),
     MaterialBlendPolicy(bool),
     FloatingDockLayout,
     UpdateSource,
@@ -1361,6 +1374,7 @@ pub(super) fn dropdown_option_count(dd_id: DropdownId) -> usize {
         DropdownId::MaterialEdgeLayers(_) => MATERIAL_EDGE_LAYERS_OPTIONS.len(),
         DropdownId::MaterialEdgeLight(_) => MATERIAL_EDGE_LIGHT_OPTIONS.len(),
         DropdownId::MaterialEdgeIntensity(_) => MATERIAL_EDGE_INTENSITY_OPTIONS.len(),
+        DropdownId::MaterialGlassTone(_) => MATERIAL_GLASS_TONE_OPTIONS.len(),
         DropdownId::PinGlowBrightness => PIN_GLOW_BRIGHTNESS_OPTIONS.len(),
         DropdownId::AnnoThickness => ANNO_THICKNESS_OPTIONS.len(),
         DropdownId::AnnoTextSize => ANNO_TEXT_SIZE_OPTIONS.len(),
@@ -2849,6 +2863,13 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
         DropdownId::MaterialEdgeIntensity(dark) => {
             if let Some(&(v, _)) = MATERIAL_EDGE_INTENSITY_OPTIONS.get(idx) {
                 st.config.set_material_edge_intensity(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialGlassTone(dark) => {
+            if let Some(&(v, _)) = MATERIAL_GLASS_TONE_OPTIONS.get(idx) {
+                st.config.set_material_glass_tone(dark, v);
                 sync_settings_material(st);
                 persist_config(st, material_toast(dark), false);
             }
