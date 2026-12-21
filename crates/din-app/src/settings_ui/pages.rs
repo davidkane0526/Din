@@ -32,13 +32,14 @@ use super::{
     ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
     MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
     MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LAYERS_OPTIONS,
-    MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_KIND_OPTIONS,
-    MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS,
-    MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS, MATERIAL_TINT_OPTIONS,
-    MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS,
-    PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS,
-    PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS,
-    UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_GLASS_TONE_OPTIONS,
+    MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS,
+    MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS,
+    MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS,
+    PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS,
+    PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
+    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
+    WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -300,7 +301,7 @@ fn render_material_set_card(
     ctx.draw_section_title(cy, title);
     cy += (48.0 * s).round() as i32;
 
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 16;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 17;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -417,6 +418,33 @@ fn render_material_set_card(
         set.luminosity,
         "{}%"
     );
+    // 防发灰（DKMaterial 亮度曲线）：桌面亚克力、持久亚克力有效。
+    // 浅色：白色亚克力盖在黑色窗口上不发灰；深色：黑色亚克力盖在白色窗口上不发灰。
+    {
+        let idx = MATERIAL_GLASS_TONE_OPTIONS
+            .iter()
+            .position(|(v, _)| *v == set.glass_tone)
+            .unwrap_or(0);
+        let label = MATERIAL_GLASS_TONE_OPTIONS
+            .get(idx)
+            .map(|(_, l)| *l)
+            .unwrap_or("关");
+        ctx.slider_row(
+            ry,
+            if dark {
+                "白底防发灰"
+            } else {
+                "黑底防发灰"
+            },
+            None,
+            DropdownId::MaterialGlassTone(dark),
+            MATERIAL_GLASS_TONE_OPTIONS.len(),
+            idx,
+            label,
+            true,
+        );
+        ry += pt.row_h;
+    }
     slider!(
         "窗口圆角",
         DropdownId::MaterialCornerRadius(dark),
@@ -2185,6 +2213,16 @@ const SEARCH_INDEX: &[SearchEntry] = &[
         tab: SettingsTab::System,
         title: "系统亮度",
         desc: "Luminosity",
+    },
+    SearchEntry {
+        tab: SettingsTab::System,
+        title: "黑底防发灰",
+        desc: "浅色 亚克力 发灰 亮度地板",
+    },
+    SearchEntry {
+        tab: SettingsTab::System,
+        title: "白底防发灰",
+        desc: "深色 亚克力 发灰 亮度天花板",
     },
     SearchEntry {
         tab: SettingsTab::System,

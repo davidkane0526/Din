@@ -11,8 +11,9 @@ use std::mem::size_of;
 use std::sync::Once;
 
 use din_platform::{
-    find_backdrop_host_hwnd, BlendPolicy, GlassEdge, GlassFlags, GlassParams, MaterialBackend,
-    MaterialFallbackReason, MaterialKind, MaterialResult, MaterialSession, SurfaceRole,
+    find_backdrop_host_hwnd, BlendPolicy, GlassEdge, GlassFlags, GlassParams, GlassTone,
+    MaterialBackend, MaterialFallbackReason, MaterialKind, MaterialResult, MaterialSession,
+    SurfaceRole,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -55,6 +56,8 @@ pub struct MaterialConfig {
     /// 光照方向（度，0 上、顺时针）。
     pub edge_light: u32,
     pub edge_intensity: u32,
+    /// 防发灰强度（0..=100，0 = 关）；浅色主题定亮度地板，深色主题定亮度天花板。
+    pub glass_tone: u32,
 }
 
 impl Default for MaterialConfig {
@@ -77,6 +80,7 @@ impl Default for MaterialConfig {
             edge_layers: crate::config::DEFAULT_EDGE_LAYERS,
             edge_light: crate::config::DEFAULT_EDGE_LIGHT,
             edge_intensity: crate::config::DEFAULT_EDGE_INTENSITY,
+            glass_tone: 0,
         }
     }
 }
@@ -104,6 +108,7 @@ impl MaterialConfig {
             edge_layers: set.edge_layers.clamp(1, 8),
             edge_light: set.edge_light % 360,
             edge_intensity: set.edge_intensity.clamp(0, 200),
+            glass_tone: set.glass_tone.clamp(0, 100),
         }
     }
 
@@ -115,6 +120,11 @@ impl MaterialConfig {
             light_angle_deg: self.edge_light as f32,
             intensity: self.edge_intensity as f32,
         }
+    }
+
+    /// DKMaterial 的防发灰曲线（按当前深浅主题换算）。
+    pub fn glass_tone(&self) -> GlassTone {
+        GlassTone::from_strength(self.glass_tone, self.is_dark())
     }
 
     pub fn is_dark(&self) -> bool {
@@ -391,6 +401,8 @@ impl WindowMaterial {
         if active {
             // 立体边由 DKMaterial 画在伴生玻璃里；不画立体边的后端（Mica、Aero 等）会返回 E_NOTIMPL，忽略即可。
             let _ = self.session.set_glass_edge(&cfg.glass_edge());
+            // 防发灰只有桌面亚克力和持久亚克力会画，其他后端返回 E_NOTIMPL，忽略即可。
+            let _ = self.session.set_glass_tone(&cfg.glass_tone());
             self.session.set_visible(true);
             self.session.sync();
         } else {

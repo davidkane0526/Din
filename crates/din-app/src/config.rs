@@ -193,6 +193,8 @@ pub struct AppConfig {
     pub material_edge_light: u32,
     /// 浅色主题下立体边的高光强度（0..=200）。
     pub material_edge_intensity: u32,
+    /// 浅色主题下的防发灰强度（0..=100，0 = 关）：白色亚克力盖在黑色窗口上时保留的亮度（DKMaterial 亮度地板）。
+    pub material_glass_tone: u32,
     /// 深色主题下的材质模式；以上 `material_*` 是浅色主题的那一套。
     pub dark_material_kind: String,
     pub dark_material_blur: u32,
@@ -210,6 +212,8 @@ pub struct AppConfig {
     pub dark_material_edge_layers: u32,
     pub dark_material_edge_light: u32,
     pub dark_material_edge_intensity: u32,
+    /// 深色主题下的防发灰强度（0..=100，0 = 关）：黑色亚克力盖在白色窗口上时压住的亮度（DKMaterial 亮度天花板）。
+    pub dark_material_glass_tone: u32,
 }
 
 /// 材质色调预设的合法取值。
@@ -256,6 +260,7 @@ pub struct MaterialSet<'a> {
     pub edge_layers: u32,
     pub edge_light: u32,
     pub edge_intensity: u32,
+    pub glass_tone: u32,
 }
 
 impl AppConfig {
@@ -279,6 +284,7 @@ impl AppConfig {
                 edge_layers: self.dark_material_edge_layers,
                 edge_light: self.dark_material_edge_light,
                 edge_intensity: self.dark_material_edge_intensity,
+                glass_tone: self.dark_material_glass_tone,
             }
         } else {
             MaterialSet {
@@ -298,6 +304,7 @@ impl AppConfig {
                 edge_layers: self.material_edge_layers,
                 edge_light: self.material_edge_light,
                 edge_intensity: self.material_edge_intensity,
+                glass_tone: self.material_glass_tone,
             }
         }
     }
@@ -435,6 +442,15 @@ impl AppConfig {
         }
     }
 
+    pub fn set_material_glass_tone(&mut self, dark: bool, val: u32) {
+        let v = val.clamp(0, 100);
+        if dark {
+            self.dark_material_glass_tone = v;
+        } else {
+            self.material_glass_tone = v;
+        }
+    }
+
     pub fn set_material_blend_policy(&mut self, dark: bool, policy: &str) {
         if dark {
             self.dark_material_blend_policy = policy.to_string();
@@ -478,6 +494,7 @@ impl Default for AppConfig {
             material_edge_layers: DEFAULT_EDGE_LAYERS,
             material_edge_light: DEFAULT_EDGE_LIGHT,
             material_edge_intensity: DEFAULT_EDGE_INTENSITY,
+            material_glass_tone: 0,
             dark_material_kind: "desktop_acrylic".into(),
             dark_material_blur: 28,
             dark_material_opacity: 68,
@@ -494,6 +511,7 @@ impl Default for AppConfig {
             dark_material_edge_layers: DEFAULT_EDGE_LAYERS,
             dark_material_edge_light: DEFAULT_EDGE_LIGHT,
             dark_material_edge_intensity: DEFAULT_EDGE_INTENSITY,
+            dark_material_glass_tone: 0,
             ocr_engine: "local".into(),
             ocr_fallback_windows: true,
             local_ocr_bridge: String::new(),
@@ -890,6 +908,10 @@ impl AppConfig {
             self.material_edge_intensity
         ));
         out.push_str(&format!(
+            "material_glass_tone = {}\n",
+            self.material_glass_tone
+        ));
+        out.push_str(&format!(
             "dark_material_kind = \"{}\"\n",
             escape_toml(&self.dark_material_kind)
         ));
@@ -952,6 +974,10 @@ impl AppConfig {
         out.push_str(&format!(
             "dark_material_edge_intensity = {}\n",
             self.dark_material_edge_intensity
+        ));
+        out.push_str(&format!(
+            "dark_material_glass_tone = {}\n",
+            self.dark_material_glass_tone
         ));
         out.push_str(&format!(
             "hotkey_capture = \"{}\"\n",
@@ -1322,6 +1348,16 @@ impl AppConfig {
                 "dark_material_edge_intensity" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.dark_material_edge_intensity = n.clamp(0, 200);
+                    }
+                }
+                "material_glass_tone" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_glass_tone = n.clamp(0, 100);
+                    }
+                }
+                "dark_material_glass_tone" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_glass_tone = n.clamp(0, 100);
                     }
                 }
                 "save_dir" => cfg.save_dir = unescape_toml(val),
@@ -2068,6 +2104,8 @@ mod tests {
             material_edge_layers: 6,
             material_edge_light: 0,
             material_edge_intensity: 150,
+            material_glass_tone: 60,
+            dark_material_glass_tone: 45,
             dark_material_edge_thickness: 0,
             dark_material_edge_layers: 2,
             dark_material_edge_light: 270,
