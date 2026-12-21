@@ -34,7 +34,7 @@ pub use material::{
     MaterialBackend, MaterialCapabilities, MaterialFallbackReason, MaterialKind, MaterialResult,
     MaterialSession, SurfaceRole,
 };
-pub use memory::trim_working_set;
+pub use memory::{process_memory_usage, trim_working_set};
 pub use monitor::enumerate_monitors;
 pub use save::{
     local_datetime_stamp, pick_file_dialog, pick_folder_dialog, save_file_dialog,
