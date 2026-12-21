@@ -204,11 +204,13 @@ pub(super) const MATERIAL_BRIGHTNESS_OPTIONS: [(u32, &str); 7] = [
     (200, "200%"),
 ];
 
-pub(super) const MATERIAL_LUMINOSITY_OPTIONS: [(u32, &str); 6] = [
+/// 80 是浅色主题默认值（v0.6.20 起），必须是一个档位，否则滑杆会停在最左。
+pub(super) const MATERIAL_LUMINOSITY_OPTIONS: [(u32, &str); 7] = [
     (20, "20%"),
     (40, "40%"),
     (65, "65%"),
     (72, "72%"),
+    (80, "80%"),
     (85, "85%"),
     (100, "100%"),
 ];
@@ -273,6 +275,18 @@ pub(super) const MATERIAL_EDGE_INTENSITY_OPTIONS: [(u32, &str); 7] = [
     (125, "125%"),
     (150, "150%"),
     (200, "200%"),
+];
+
+/// 防发灰强度：浅色主题抬高黑底上的亮度（地板），深色主题压低白底上的亮度（天花板）；0 = 关。
+pub(super) const MATERIAL_GLASS_TONE_OPTIONS: [(u32, &str); 8] = [
+    (0, "关"),
+    (20, "20%"),
+    (40, "40%"),
+    (50, "50%"),
+    (60, "60%"),
+    (70, "70%"),
+    (85, "85%"),
+    (100, "100%"),
 ];
 
 pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, &str); 3] = [
@@ -429,6 +443,7 @@ pub(super) enum DropdownId {
     MaterialEdgeLayers(bool),
     MaterialEdgeLight(bool),
     MaterialEdgeIntensity(bool),
+    MaterialGlassTone(bool),
     MaterialBlendPolicy(bool),
     FloatingDockLayout,
     UpdateSource,
@@ -1361,6 +1376,7 @@ pub(super) fn dropdown_option_count(dd_id: DropdownId) -> usize {
         DropdownId::MaterialEdgeLayers(_) => MATERIAL_EDGE_LAYERS_OPTIONS.len(),
         DropdownId::MaterialEdgeLight(_) => MATERIAL_EDGE_LIGHT_OPTIONS.len(),
         DropdownId::MaterialEdgeIntensity(_) => MATERIAL_EDGE_INTENSITY_OPTIONS.len(),
+        DropdownId::MaterialGlassTone(_) => MATERIAL_GLASS_TONE_OPTIONS.len(),
         DropdownId::PinGlowBrightness => PIN_GLOW_BRIGHTNESS_OPTIONS.len(),
         DropdownId::AnnoThickness => ANNO_THICKNESS_OPTIONS.len(),
         DropdownId::AnnoTextSize => ANNO_TEXT_SIZE_OPTIONS.len(),
@@ -2853,6 +2869,13 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
                 persist_config(st, material_toast(dark), false);
             }
         }
+        DropdownId::MaterialGlassTone(dark) => {
+            if let Some(&(v, _)) = MATERIAL_GLASS_TONE_OPTIONS.get(idx) {
+                st.config.set_material_glass_tone(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
         DropdownId::MaterialBlendPolicy(dark) => {
             if let Some(&(k, _)) = MATERIAL_BLEND_POLICY_OPTIONS.get(idx) {
                 st.config.set_material_blend_policy(dark, k);
@@ -3367,5 +3390,23 @@ mod tests {
         assert_eq!(slider_idx_at(0, track, 5), 0);
         assert_eq!(slider_idx_at(999, track, 5), 4);
         assert_eq!(slider_idx_at(200, track, 1), 0);
+    }
+
+    #[test]
+    fn default_material_values_are_slider_stops() {
+        // 默认值不在档位里时滑杆会停在最左，和右边显示的数值对不上。
+        let cfg = crate::config::AppConfig::default();
+        for dark in [false, true] {
+            let set = cfg.material_set(dark);
+            assert!(MATERIAL_LUMINOSITY_OPTIONS
+                .iter()
+                .any(|(v, _)| *v == set.luminosity));
+            assert!(MATERIAL_GLASS_TONE_OPTIONS
+                .iter()
+                .any(|(v, _)| *v == set.glass_tone));
+            assert!(MATERIAL_EDGE_INTENSITY_OPTIONS
+                .iter()
+                .any(|(v, _)| *v == set.edge_intensity));
+        }
     }
 }
