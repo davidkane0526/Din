@@ -301,9 +301,65 @@ pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, &str); 9] = [
     (100, "100%"),
 ];
 
-/// 新样式只由桌面亚克力和持久亚克力绘制。
-pub(super) fn material_style_supported(kind: &str) -> bool {
-    matches!(kind, "desktop_acrylic" | "persistent_acrylic")
+/// 当前材质下真正起作用的参数；其余参数不在设置页显示（取值仍保留在配置里）。
+///
+/// 依据 DKMaterial 的 `backendParamSpec`。Mica、Aero 的悬浮窗口实际使用桌面亚克力
+/// （见 `WindowMaterial::effective_kind`），所以亚克力参数对它们仍然有效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MaterialRows {
+    /// 色调与材质不透明度。
+    pub base: bool,
+    pub style: bool,
+    /// 新样式自己的参数。
+    pub style_params: bool,
+    pub style_accent: bool,
+    /// 模糊、染色、叠层、饱和度、亮度。
+    pub classic: bool,
+    pub luminosity: bool,
+    pub glass_tone: bool,
+    /// 窗口圆角、阴影、玻璃厚度。
+    pub shape: bool,
+    /// 光照方向与边缘高光，厚度为 0 时没有边可照。
+    pub edge_light: bool,
+    pub blend: bool,
+}
+
+impl MaterialRows {
+    pub fn of(set: &crate::config::MaterialSet<'_>) -> Self {
+        let kind = set.kind;
+        let style = crate::material_host::style_supported(kind);
+        let new_style = style && set.style_new;
+        let popup_acrylic = matches!(kind, "desktop_acrylic" | "mica" | "mica_alt" | "aero");
+        let classic = !new_style && !matches!(kind, "alpha" | "solid");
+        let shape = !matches!(kind, "alpha" | "solid" | "gaussian_blur");
+        Self {
+            base: kind != "solid",
+            style,
+            style_params: new_style,
+            style_accent: new_style && set.tint != "auto",
+            classic,
+            // DKMaterial 不支持高斯模糊，由截图浮层的软件模糊绘制，会用到系统亮度。
+            luminosity: classic && (popup_acrylic || kind == "gaussian_blur"),
+            glass_tone: classic && (popup_acrylic || kind == "persistent_acrylic"),
+            shape,
+            edge_light: shape && set.edge_thickness > 0,
+            // 悬浮窗口固定单层直出，Mica 主窗口由系统绘制，两者都不读混合策略。
+            blend: classic && shape && !matches!(kind, "mica" | "mica_alt"),
+        }
+    }
+
+    pub fn count(&self) -> i32 {
+        1 + 2 * i32::from(self.base)
+            + i32::from(self.style)
+            + 2 * i32::from(self.style_params)
+            + i32::from(self.style_accent)
+            + 5 * i32::from(self.classic)
+            + i32::from(self.luminosity)
+            + i32::from(self.glass_tone)
+            + 3 * i32::from(self.shape)
+            + 2 * i32::from(self.edge_light)
+            + i32::from(self.blend)
+    }
 }
 
 /// 光照方向：滑杆从正上方顺时针转一圈。
@@ -3441,10 +3497,31 @@ mod tests {
             assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_accent));
             assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_fill));
         }
-        assert!(material_style_supported(
-            crate::config::AppConfig::default().material_set(false).kind
-        ));
-        assert!(!material_style_supported("mica"));
+    }
+
+    #[test]
+    fn material_card_lists_only_effective_params() {
+        let mut cfg = AppConfig::default();
+        cfg.set_material_tint(false, "indigo");
+        let mut rows = |kind: &str, new_style: bool| {
+            cfg.set_material_kind(false, kind);
+            cfg.set_material_style_new(false, new_style);
+            MaterialRows::of(&cfg.material_set(false))
+        };
+        assert_eq!(rows("solid", true).count(), 1);
+        assert_eq!(rows("alpha", true).count(), 3);
+        let acrylic = rows("desktop_acrylic", false);
+        assert!(acrylic.classic && acrylic.luminosity && acrylic.glass_tone && acrylic.blend);
+        assert_eq!(acrylic.count(), 17);
+        let styled = rows("desktop_acrylic", true);
+        assert!(styled.style_params && !styled.classic && !styled.glass_tone && !styled.blend);
+        assert_eq!(styled.count(), 12);
+        assert!(!rows("persistent_acrylic", false).luminosity);
+        let liquid = rows("liquid_glass", true);
+        assert!(!liquid.style && liquid.classic && !liquid.luminosity && !liquid.glass_tone);
+        let mica = rows("mica", true);
+        assert!(!mica.style && mica.classic && !mica.blend);
+        assert!(!rows("gaussian_blur", false).shape);
     }
 
     #[test]

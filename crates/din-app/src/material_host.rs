@@ -109,7 +109,7 @@ impl MaterialConfig {
             edge_light: set.edge_light % 360,
             edge_intensity: set.edge_intensity.clamp(0, 200),
             glass_tone: set.glass_tone.clamp(0, 100),
-            style: set.style_new.then(|| {
+            style: (set.style_new && style_supported(set.kind)).then(|| {
                 let accent_rgb = MaterialTint::from_key(set.tint).accent_rgb();
                 GlassStyle {
                     thickness: set.style_thickness as f32 / 100.0,
@@ -293,6 +293,11 @@ pub fn active_palette(translucent: bool) -> UiPalette {
         Some(tint) if translucent => palette.with_tint(tint),
         _ => palette,
     }
+}
+
+/// 新材质样式只由桌面亚克力和持久亚克力绘制。
+pub fn style_supported(kind: &str) -> bool {
+    matches!(kind, "desktop_acrylic" | "persistent_acrylic")
 }
 
 /// 宿主窗口材质接入形态。
