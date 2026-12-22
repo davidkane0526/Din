@@ -48,6 +48,14 @@ const INITIAL_WAIT: Duration = Duration::from_millis(15);
 /// 菜单一旦消失就再也采不到，仅在确有弹出窗口时放宽首帧等待。
 const POPUP_WAIT: Duration = Duration::from_millis(80);
 
+/// 蒙层抢走前台后依然留在原位的“弹出窗口”。真正的菜单此时已经消失，留下来的只是样式
+/// 相似的常驻窗口（任务栏、Chromium 工具窗口等），以后不必再为它们推迟首帧。
+static LINGERING: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+fn lingering() -> MutexGuard<'static, Vec<isize>> {
+    LINGERING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// 后台线程产出的增量结果，按 `hwnd` 关联窗口，不依赖列表下标。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnapUpdate {
@@ -136,7 +144,8 @@ impl State {
 pub struct SnapTracker {
     shared: Arc<Shared>,
     started: Instant,
-    has_popup: bool,
+    /// 本次按弹出窗口等待过的窗口，会话结束时用来核对它们是否真的消失了。
+    popups: Vec<isize>,
 }
 
 impl SnapTracker {
@@ -162,19 +171,23 @@ impl SnapTracker {
             state.probed = front.is_none();
         }
 
+        let mut known = lingering();
+        known.retain(|&h| windows.iter().any(|w| w.hwnd == h));
         // 弹出窗口最先，其次光标所在窗口，其余保持 Z 轴顺序。
         let mut targets = Vec::new();
         for w in windows {
             let target = Target {
                 hwnd: w.hwnd,
                 bounds: w.bounds,
-                is_popup: w.is_popup,
+                is_popup: w.is_popup && !known.contains(&w.hwnd),
                 is_front: front.is_some_and(|f| f.hwnd == w.hwnd),
             };
             insert_by_key(&mut targets, target, |t| (!t.is_popup, !t.is_front));
         }
+        drop(known);
         targets.truncate(MAX_WINDOWS);
-        let has_popup = targets.first().is_some_and(|t| t.is_popup);
+        let popups = targets.iter().filter(|t| t.is_popup).map(|t| t.hwnd);
+        let popups = popups.collect();
 
         if !windows.is_empty() {
             let probe = Arc::clone(&shared);
@@ -190,19 +203,15 @@ impl SnapTracker {
         Self {
             shared,
             started,
-            has_popup,
+            popups,
         }
     }
 
     /// 短暂等待首个点查询与弹出窗口采集；超时直接返回，迟到的结果仍会经通知送达。
     pub fn wait_initial(&self) {
-        let limit = if self.has_popup {
-            POPUP_WAIT
-        } else {
-            INITIAL_WAIT
-        };
+        let has_popup = !self.popups.is_empty();
+        let limit = if has_popup { POPUP_WAIT } else { INITIAL_WAIT };
         let remaining = limit.saturating_sub(self.started.elapsed());
-        let has_popup = self.has_popup;
         let _ = self
             .shared
             .wake
@@ -234,6 +243,8 @@ impl SnapTracker {
 
 impl Drop for SnapTracker {
     fn drop(&mut self) {
+        let stayed = self.popups.iter().filter(|&&h| self.shared.in_place(h));
+        lingering().extend(stayed);
         // 持锁置位，避免工作线程在检查与等待之间错过唤醒。
         let _state = self.shared.lock();
         self.shared.cancel.store(true, Ordering::Relaxed);

@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::mem::ManuallyDrop;
+
 use din_core::color::f16_hdr_to_srgb_u8;
 use din_core::{CapturedFrame, PhysicalRect};
 use windows::core::Interface;
@@ -42,6 +45,12 @@ const HDR_COLOR_SPACES: &[DXGI_COLOR_SPACE_TYPE] = &[
     DXGI_COLOR_SPACE_YCBCR_STUDIO_GHLG_TOPLEFT_P2020,
 ];
 
+type HdrCache = RefCell<Option<ManuallyDrop<(IDXGIFactory1, bool)>>>;
+
+thread_local! {
+    static HDR_CACHE: HdrCache = const { RefCell::new(None) };
+}
+
 struct FrameReleaseGuard<'a>(&'a IDXGIOutputDuplication);
 
 impl Drop for FrameReleaseGuard<'_> {
@@ -56,10 +65,31 @@ impl Drop for FrameReleaseGuard<'_> {
 ///
 /// 仅枚举 DXGI 适配器与输出描述符（不创建 D3D11 设备或桌面复制会话），耗时通常 < 2ms；
 /// 全 SDR 桌面可据此直接走 GDI BitBlt，避免冷建 D3D11 + Desktop Duplication 超时拖慢截图唤醒。
+///
+/// 结果随工厂一起缓存：显示器插拔、分辨率或 HDR 开关变化后 `IsCurrent` 会返回 `false`，
+/// 此时才重新枚举，平时按快捷键不必每次重建工厂。
 pub fn has_hdr_output() -> bool {
-    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
-        return false;
-    };
+    HDR_CACHE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some(cached) = slot.as_ref() {
+            if unsafe { cached.0.IsCurrent() }.as_bool() {
+                return cached.1;
+            }
+        }
+        let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+            return false;
+        };
+        let hdr = any_hdr_output(&factory);
+        // 旧工厂先正常释放，再换上新的；线程退出时不析构，避免进程关闭阶段再调用 DXGI。
+        if let Some(old) = slot.take() {
+            drop(ManuallyDrop::into_inner(old));
+        }
+        *slot = Some(ManuallyDrop::new((factory, hdr)));
+        hdr
+    })
+}
+
+fn any_hdr_output(factory: &IDXGIFactory1) -> bool {
     let mut adapter_idx = 0u32;
     loop {
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(adapter_idx) }) else {
