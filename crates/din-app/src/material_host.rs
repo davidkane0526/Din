@@ -11,9 +11,9 @@ use std::mem::size_of;
 use std::sync::Once;
 
 use din_platform::{
-    find_backdrop_host_hwnd, BlendPolicy, GlassEdge, GlassFlags, GlassParams, GlassTone,
-    MaterialBackend, MaterialFallbackReason, MaterialKind, MaterialResult, MaterialSession,
-    SurfaceRole,
+    find_backdrop_host_hwnd, BlendPolicy, GlassEdge, GlassFlags, GlassParams, GlassStyle,
+    GlassTone, MaterialBackend, MaterialFallbackReason, MaterialKind, MaterialResult,
+    MaterialSession, SurfaceRole,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -35,7 +35,7 @@ use crate::theme::{MaterialTint, ThemeMode, UiPalette};
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
 
 /// 全局激活的材质与外观参数快照。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MaterialConfig {
     pub kind: MaterialKind,
     pub theme_mode: ThemeMode,
@@ -52,12 +52,13 @@ pub struct MaterialConfig {
     pub blend_policy: BlendPolicy,
     /// 玻璃厚度（立体边宽度，DIP）；0 = 不画。
     pub edge_thickness: u32,
-    pub edge_layers: u32,
     /// 光照方向（度，0 上、顺时针）。
     pub edge_light: u32,
     pub edge_intensity: u32,
     /// 防发灰强度（0..=100，0 = 关）；浅色主题定亮度地板，深色主题定亮度天花板。
     pub glass_tone: u32,
+    /// 新材质样式；`None` 表示沿用经典参数。
+    pub style: Option<GlassStyle>,
 }
 
 impl Default for MaterialConfig {
@@ -77,10 +78,10 @@ impl Default for MaterialConfig {
             shadow: 0,
             blend_policy: BlendPolicy::MultiLayerHost,
             edge_thickness: crate::config::DEFAULT_EDGE_THICKNESS,
-            edge_layers: crate::config::DEFAULT_EDGE_LAYERS,
             edge_light: crate::config::DEFAULT_EDGE_LIGHT,
             edge_intensity: crate::config::DEFAULT_EDGE_INTENSITY,
             glass_tone: 0,
+            style: None,
         }
     }
 }
@@ -105,10 +106,18 @@ impl MaterialConfig {
             shadow: set.shadow.clamp(0, 100),
             blend_policy: BlendPolicy::from_key(set.blend_policy),
             edge_thickness: set.edge_thickness.clamp(0, 16),
-            edge_layers: set.edge_layers.clamp(1, 8),
             edge_light: set.edge_light % 360,
             edge_intensity: set.edge_intensity.clamp(0, 200),
             glass_tone: set.glass_tone.clamp(0, 100),
+            style: (set.style_new && style_supported(set.kind)).then(|| {
+                let accent_rgb = MaterialTint::from_key(set.tint).accent_rgb();
+                GlassStyle {
+                    thickness: set.style_thickness as f32 / 100.0,
+                    accent_rgb: accent_rgb.unwrap_or(0),
+                    accent: accent_rgb.map_or(0.0, |_| set.style_accent as f32 / 100.0),
+                    fill: set.style_fill as f32 / 100.0,
+                }
+            }),
         }
     }
 
@@ -116,7 +125,6 @@ impl MaterialConfig {
     pub fn glass_edge(&self) -> GlassEdge {
         GlassEdge {
             thickness_dip: self.edge_thickness as f32,
-            layers: self.edge_layers,
             light_angle_deg: self.edge_light as f32,
             intensity: self.edge_intensity as f32,
         }
@@ -287,6 +295,11 @@ pub fn active_palette(translucent: bool) -> UiPalette {
     }
 }
 
+/// 新材质样式只由桌面亚克力和持久亚克力绘制。
+pub fn style_supported(kind: &str) -> bool {
+    matches!(kind, "desktop_acrylic" | "persistent_acrylic")
+}
+
 /// 宿主窗口材质接入形态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowSurfaceKind {
@@ -403,6 +416,10 @@ impl WindowMaterial {
             let _ = self.session.set_glass_edge(&cfg.glass_edge());
             // 防发灰只有桌面亚克力和持久亚克力会画，其他后端返回 E_NOTIMPL，忽略即可。
             let _ = self.session.set_glass_tone(&cfg.glass_tone());
+            // 新样式同样只有这两种亚克力会画；会话在上面刚重新挂载，关闭时无需另行清除。
+            if let Some(style) = &cfg.style {
+                let _ = self.session.set_glass_style(style);
+            }
             self.session.set_visible(true);
             self.session.sync();
         } else {

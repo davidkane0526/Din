@@ -42,8 +42,8 @@ use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::{
-    PanelTheme, ToolbarTheme, UiPalette, ACCENT, ACCENT_HOVER, DANGER_BTN_BG, DANGER_BTN_HOVER,
-    TOOLBAR_BORDER, WHITE,
+    PanelTheme, ToolbarTheme, UiPalette, ACCENT, ACCENT_HOVER, ACCENT_TRACK, DANGER_BTN_BG,
+    DANGER_BTN_HOVER, TOOLBAR_BORDER, WHITE,
 };
 
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -520,6 +520,31 @@ pub(crate) fn draw_modern_button_themed(
         style: TextStyle::UiBodySemibold,
         align: TextAlign::Center,
         color: fg,
+    });
+}
+
+/// 进行中的主按钮：深色底上由亮色填充 `span`（占宽度比例的左右端），文字始终居中。
+/// `flowing` 表示进度未知，亮色画成两端渐隐的流光。
+pub(crate) fn draw_progress_button(
+    surface: &mut Surface<'_>,
+    rect: PhysicalRect,
+    label: &str,
+    span: (f32, f32),
+    flowing: bool,
+    pt: PanelTheme,
+    texts: &mut Vec<TextRun>,
+) {
+    surface.fill_rounded_rect(rect, pt.ctrl_radius, ACCENT_TRACK);
+    surface.fill_rounded_rect_span(rect, pt.ctrl_radius, span, flowing, ACCENT);
+    texts.push(TextRun {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width as i32,
+        height: rect.height as i32,
+        text: label.into(),
+        style: TextStyle::UiBodySemibold,
+        align: TextAlign::Center,
+        color: WHITE,
     });
 }
 

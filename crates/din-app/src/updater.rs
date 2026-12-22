@@ -1,4 +1,4 @@
-//! 在线更新：多源版本检测（CNB / GitHub）+ 应用内一键热更新（下载 → SHA-256 校验 → 原子替换 → 自动重启）。
+//! 在线更新：GitHub 版本检测+ 应用内一键热更新（下载 → SHA-256 校验 → 原子替换 → 自动重启）。
 
 use std::ffi::c_void;
 use std::fs::{self, File};
@@ -24,10 +24,6 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 热更新后新进程的启动参数：等待旧进程释放单实例锁后再接管。
 pub const AFTER_UPDATE_ARG: &str = "--after-update";
 
-const CNB_HOST: &str = "cnb.cool";
-const CNB_API_HOST: &str = "api.cnb.cool";
-const CNB_REPO: &str = "din.cnb/Din";
-
 const GITHUB_HOST: &str = "github.com";
 const GITHUB_API_HOST: &str = "api.github.com";
 const GITHUB_REPO: &str = "davidkane0526/Din";
@@ -45,7 +41,6 @@ static CACHED_UPDATE: Mutex<Option<AvailableUpdate>> = Mutex::new(None);
 pub struct AvailableUpdate {
     pub latest: String,
     pub url: String,
-    pub source: UpdateSource,
 }
 
 pub fn cached_available_update() -> Option<AvailableUpdate> {
@@ -61,16 +56,12 @@ pub fn set_cached_available_update(update: Option<AvailableUpdate>) {
 /// 根据一次更新检查结果同步全局新版本缓存；网络失败时保留已有缓存，避免误消红点。
 pub fn sync_cached_from_check_result(res: &UpdateCheckResult) {
     match res {
-        UpdateCheckResult::UpdateAvailable {
-            latest,
-            url,
-            source,
-            ..
-        } => set_cached_available_update(Some(AvailableUpdate {
-            latest: latest.clone(),
-            url: url.clone(),
-            source: *source,
-        })),
+        UpdateCheckResult::UpdateAvailable { latest, url, .. } => {
+            set_cached_available_update(Some(AvailableUpdate {
+                latest: latest.clone(),
+                url: url.clone(),
+            }))
+        }
         UpdateCheckResult::UpToDate { .. } | UpdateCheckResult::NoReleasePublished { .. } => {
             set_cached_available_update(None);
         }
@@ -78,73 +69,23 @@ pub fn sync_cached_from_check_result(res: &UpdateCheckResult) {
     }
 }
 
-/// 单个更新源。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateSource {
-    Cnb,
-    GitHub,
+fn release_page_url(tag: &str) -> String {
+    format!("https://{GITHUB_HOST}/{GITHUB_REPO}/releases/tag/{tag}")
 }
 
-impl UpdateSource {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Cnb => "CNB 国内源",
-            Self::GitHub => "GitHub",
-        }
-    }
-
-    fn release_page_url(self, tag: &str) -> String {
-        match self {
-            Self::Cnb => format!("https://{CNB_HOST}/{CNB_REPO}/-/releases/tag/{tag}"),
-            Self::GitHub => format!("https://{GITHUB_HOST}/{GITHUB_REPO}/releases/tag/{tag}"),
-        }
-    }
-
-    fn asset_url(self, tag: &str, name: &str) -> String {
-        match self {
-            Self::Cnb => format!("https://{CNB_HOST}/{CNB_REPO}/-/releases/download/{tag}/{name}"),
-            Self::GitHub => {
-                format!("https://{GITHUB_HOST}/{GITHUB_REPO}/releases/download/{tag}/{name}")
-            }
-        }
-    }
-}
-
-/// 用户在设置中选择的更新源策略。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateSourcePref {
-    Cnb,
-    GitHub,
-}
-
-impl UpdateSourcePref {
-    pub fn from_key(key: &str) -> Self {
-        match key {
-            "cnb" => Self::Cnb,
-            "github" => Self::GitHub,
-            _ => Self::GitHub,
-        }
-    }
-
-    fn sources(self) -> &'static [UpdateSource] {
-        match self {
-            Self::Cnb => &[UpdateSource::Cnb],
-            Self::GitHub => &[UpdateSource::GitHub],
-        }
-    }
+fn asset_url(tag: &str, name: &str) -> String {
+    format!("https://{GITHUB_HOST}/{GITHUB_REPO}/releases/download/{tag}/{name}")
 }
 
 #[derive(Debug, Clone)]
 pub enum UpdateCheckResult {
     UpToDate {
         current: String,
-        source: UpdateSource,
     },
     UpdateAvailable {
         current: String,
         latest: String,
         url: String,
-        source: UpdateSource,
     },
     NoReleasePublished {
         current: String,
@@ -157,6 +98,14 @@ pub enum UpdateCheckResult {
 pub struct DownloadProgress {
     pub received: u64,
     pub total: Option<u64>,
+}
+
+impl DownloadProgress {
+    /// 完成比例（0..=1）；服务器未给出总大小时为 `None`。
+    pub fn fraction(&self) -> Option<f32> {
+        self.total
+            .map(|t| (self.received as f32 / t.max(1) as f32).min(1.0))
+    }
 }
 
 enum ProbeOutcome {
@@ -354,112 +303,20 @@ fn parse_https_url(url: &str) -> Option<(String, u16, String)> {
 // 版本检测
 // ---------------------------------------------------------------------------
 
-/// 按用户选择的更新源策略检查最新版本。
-pub fn check_latest_release(pref: UpdateSourcePref) -> UpdateCheckResult {
-    let mut errors: Vec<String> = Vec::new();
-    let mut saw_no_release = false;
-
-    for &source in pref.sources() {
-        let outcome = match source {
-            UpdateSource::Cnb => probe_cnb_latest(),
-            UpdateSource::GitHub => probe_github_latest(),
-        };
-        match outcome {
-            ProbeOutcome::Found { tag, url } => {
-                return if is_newer_version(CURRENT_VERSION, &tag) {
-                    UpdateCheckResult::UpdateAvailable {
-                        current: CURRENT_VERSION.to_string(),
-                        latest: tag,
-                        url,
-                        source,
-                    }
-                } else {
-                    UpdateCheckResult::UpToDate {
-                        current: CURRENT_VERSION.to_string(),
-                        source,
-                    }
-                };
+/// 检查 GitHub 上的最新版本。
+pub fn check_latest_release() -> UpdateCheckResult {
+    let current = CURRENT_VERSION.to_string();
+    match probe_github_latest() {
+        ProbeOutcome::Found { tag, url } if is_newer_version(CURRENT_VERSION, &tag) => {
+            UpdateCheckResult::UpdateAvailable {
+                current,
+                latest: tag,
+                url,
             }
-            ProbeOutcome::NoRelease => saw_no_release = true,
-            ProbeOutcome::Unavailable(err) => errors.push(err),
         }
-    }
-
-    if saw_no_release {
-        return UpdateCheckResult::NoReleasePublished {
-            current: CURRENT_VERSION.to_string(),
-        };
-    }
-    let detail = if errors.is_empty() {
-        "无法连接更新源".to_string()
-    } else {
-        errors.join("；")
-    };
-    UpdateCheckResult::Failed(detail)
-}
-
-fn probe_cnb_latest() -> ProbeOutcome {
-    let mut saw_no_release = false;
-    let mut last_err = None;
-
-    // 1. 网页 302 重定向与徽章跳转（公开免 Token，不消耗 API 额度）
-    let redirect_paths = [
-        format!("/{CNB_REPO}/-/releases/latest"),
-        format!("/{CNB_REPO}/-/badge/release.link"),
-    ];
-    for path in &redirect_paths {
-        match https_get(CNB_HOST, 443, path, None, false, 5_000) {
-            Ok(resp) if is_redirect_status(resp.status) => {
-                if let Some(loc) = resp.location.as_deref() {
-                    if let Some(tag) = extract_tag_from_redirect_location(loc) {
-                        if is_safe_tag(&tag) {
-                            let url = UpdateSource::Cnb.release_page_url(&tag);
-                            return ProbeOutcome::Found { tag, url };
-                        }
-                    }
-                    if location_points_to_releases_list(loc) {
-                        saw_no_release = true;
-                    }
-                }
-            }
-            Ok(resp) if resp.status == 404 => saw_no_release = true,
-            Ok(resp) => last_err = Some(format!("CNB 响应 HTTP {}", resp.status)),
-            Err(err) => last_err = Some(format!("CNB 连接失败 ({err})")),
-        }
-    }
-
-    // 2. CNB OpenAPI 兜底
-    let api_path = format!("/{CNB_REPO}/-/releases/latest");
-    match https_get(
-        CNB_API_HOST,
-        443,
-        &api_path,
-        Some("Accept: application/vnd.cnb.api+json\r\n"),
-        true,
-        5_000,
-    ) {
-        Ok(resp) if resp.status == 200 => {
-            if let Some(tag) = extract_json_string(&resp.body, "tag_name") {
-                if is_safe_tag(&tag) {
-                    let url = UpdateSource::Cnb.release_page_url(&tag);
-                    return ProbeOutcome::Found { tag, url };
-                }
-            }
-            last_err = Some("CNB API 返回格式异常".to_string());
-        }
-        Ok(resp) if resp.status == 404 => saw_no_release = true,
-        Ok(resp) => {
-            last_err.get_or_insert_with(|| format!("CNB API 返回 HTTP {}", resp.status));
-        }
-        Err(err) => {
-            last_err.get_or_insert_with(|| format!("CNB API 连接失败 ({err})"));
-        }
-    }
-
-    if saw_no_release {
-        ProbeOutcome::NoRelease
-    } else {
-        ProbeOutcome::Unavailable(last_err.unwrap_or_else(|| "CNB 暂不可用".to_string()))
+        ProbeOutcome::Found { .. } => UpdateCheckResult::UpToDate { current },
+        ProbeOutcome::NoRelease => UpdateCheckResult::NoReleasePublished { current },
+        ProbeOutcome::Unavailable(err) => UpdateCheckResult::Failed(err),
     }
 }
 
@@ -471,7 +328,7 @@ fn probe_github_latest() -> ProbeOutcome {
             if let Some(loc) = resp.location.as_deref() {
                 if let Some(tag) = extract_tag_from_redirect_location(loc) {
                     if is_safe_tag(&tag) {
-                        let url = UpdateSource::GitHub.release_page_url(&tag);
+                        let url = release_page_url(&tag);
                         return ProbeOutcome::Found { tag, url };
                     }
                 }
@@ -496,7 +353,7 @@ fn probe_github_latest() -> ProbeOutcome {
     ) {
         Ok(resp) if resp.status == 200 => match extract_json_string(&resp.body, "tag_name") {
             Some(tag) if is_safe_tag(&tag) => {
-                let url = UpdateSource::GitHub.release_page_url(&tag);
+                let url = release_page_url(&tag);
                 ProbeOutcome::Found { tag, url }
             }
             _ => ProbeOutcome::Unavailable("GitHub 响应格式异常".to_string()),
@@ -516,11 +373,8 @@ fn probe_github_latest() -> ProbeOutcome {
 
 /// 下载并校验指定版本，启动替换脚本。调用方需尽快退出当前进程，
 /// 脚本等待单实例句柄释放后替换文件并重启。
-///
-/// `primary` 为检测到新版本的源。
 pub fn download_and_install(
     tag: &str,
-    primary: UpdateSource,
     progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<(), String> {
     if !is_safe_tag(tag) {
@@ -529,7 +383,7 @@ pub fn download_and_install(
     if INSTALL_IN_PROGRESS.swap(true, Ordering::SeqCst) {
         return Err("已有更新任务正在进行".into());
     }
-    let result = download_and_install_inner(tag, primary, progress);
+    let result = download_and_install_inner(tag, progress);
     if result.is_err() {
         INSTALL_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
@@ -538,29 +392,27 @@ pub fn download_and_install(
 
 fn download_and_install_inner(
     tag: &str,
-    primary: UpdateSource,
     progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序路径 ({e})"))?;
     let staged = sibling_path(&exe, "new")?;
 
-    if let Err(err) = download_verified(primary, tag, &staged, progress) {
+    if let Err(err) = download_verified(tag, &staged, progress) {
         let _ = fs::remove_file(&staged);
-        return Err(format!("{}: {err}", primary.label()));
+        return Err(err);
     }
 
     install_staged(&exe, &staged)
 }
 
-/// 从指定源下载安装包到 `dest`，并以发布方提供的 `.sha256` 校验完整性。
+/// 从 GitHub Releases 下载安装包到 `dest`，并以发布方提供的 `.sha256` 校验完整性。
 fn download_verified(
-    source: UpdateSource,
     tag: &str,
     dest: &Path,
     progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<(), String> {
     // 1. 先取校验文件（体积极小），缺失则拒绝更新，杜绝未校验的二进制落盘替换
-    let sum_url = source.asset_url(tag, CHECKSUM_ASSET_NAME);
+    let sum_url = asset_url(tag, CHECKSUM_ASSET_NAME);
     let expected = {
         let resp = https_get_url(&sum_url, 10_000)?;
         match resp.status {
@@ -571,7 +423,7 @@ fn download_verified(
     };
 
     // 2. 流式下载并边下边算 SHA-256
-    let exe_url = source.asset_url(tag, ASSET_NAME);
+    let exe_url = asset_url(tag, ASSET_NAME);
     let actual = download_to_file(&exe_url, dest, progress)?;
 
     // 3. 摘要比对（防运营商劫持、CDN 脏缓存、断流残包）
@@ -1020,7 +872,7 @@ mod tests {
         let json = r#"{
             "author": {"html_url": "https://github.com/someone", "tag_name": "wrong"},
             "tag_name": "v0.2.1",
-            "html_url": "https:\/\/cnb.cool\/din.cnb\/Din\/-\/releases\/tag\/v0.2.1",
+            "html_url": "https:\/\/github.com\/davidkane0526\/Din\/releases\/tag\/v0.2.1",
             "assets": [{"name": "din.exe", "html_url": "https://wrong.example"}]
         }"#;
         assert_eq!(
@@ -1029,15 +881,15 @@ mod tests {
         );
         assert_eq!(
             extract_json_string(json, "html_url").as_deref(),
-            Some("https://cnb.cool/din.cnb/Din/-/releases/tag/v0.2.1")
+            Some("https://github.com/davidkane0526/Din/releases/tag/v0.2.1")
         );
     }
 
     #[test]
-    fn extracts_tag_from_cnb_and_github_redirects() {
+    fn extracts_tag_from_github_redirects() {
         assert_eq!(
             extract_tag_from_redirect_location(
-                "https://cnb.cool/din.cnb/Din/-/releases/tag/v0.2.1"
+                "https://github.com/davidkane0526/Din/releases/tag/v0.2.1"
             )
             .as_deref(),
             Some("v0.2.1")
@@ -1059,9 +911,6 @@ mod tests {
             None
         );
         assert!(location_points_to_releases_list(
-            "https://cnb.cool/din.cnb/Din/-/releases"
-        ));
-        assert!(location_points_to_releases_list(
             "https://github.com/davidkane0526/Din/releases/"
         ));
     }
@@ -1079,19 +928,19 @@ mod tests {
     #[test]
     fn builds_asset_urls_and_parses_them() {
         assert_eq!(
-            UpdateSource::Cnb.asset_url("v0.3.0", ASSET_NAME),
-            "https://cnb.cool/din.cnb/Din/-/releases/download/v0.3.0/din.exe"
+            asset_url("v0.3.0", ASSET_NAME),
+            "https://github.com/davidkane0526/Din/releases/download/v0.3.0/din.exe"
         );
         assert_eq!(
-            UpdateSource::GitHub.asset_url("v0.3.0", CHECKSUM_ASSET_NAME),
+            asset_url("v0.3.0", CHECKSUM_ASSET_NAME),
             "https://github.com/davidkane0526/Din/releases/download/v0.3.0/din.exe.sha256"
         );
         assert_eq!(
-            parse_https_url("https://cnb.cool/a/b/-/releases/download/v1/din.exe"),
+            parse_https_url("https://github.com/a/b/releases/download/v1/din.exe"),
             Some((
-                "cnb.cool".to_string(),
+                "github.com".to_string(),
                 443,
-                "/a/b/-/releases/download/v1/din.exe".to_string()
+                "/a/b/releases/download/v1/din.exe".to_string()
             ))
         );
         assert_eq!(
@@ -1102,20 +951,12 @@ mod tests {
     }
 
     #[test]
-    fn source_pref_ordering() {
-        assert_eq!(UpdateSourcePref::from_key("auto"), UpdateSourcePref::GitHub);
-        assert_eq!(
-            UpdateSourcePref::from_key("github").sources(),
-            &[UpdateSource::GitHub]
-        );
-        assert_eq!(
-            UpdateSourcePref::from_key("cnb").sources(),
-            &[UpdateSource::Cnb]
-        );
-        assert_eq!(
-            UpdateSourcePref::from_key("bogus"),
-            UpdateSourcePref::GitHub
-        );
+    fn download_fraction_is_bounded_and_unknown_without_total() {
+        let p = |received, total| DownloadProgress { received, total }.fraction();
+        assert_eq!(p(50, Some(200)), Some(0.25));
+        assert_eq!(p(300, Some(200)), Some(1.0));
+        assert_eq!(p(0, Some(0)), Some(0.0));
+        assert_eq!(p(50, None), None);
     }
 
     #[test]
@@ -1137,8 +978,7 @@ mod tests {
         sync_cached_from_check_result(&UpdateCheckResult::UpdateAvailable {
             current: "0.3.0".into(),
             latest: "v0.4.0".into(),
-            url: "https://cnb.cool/din.cnb/Din/-/releases/tag/v0.4.0".into(),
-            source: UpdateSource::Cnb,
+            url: "https://github.com/davidkane0526/Din/releases/tag/v0.4.0".into(),
         });
         assert_eq!(
             cached_available_update().map(|u| u.latest),
@@ -1154,7 +994,6 @@ mod tests {
 
         sync_cached_from_check_result(&UpdateCheckResult::UpToDate {
             current: "0.4.0".into(),
-            source: UpdateSource::Cnb,
         });
         assert_eq!(cached_available_update(), None);
     }
