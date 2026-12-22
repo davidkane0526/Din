@@ -764,6 +764,9 @@ fn run_app() -> Result<(), PlatformError> {
         )?
     };
 
+    // 控制窗口一直在，拿它当剪贴板所有者，剪贴板管理器才认得出内容来自 Din。
+    din_platform::set_clipboard_owner(hwnd);
+
     let config = AppConfig::load();
     refresh_shell_icon_cache_once();
     material_host::set_active_config(material_host::MaterialConfig::from_app_config(&config));
