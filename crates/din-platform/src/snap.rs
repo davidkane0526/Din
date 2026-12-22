@@ -17,7 +17,9 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
 use windows::Win32::UI::Accessibility::*;
-use windows::Win32::UI::WindowsAndMessaging::{IsHungAppWindow, PostMessageW, OBJID_CLIENT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, IsHungAppWindow, IsWindowVisible, PostMessageW, OBJID_CLIENT,
+};
 
 use crate::window::{SnapElement, SnapWindow};
 
@@ -82,6 +84,8 @@ struct Shared {
     state: Mutex<State>,
     wake: Condvar,
     cancel: AtomicBool,
+    /// 截屏时刻各窗口的位置，用于识别之后移动或隐藏的窗口。
+    origins: Vec<(isize, RECT)>,
 }
 
 impl Shared {
@@ -91,6 +95,14 @@ impl Shared {
 
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// 窗口是否仍停在截屏时的位置。画面已冻结而元素坐标是实时读取的：
+    /// 失焦后滑出或收起的面板会报出移动后的坐标，与画面错位，必须弃用。
+    fn in_place(&self, hwnd: isize) -> bool {
+        self.origins
+            .iter()
+            .any(|&(h, origin)| h == hwnd && window_rect(hwnd) == Some(origin))
     }
 
     fn publish(&self, update: SnapUpdate) {
@@ -132,7 +144,13 @@ impl SnapTracker {
     /// 菜单等弹出窗口也才来得及在蒙层抢占前台之前采完。
     pub fn start(windows: &[SnapWindow], cursor: PhysicalPoint) -> Self {
         let started = Instant::now();
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            origins: windows
+                .iter()
+                .filter_map(|w| Some((w.hwnd, window_rect(w.hwnd)?)))
+                .collect(),
+            ..Default::default()
+        });
         let front = windows.iter().find(|w| w.bounds.contains(cursor));
         {
             let mut state = shared.lock();
@@ -239,6 +257,15 @@ impl Drop for ComGuard {
     }
 }
 
+/// 可见窗口的当前位置；已隐藏或销毁时返回 `None`。
+fn window_rect(hwnd: isize) -> Option<RECT> {
+    let hwnd = HWND(hwnd as *mut _);
+    let mut rect = RECT::default();
+    unsafe {
+        (IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut rect).is_ok()).then_some(rect)
+    }
+}
+
 fn is_hung(hwnd: isize) -> bool {
     unsafe { IsHungAppWindow(HWND(hwnd as *mut _)) }.as_bool()
 }
@@ -277,11 +304,14 @@ fn probe_loop(shared: &Shared) {
         let Some(query) = fresh.or(last.as_ref().map(|(q, _)| *q)) else {
             continue;
         };
-        let chain = if is_hung(query.hwnd) {
-            Vec::new()
-        } else {
-            probe_point(query.hwnd, query.bounds, query.pt)
-        };
+        let mut chain = Vec::new();
+        if shared.in_place(query.hwnd) && !is_hung(query.hwnd) {
+            chain = probe_point(query.hwnd, query.bounds, query.pt);
+            // 查询期间窗口可能刚好开始移动，读完再核对一次。
+            if !shared.in_place(query.hwnd) {
+                chain.clear();
+            }
+        }
         let changed = last
             .as_ref()
             .is_none_or(|(q, c)| q.hwnd != query.hwnd || *c != chain);
@@ -482,6 +512,10 @@ impl Scanner {
             }) else {
                 continue;
             };
+            // 窗口一旦移动，后续坐标不再可信；此前采到的仍与画面一致，予以保留。
+            if !shared.in_place(target.hwnd) {
+                break;
+            }
             for i in 0..unsafe { children.Length() }.unwrap_or(0) {
                 if out.len() >= MAX_NODES {
                     return out;
