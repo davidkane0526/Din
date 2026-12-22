@@ -41,6 +41,9 @@ enum Step {
     TrayMenuQuiet,
     TrayInvokeSettings,
     ScreenGrab(&'static str),
+    /// 深浅两套材质都切到同一种，用来核对每种材质下的标题栏。
+    Material(&'static str),
+    TitleBarGrab(&'static str),
     SettingsTab(usize, i32),
     SettingsDropdown(usize),
     SettingsUpdate(Option<u64>),
@@ -114,6 +117,14 @@ fn steps() -> Vec<Step> {
         v.push(Step::Escape);
         v.push(Step::Escape);
         v.push(Step::CloseAll);
+        // 这几种材质下窗口不是分层窗口，标题栏由 DWM 框架内的客户区自绘，要抓真实屏幕核对。
+        for kind in ["mica", "aero", "solid"] {
+            v.push(Step::Material(kind));
+            v.push(Step::OpenSettings);
+            v.push(Step::TitleBarGrab(kind));
+            v.push(Step::CloseSettings);
+        }
+        v.push(Step::Material("desktop_acrylic"));
     }
     v.push(Step::Quit);
     v
@@ -250,6 +261,17 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             set_scene("");
             log_settings_window_state(name);
             crate::ui_snapshot::dump_screen(name);
+        }
+        Step::Material(kind) => {
+            set_scene("");
+            let mut next = controller.borrow().config.clone();
+            next.material_kind = kind.into();
+            next.dark_material_kind = kind.into();
+            let _ = controller.borrow_mut().apply_config(next);
+        }
+        Step::TitleBarGrab(kind) => {
+            set_scene("");
+            crate::ui_snapshot::dump_screen(&format!("{t}_titlebar_{kind}"));
         }
         Step::TrayMenu => {
             set_scene(&format!("{t}_tray"));

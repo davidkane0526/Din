@@ -271,6 +271,8 @@ pub fn show(result: RecordResult) {
 
     unsafe {
         apply_window_app_icon(hwnd);
+        // 先换成自绘标题栏并备好首帧再显示，不会先闪一下系统标题栏。
+        crate::glass_host::prepare_for_show(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
     }

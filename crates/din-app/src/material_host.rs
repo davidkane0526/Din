@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::AppConfig;
 use crate::floating_ui::exclude_window_from_capture;
-use crate::glass_host::{set_glass_panel, PANEL_CORNER_DIP};
+use crate::glass_host::{set_panel_frame, PANEL_CORNER_DIP};
 use crate::theme::{MaterialTint, ThemeMode, UiPalette};
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -379,8 +379,8 @@ impl WindowMaterial {
         if !cfg.kind.is_enabled() {
             self.session.detach();
             if self.surface_kind == WindowSurfaceKind::Panel {
-                set_glass_panel(self.hwnd, false);
-                extend_dwm_frame(self.hwnd, false);
+                set_panel_frame(self.hwnd, false, false);
+                extend_dwm_frame(self.hwnd, 0);
             }
             self.translucent = false;
             self.last_result = None;
@@ -394,7 +394,7 @@ impl WindowMaterial {
         self.session.detach();
 
         if self.surface_kind == WindowSurfaceKind::Panel {
-            extend_dwm_frame(self.hwnd, false);
+            extend_dwm_frame(self.hwnd, 0);
         }
 
         let attach_ok = self
@@ -432,7 +432,7 @@ impl WindowMaterial {
                 // 并按宿主整个窗口矩形铺设。宿主必须变成"窗口矩形即可见区域"的逐像素透明
                 // 叠加层（自绘标题栏，`UpdateLayeredWindow` 提交），材质才会从面板背后透出来。
                 // 以引擎实际落地的后端为准：降级到 DWM 系统背景（Mica）或 Accent 时由
-                // DKMaterial 自己处理 DWM 边框，宿主保持标准窗口。
+                // DKMaterial 自己处理 DWM 边框，宿主保持标准窗口（标题栏仍然自绘）。
                 let actual = res.map(|r| r.actual);
                 let companion = active
                     && (effective_kind == MaterialKind::AlphaTransparency
@@ -444,7 +444,12 @@ impl WindowMaterial {
                                     | MaterialBackend::AlphaSurface
                             )
                         ));
-                set_glass_panel(self.hwnd, companion);
+                if active && actual == Some(MaterialBackend::DwmSystem) {
+                    // Mica 需要把 DWM 边框铺进整个客户区。DKMaterial 铺的是四边全铺，那样 DWM 会在
+                    // 顶部再画一套系统按钮，从半透明的自绘标题栏后面透出重影；改成只从底边往上铺满。
+                    extend_dwm_frame(self.hwnd, FULL_CLIENT_FROM_BOTTOM);
+                }
+                set_panel_frame(self.hwnd, companion, active);
             }
             WindowSurfaceKind::FloatingPopup => {
                 if active && self.exclude_capture {
@@ -499,6 +504,16 @@ impl WindowMaterial {
             let _ = self.session.update(&params);
             self.session.sync();
         }
+    }
+
+    /// 窗口首次 `ShowWindow` 之后调用：隐藏期间伴生玻璃不会展示，这里补一次几何与可见状态。
+    pub fn on_shown(&mut self, width_px: i32, height_px: i32, scale: f32) {
+        self.on_resize(
+            width_px.max(0) as u32,
+            height_px.max(0) as u32,
+            96.0 * scale,
+        );
+        self.sync();
     }
 
     /// 立即同步伴生材质几何与可见状态（用于首次 `ShowWindow` 后确保 `BackdropHost` 立即出现）。
@@ -642,13 +657,13 @@ fn set_immersive_dark_mode(hwnd: HWND, dark: bool) {
     }
 }
 
-fn extend_dwm_frame(hwnd: HWND, enable: bool) {
-    let m = if enable { -1 } else { 0 };
+/// 大于任何窗口高度的底边距，相当于铺满客户区。
+const FULL_CLIENT_FROM_BOTTOM: i32 = 32_000;
+
+fn extend_dwm_frame(hwnd: HWND, bottom: i32) {
     let margins = MARGINS {
-        cxLeftWidth: m,
-        cxRightWidth: m,
-        cyTopHeight: m,
-        cyBottomHeight: m,
+        cyBottomHeight: bottom,
+        ..Default::default()
     };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);

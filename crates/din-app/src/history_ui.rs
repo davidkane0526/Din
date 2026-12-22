@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, MINMAXINFO, SM_CXSCREEN,
     SM_CYSCREEN, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK,
     WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SIZE,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::floating_ui::{
@@ -201,7 +201,8 @@ pub fn open_history_window() -> Result<(), PlatformError> {
             Default::default(),
             HISTORY_CLASS,
             w!("Din 截图历史"),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            // 先隐藏创建：换成自绘标题栏并备好首帧后再显示，不会先闪一下系统标题栏。
+            WS_OVERLAPPEDWINDOW,
             x,
             y,
             win_w,
@@ -247,6 +248,15 @@ pub fn open_history_window() -> Result<(), PlatformError> {
         *slot.borrow_mut() = Some(state);
     });
 
+    crate::glass_host::prepare_for_show(hwnd);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+    }
+    HISTORY_WIN.with(|slot| {
+        if let Some(st) = slot.borrow_mut().as_mut() {
+            st.material.on_shown(st.width, st.height, st.scale);
+        }
+    });
     unsafe {
         let _ = InvalidateRect(hwnd, None, false);
     }

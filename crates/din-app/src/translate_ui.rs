@@ -22,7 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics,
-    GetWindowLongPtrW, MoveWindow, PostMessageW, RegisterClassW, SendMessageW, SetWindowLongPtrW,
+    GetWindowLongPtrW, PostMessageW, RegisterClassW, SendMessageW, SetWindowLongPtrW,
     SetWindowTextW, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, ES_AUTOVSCROLL, ES_MULTILINE,
     ES_READONLY, GWLP_USERDATA, HTCLIENT, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW,
     WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
@@ -306,23 +306,21 @@ impl TranslateWinState {
         let hdr_h = (36.0 * s).round() as i32;
         let inner_pad = (12.0 * s).round() as i32;
         unsafe {
-            let _ = MoveWindow(
+            crate::glass_host::move_child(
                 self.source_edit,
                 card1.x + inner_pad,
                 card1.y + hdr_h,
                 (card1.width as i32 - inner_pad * 2).max(40),
                 (card1.height as i32 - hdr_h - inner_pad).max(30),
-                true,
             );
             let _ = ShowWindow(self.source_edit, SW_SHOW);
             if let Some(card2) = card2_opt {
-                let _ = MoveWindow(
+                crate::glass_host::move_child(
                     self.trans_edit,
                     card2.x + inner_pad,
                     card2.y + hdr_h,
                     (card2.width as i32 - inner_pad * 2).max(40),
                     (card2.height as i32 - hdr_h - inner_pad).max(30),
-                    true,
                 );
                 let _ = ShowWindow(self.trans_edit, SW_SHOW);
             } else {
@@ -372,7 +370,7 @@ pub fn spawn_translate_window(
             WS_EX_TOPMOST,
             class_name,
             w!("Din 文字识别与翻译 · 识别中..."),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x,
             y,
             want_w,
@@ -502,7 +500,14 @@ pub fn spawn_translate_window(
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
         ACTIVE_TRANSLATE_COUNT.fetch_add(1, Ordering::Relaxed);
         OPEN_TRANSLATE_HWNDS.with(|list| list.borrow_mut().push(hwnd));
+        // 先换成自绘标题栏并备好首帧再显示，不会先闪一下系统标题栏。
+        crate::glass_host::prepare_for_show(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
+        if let Some(st) =
+            (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TranslateWinState).as_mut()
+        {
+            st.material.on_shown(st.width, st.height, st.scale);
+        }
         let _ = InvalidateRect(hwnd, None, false);
     }
 
@@ -1190,7 +1195,7 @@ unsafe extern "system" fn translate_wnd_proc(
                                         right: hit.rect.right() + 2,
                                         bottom: hit.rect.bottom() + 2,
                                     };
-                                    let _ = InvalidateRect(hwnd, Some(&rc), false);
+                                    crate::glass_host::invalidate_content_rect(hwnd, rc);
                                 }
                             }
                         }
@@ -1215,7 +1220,7 @@ unsafe extern "system" fn translate_wnd_proc(
                             right: hit.rect.right() + 2,
                             bottom: hit.rect.bottom() + 2,
                         };
-                        let _ = InvalidateRect(hwnd, Some(&rc), false);
+                        crate::glass_host::invalidate_content_rect(hwnd, rc);
                     }
                 }
             }
