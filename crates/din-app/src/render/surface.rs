@@ -214,6 +214,39 @@ impl<'a> Surface<'a> {
         );
     }
 
+    /// 只填充圆角矩形中 `span` 这一段（占宽度比例的左右端），圆角沿用整个矩形。
+    ///
+    /// `soft` 为 false 时竖边清晰（抗锯齿）；为 true 时由段中央向两端渐隐，用作流光。
+    pub(crate) fn fill_rounded_rect_span(
+        &mut self,
+        r: PhysicalRect,
+        radius: f32,
+        span: (f32, f32),
+        soft: bool,
+        c: Rgba,
+    ) {
+        let (hw, hh) = (r.width as f32 * 0.5, r.height as f32 * 0.5);
+        let at = |f: f32| r.x as f32 + r.width as f32 * f;
+        let (left, right) = (at(span.0.max(0.0)), at(span.1.min(1.0)));
+        let (start, len) = (at(span.0), at(span.1) - at(span.0));
+        for py in r.y.max(0)..r.bottom().min(self.height as i32) {
+            let dy = (py as f32 + 0.5 - r.y as f32 - hh).abs() - (hh - radius);
+            for px in (left as i32).max(0)..(right.ceil() as i32).min(self.width as i32) {
+                let x = px as f32;
+                let mut edge = (right.min(x + 1.0) - left.max(x)).clamp(0.0, 1.0);
+                if soft {
+                    let t = (x + 0.5 - start) / len;
+                    edge *= (4.0 * t * (1.0 - t)).clamp(0.0, 1.0);
+                }
+                let dx = (x + 0.5 - r.x as f32 - hw).abs() - (hw - radius);
+                let cov = (0.5 - sd_rounded_box(dx, dy, radius)).clamp(0.0, 1.0) * edge;
+                if cov > 0.0 {
+                    self.blend_pixel(px, py, c, cov);
+                }
+            }
+        }
+    }
+
     /// 仅在四个圆角正方形区域计算 SDF，中间与上下平直段直接走整行填充，兼顾抗锯齿与高帧率。
     pub(crate) fn fill_rounded_rect(&mut self, r: PhysicalRect, radius: f32, c: Rgba) {
         let corner = (radius.ceil() as i32)
@@ -547,6 +580,50 @@ pub(super) fn sd_rounded_box(dx: f32, dy: f32, radius: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounded_rect_span_is_clipped_part_of_full_fill() {
+        let (w, h) = (160usize, 60usize);
+        let rect = PhysicalRect::new(10, 8, 120, 32);
+        let c = Rgba::new(0x25, 0x89, 0xFF, 0xFF);
+        let render = |span, soft| {
+            let mut buf = vec![0x40u8; w * h * 4];
+            Surface::new(w, h, &mut buf).fill_rounded_rect_span(rect, 8.0, span, soft, c);
+            buf
+        };
+        let mut full = vec![0x40u8; w * h * 4];
+        Surface::new(w, h, &mut full).fill_rounded_rect(rect, 8.0, c);
+        let blank = vec![0x40u8; w * h * 4];
+
+        assert_eq!(render((-0.5, 1.5), false), full);
+        assert_eq!(render((0.0, 0.0), false), blank);
+        assert_eq!(render((-0.4, -0.1), false), blank);
+
+        // 25%..50% 恰好落在整像素 x = 40..70：段内与整块填充一致，段外不着色。
+        let part = render((0.25, 0.5), false);
+        for (i, px) in part.as_chunks::<4>().0.iter().enumerate() {
+            let expected = if (40..70).contains(&(i % w)) {
+                &full
+            } else {
+                &blank
+            };
+            assert_eq!(px, &expected[i * 4..i * 4 + 4]);
+        }
+    }
+
+    #[test]
+    fn soft_span_fades_from_center_to_both_ends() {
+        let (w, h) = (100usize, 20usize);
+        let mut buf = vec![0u8; w * h * 4];
+        let rect = PhysicalRect::new(0, 0, 100, 20);
+        let c = Rgba::new(0xFF, 0xFF, 0xFF, 0xFF);
+        Surface::new(w, h, &mut buf).fill_rounded_rect_span(rect, 4.0, (0.2, 0.8), true, c);
+        let at = |x: usize| buf[(10 * w + x) * 4];
+        assert!(at(50) > 250);
+        assert!(at(21) < 40 && at(78) < 40);
+        assert!(at(21) < at(35) && at(35) < at(50));
+        assert_eq!((at(10), at(90)), (0, 0));
+    }
 
     #[test]
     fn rounded_rect_primitives_match_naive_sdf() {

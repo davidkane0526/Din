@@ -17,29 +17,29 @@ use din_platform::MAX_EXTRA_CAPTURE_HOTKEYS;
 use crate::canvas::COLOR_PALETTE;
 use crate::config::{AnnotationPrefs, AppConfig};
 use crate::floating_ui::{
-    draw_modern_button_themed, draw_modern_input_themed, draw_panel_card_themed, ButtonStyle,
-    ButtonVariant,
+    draw_modern_button_themed, draw_modern_input_themed, draw_panel_card_themed,
+    draw_progress_button, ButtonStyle, ButtonVariant,
 };
 use crate::icons::draw_app_icon;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
-use crate::theme::{MaterialTint, ACCENT, DANGER};
+use crate::theme::{MaterialTint, DANGER};
 use crate::updater::CURRENT_VERSION;
 
 use super::controls::{draw_mini_checkerboard, InputAccessory, PageCtx, PathAction, PathKind};
 use super::{
-    ActiveHotkeys, ControlId, DropdownId, HitItem, HotkeyTarget, InputId, PathField, SettingsTab,
-    AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
-    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
-    MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
-    MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LAYERS_OPTIONS,
+    material_style_supported, ActiveHotkeys, ControlId, DropdownId, HitItem, HotkeyTarget, InputId,
+    PathField, SettingsTab, AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS,
+    ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS,
+    HISTORY_LIMIT_OPTIONS, MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS,
+    MATERIAL_BRIGHTNESS_OPTIONS, MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS,
     MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_GLASS_TONE_OPTIONS,
     MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS,
     MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS,
+    MATERIAL_STYLE_OPTIONS, MATERIAL_STYLE_PERCENT_OPTIONS, MATERIAL_STYLE_THICKNESS_OPTIONS,
     MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS,
     PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS,
     PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
-    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_SOURCE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
-    WATERMARK_OPACITY_OPTIONS,
+    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -54,6 +54,7 @@ pub(super) struct TabView<'a> {
     pub update_installing: bool,
     pub update_available: Option<&'a str>,
     pub download_progress: Option<crate::updater::DownloadProgress>,
+    pub update_anim: super::UpdateAnim,
     pub update_status: Option<&'a (bool, String, Option<String>)>,
     pub material_status: &'a str,
     pub confirm_reset: bool,
@@ -301,7 +302,18 @@ fn render_material_set_card(
     ctx.draw_section_title(cy, title);
     cy += (48.0 * s).round() as i32;
 
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 17;
+    // 新样式自行决定模糊与明暗，经典样式的七个参数此时不起作用，换成新样式自己的参数。
+    let style_ok = material_style_supported(set.kind);
+    let new_style = style_ok && set.style_new;
+    let accent_row = set.tint != "auto";
+    let rows = 9
+        + i32::from(style_ok)
+        + if new_style {
+            2 + i32::from(accent_row)
+        } else {
+            7
+        };
+    let card_h = pt.card_pad_y * 2 + pt.row_h * rows;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -369,13 +381,26 @@ fn render_material_set_card(
             ry += pt.row_h;
         }};
     }
-    slider!(
-        "模糊强度",
-        DropdownId::MaterialBlur(dark),
-        MATERIAL_BLUR_OPTIONS,
-        set.blur,
-        "{}"
-    );
+    macro_rules! named_slider {
+        ($label:expr, $dd:expr, $opts:expr, $cur:expr) => {{
+            let idx = $opts.iter().position(|(v, _)| *v == $cur).unwrap_or(0);
+            let count = $opts.len();
+            ctx.slider_row(ry, $label, None, $dd, count, idx, $opts[idx].1, true);
+            ry += pt.row_h;
+        }};
+    }
+    if style_ok {
+        ctx.segmented_row(
+            ry,
+            "材质样式",
+            None,
+            DropdownId::MaterialStyle(dark),
+            &MATERIAL_STYLE_OPTIONS.map(|(_, l)| l),
+            usize::from(set.style_new),
+            true,
+        );
+        ry += pt.row_h;
+    }
     slider!(
         "材质不透明度",
         DropdownId::MaterialOpacity(dark),
@@ -383,67 +408,97 @@ fn render_material_set_card(
         set.opacity,
         "{}%"
     );
-    slider!(
-        "染色强度",
-        DropdownId::MaterialTintStrength(dark),
-        MATERIAL_TINT_STRENGTH_OPTIONS,
-        set.tint_strength,
-        "{}%"
-    );
-    slider!(
-        "叠层浓度",
-        DropdownId::MaterialOverlay(dark),
-        MATERIAL_OVERLAY_OPTIONS,
-        set.overlay,
-        "{}%"
-    );
-    slider!(
-        "色彩饱和度",
-        DropdownId::MaterialSaturation(dark),
-        MATERIAL_SATURATION_OPTIONS,
-        set.saturation,
-        "{}%"
-    );
-    slider!(
-        "画面亮度",
-        DropdownId::MaterialBrightness(dark),
-        MATERIAL_BRIGHTNESS_OPTIONS,
-        set.brightness,
-        "{}%"
-    );
-    slider!(
-        "系统亮度",
-        DropdownId::MaterialLuminosity(dark),
-        MATERIAL_LUMINOSITY_OPTIONS,
-        set.luminosity,
-        "{}%"
-    );
-    // 防发灰（DKMaterial 亮度曲线）：桌面亚克力、持久亚克力有效。
-    // 浅色：白色亚克力盖在黑色窗口上不发灰；深色：黑色亚克力盖在白色窗口上不发灰。
-    {
-        let idx = MATERIAL_GLASS_TONE_OPTIONS
-            .iter()
-            .position(|(v, _)| *v == set.glass_tone)
-            .unwrap_or(0);
-        let label = MATERIAL_GLASS_TONE_OPTIONS
-            .get(idx)
-            .map(|(_, l)| *l)
-            .unwrap_or("关");
-        ctx.slider_row(
-            ry,
-            if dark {
-                "白底防发灰"
-            } else {
-                "黑底防发灰"
-            },
-            None,
-            DropdownId::MaterialGlassTone(dark),
-            MATERIAL_GLASS_TONE_OPTIONS.len(),
-            idx,
-            label,
-            true,
+    if new_style {
+        named_slider!(
+            "材质厚度",
+            DropdownId::MaterialStyleThickness(dark),
+            MATERIAL_STYLE_THICKNESS_OPTIONS,
+            set.style_thickness
         );
-        ry += pt.row_h;
+        if accent_row {
+            named_slider!(
+                "色调浓度",
+                DropdownId::MaterialStyleAccent(dark),
+                MATERIAL_STYLE_PERCENT_OPTIONS,
+                set.style_accent
+            );
+        }
+        named_slider!(
+            "卡片底色",
+            DropdownId::MaterialStyleFill(dark),
+            MATERIAL_STYLE_PERCENT_OPTIONS,
+            set.style_fill
+        );
+    } else {
+        slider!(
+            "模糊强度",
+            DropdownId::MaterialBlur(dark),
+            MATERIAL_BLUR_OPTIONS,
+            set.blur,
+            "{}"
+        );
+        slider!(
+            "染色强度",
+            DropdownId::MaterialTintStrength(dark),
+            MATERIAL_TINT_STRENGTH_OPTIONS,
+            set.tint_strength,
+            "{}%"
+        );
+        slider!(
+            "叠层浓度",
+            DropdownId::MaterialOverlay(dark),
+            MATERIAL_OVERLAY_OPTIONS,
+            set.overlay,
+            "{}%"
+        );
+        slider!(
+            "色彩饱和度",
+            DropdownId::MaterialSaturation(dark),
+            MATERIAL_SATURATION_OPTIONS,
+            set.saturation,
+            "{}%"
+        );
+        slider!(
+            "画面亮度",
+            DropdownId::MaterialBrightness(dark),
+            MATERIAL_BRIGHTNESS_OPTIONS,
+            set.brightness,
+            "{}%"
+        );
+        slider!(
+            "系统亮度",
+            DropdownId::MaterialLuminosity(dark),
+            MATERIAL_LUMINOSITY_OPTIONS,
+            set.luminosity,
+            "{}%"
+        );
+        // 防发灰（DKMaterial 亮度曲线）：桌面亚克力、持久亚克力有效。
+        // 浅色：白色亚克力盖在黑色窗口上不发灰；深色：黑色亚克力盖在白色窗口上不发灰。
+        {
+            let idx = MATERIAL_GLASS_TONE_OPTIONS
+                .iter()
+                .position(|(v, _)| *v == set.glass_tone)
+                .unwrap_or(0);
+            let label = MATERIAL_GLASS_TONE_OPTIONS
+                .get(idx)
+                .map(|(_, l)| *l)
+                .unwrap_or("关");
+            ctx.slider_row(
+                ry,
+                if dark {
+                    "白底防发灰"
+                } else {
+                    "黑底防发灰"
+                },
+                None,
+                DropdownId::MaterialGlassTone(dark),
+                MATERIAL_GLASS_TONE_OPTIONS.len(),
+                idx,
+                label,
+                true,
+            );
+            ry += pt.row_h;
+        }
     }
     slider!(
         "窗口圆角",
@@ -482,13 +537,6 @@ fn render_material_set_card(
         );
         ry += pt.row_h;
     }
-    slider!(
-        "立体边层数",
-        DropdownId::MaterialEdgeLayers(dark),
-        MATERIAL_EDGE_LAYERS_OPTIONS,
-        set.edge_layers,
-        "{} 层"
-    );
     {
         let label = MATERIAL_EDGE_LIGHT_OPTIONS
             .iter()
@@ -1923,7 +1971,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
 
     let gap = (12.0 * s).round() as i32;
     let card_y = cy + hero_h + gap;
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 5;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 4;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, card_y, ctx.content_w as u32, card_h as u32),
@@ -1932,22 +1980,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     );
     let mut ry = card_y + pt.card_pad_y;
 
-    // 2. 更新渠道
-    ctx.segmented_row(
-        ry,
-        "更新渠道",
-        None,
-        DropdownId::UpdateSource,
-        &UPDATE_SOURCE_OPTIONS.map(|(_, l)| l),
-        UPDATE_SOURCE_OPTIONS
-            .iter()
-            .position(|(key, _)| *key == view.config.update_source)
-            .unwrap_or(0),
-        true,
-    );
-    ry += pt.row_h;
-
-    // 3. 自动检查更新开关
+    // 2. 自动检查更新开关
     ctx.checkbox_row(
         ry,
         "启动时自动检查更新",
@@ -1958,7 +1991,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     );
     ry += pt.row_h;
 
-    // 4. 版本更新（左侧标签 + 中间状态与进度条 + 右侧检查/一键更新按钮）
+    // 3. 版本更新（左侧标签 + 中间状态文字 + 右侧按钮，进度在按钮内填充）
     let upd_w = (108.0 * s).round() as i32;
     let upd_rc = PhysicalRect::new(
         right_edge - upd_w,
@@ -1968,13 +2001,19 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     );
     let upd_disabled = view.update_checking || view.update_installing;
     let upd_label = if view.update_installing {
-        "正在更新..."
+        match view.download_progress {
+            Some(p) => match p.fraction() {
+                Some(f) => format!("下载 {}%", (f * 100.0) as u32),
+                None => format!("下载 {} KB", p.received / 1024),
+            },
+            None => "准备下载".into(),
+        }
     } else if view.update_checking {
-        "正在检查..."
+        "正在检查".into()
     } else if view.update_available.is_some() {
-        "立即更新"
+        "立即更新".into()
     } else {
-        "检查更新"
+        "检查更新".to_string()
     };
     let lbl_w = (80.0 * s).round() as i32;
     ctx.texts.push(TextRun {
@@ -1990,81 +2029,46 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
 
     let status_left = ix + lbl_w + (8.0 * s).round() as i32;
     let status_w = (upd_rc.x - status_left - (12.0 * s).round() as i32).max(40);
-    let status_info = if let Some((ok, msg, _)) = view.update_status {
-        Some((
-            msg.clone(),
-            if *ok {
-                ctx.palette.success_text
-            } else {
-                DANGER
-            },
-        ))
-    } else if view.update_installing {
-        Some(("正在下载并校验安装包...".to_string(), ctx.palette.text_hint))
-    } else if view.update_checking {
-        Some(("正在检查更新...".to_string(), ctx.palette.text_hint))
-    } else {
-        None
-    };
-    if let Some((upd_msg, upd_color)) = status_info {
+    if let Some((ok, msg, _)) = view.update_status {
         ctx.texts.push(TextRun {
             x: status_left,
             y: ry,
             width: status_w,
             height: pt.row_h,
-            text: upd_msg,
+            text: msg.clone(),
             style: TextStyle::UiCaption,
             align: TextAlign::LeftEllipsis,
-            color: upd_color,
+            color: if *ok {
+                ctx.palette.success_text
+            } else {
+                DANGER
+            },
         });
     }
-    if view.update_installing {
-        let bar_width = status_w.max(24);
-        let bar_y = ry + pt.row_h - (5.0 * s).round() as i32;
-        let bar_h = (3.0 * s).round().max(2.0) as i32;
-        ctx.surface.fill_rounded_rect(
-            PhysicalRect::new(status_left, bar_y, bar_width as u32, bar_h as u32),
-            bar_h as f32 / 2.0,
-            ctx.palette.divider,
+    if upd_disabled {
+        draw_progress_button(
+            ctx.surface,
+            upd_rc,
+            &upd_label,
+            view.update_anim.span(),
+            view.update_anim.flowing(),
+            pt,
+            ctx.texts,
         );
-        if let Some(progress) = view.download_progress {
-            if let Some(total) = progress.total {
-                let filled =
-                    (bar_width as u64 * progress.received.min(total) / total.max(1)) as i32;
-                if filled > 0 {
-                    ctx.surface.fill_rounded_rect(
-                        PhysicalRect::new(status_left, bar_y, filled as u32, bar_h as u32),
-                        bar_h as f32 / 2.0,
-                        ACCENT,
-                    );
-                }
-            } else {
-                let moving_width = (bar_width / 4).max(18);
-                let travel = (bar_width - moving_width).max(1) as u64;
-                let phase = progress.received / (64 * 1024) % (travel * 2);
-                let moving_x = status_left + phase.min(travel).min(travel * 2 - phase) as i32;
-                ctx.surface.fill_rounded_rect(
-                    PhysicalRect::new(moving_x, bar_y, moving_width as u32, bar_h as u32),
-                    bar_h as f32 / 2.0,
-                    ACCENT,
-                );
-            }
-        }
-    }
-    draw_modern_button_themed(
-        ctx.surface,
-        upd_rc,
-        upd_label,
-        ButtonStyle {
-            variant: ButtonVariant::Primary,
-            hovered: ctx.hovered == Some(ControlId::CheckUpdate),
-            disabled: upd_disabled,
-        },
-        pt,
-        &ctx.palette,
-        ctx.texts,
-    );
-    if !upd_disabled {
+    } else {
+        draw_modern_button_themed(
+            ctx.surface,
+            upd_rc,
+            &upd_label,
+            ButtonStyle {
+                variant: ButtonVariant::Primary,
+                hovered: ctx.hovered == Some(ControlId::CheckUpdate),
+                disabled: false,
+            },
+            pt,
+            &ctx.palette,
+            ctx.texts,
+        );
         ctx.hits.push(HitItem {
             id: ControlId::CheckUpdate,
             rect: upd_rc,
@@ -2213,6 +2217,11 @@ const SEARCH_INDEX: &[SearchEntry] = &[
         tab: SettingsTab::System,
         title: "系统亮度",
         desc: "Luminosity",
+    },
+    SearchEntry {
+        tab: SettingsTab::System,
+        title: "材质样式",
+        desc: "新样式 经典 材质厚度 色调浓度 卡片底色",
     },
     SearchEntry {
         tab: SettingsTab::System,
@@ -2468,11 +2477,6 @@ const SEARCH_INDEX: &[SearchEntry] = &[
         tab: SettingsTab::ConfigMigration,
         title: "恢复全部默认设置",
         desc: "重置默认",
-    },
-    SearchEntry {
-        tab: SettingsTab::About,
-        title: "更新渠道",
-        desc: "GitHub CNB 国内源",
     },
     SearchEntry {
         tab: SettingsTab::About,

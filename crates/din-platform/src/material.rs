@@ -340,6 +340,14 @@ extern "system" {
     fn dkm_last_error() -> i32;
     fn dkm_set_glass_edge_v1(hwnd: usize, edge: *const DkmGlassEdgeV1) -> i32;
     fn dkm_set_glass_tone_v1(hwnd: usize, tone: *const DkmGlassToneV1) -> i32;
+    // 由 native/glass_style_bridge.cpp 导出，参数由 DKMaterial 归一化。
+    fn din_set_glass_style(
+        hwnd: usize,
+        thickness: f32,
+        accent_rgb: u32,
+        accent: f32,
+        fill: f32,
+    ) -> i32;
 }
 
 /// 材质外观参数配置。
@@ -396,15 +404,13 @@ impl GlassParams {
     }
 }
 
-/// 玻璃厚度：在玻璃轮廓内侧叠几层高光描边，让面板看起来有厚度。
+/// 玻璃厚度：沿玻璃轮廓内侧画一圈倒角高光，让面板看起来有厚度；开启玻璃样式时边缘还会折射背景。
 ///
 /// 由桌面亚克力（3）、液态玻璃（6）、持久亚克力（8）画在背后的伴生玻璃里；其他材质不画。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassEdge {
     /// 整条立体边的宽度（0–16 DIP），0 = 不画。
     pub thickness_dip: f32,
-    /// 叠几层描边（1–8），第 3 层起向内逐层变淡。
-    pub layers: u32,
     /// 光从哪边来：0 上、90 右、180 下、270 左，315 = 左上。
     pub light_angle_deg: f32,
     /// 高光强度（0–200%），100 = 标准。
@@ -415,7 +421,6 @@ impl Default for GlassEdge {
     fn default() -> Self {
         Self {
             thickness_dip: 4.0,
-            layers: 4,
             light_angle_deg: 315.0,
             intensity: 100.0,
         }
@@ -428,7 +433,8 @@ impl GlassEdge {
             struct_size: size_of::<DkmGlassEdgeV1>() as u32,
             abi_version: DKM_ABI_VERSION_1,
             thickness_dip: self.thickness_dip.clamp(0.0, 16.0),
-            layers: self.layers.clamp(1, 8),
+            // DKMaterial 1.3 起立体边逐像素绘制，不再使用层数；仍需给出合法值。
+            layers: 2,
             light_angle_deg: self.light_angle_deg.rem_euclid(360.0),
             intensity: self.intensity.clamp(0.0, 200.0),
         }
@@ -491,6 +497,22 @@ impl GlassTone {
             exponent,
         }
     }
+}
+
+/// 玻璃样式（DKMaterial 1.3 预览）：由厚度统一决定模糊、饱和度与明暗，颜色取自背景。
+///
+/// 只有桌面亚克力（3）和持久亚克力（8）会画；设置后这两种材质不再使用 [`GlassParams`] 的
+/// 颜色、模糊、染色、叠层、饱和度、亮度、系统亮度，也不再使用 [`GlassTone`]。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassStyle {
+    /// 0 = 超薄，1/3 = 薄，2/3 = 标准，1 = 厚。
+    pub thickness: f32,
+    /// 强调色 `0x00RRGGBB`。
+    pub accent_rgb: u32,
+    /// 强调色浓度 0..=1，0 = 不着色。
+    pub accent: f32,
+    /// 整块玻璃上叠的卡片底色 0..=1。
+    pub fill: f32,
 }
 
 /// 系统材质能力快照。
@@ -656,6 +678,27 @@ impl MaterialSession {
         }
         let abi = tone.to_abi();
         let hr = unsafe { dkm_set_glass_tone_v1(self.hwnd, &abi) };
+        if hr >= 0 {
+            Ok(())
+        } else {
+            Err(hr)
+        }
+    }
+
+    /// 设置玻璃样式，直到会话解除前一直生效。当前后端不画时返回 `E_NOTIMPL`。
+    pub fn set_glass_style(&self, style: &GlassStyle) -> Result<(), i32> {
+        if self.hwnd == 0 {
+            return Err(-2147024890); // E_HANDLE
+        }
+        let hr = unsafe {
+            din_set_glass_style(
+                self.hwnd,
+                style.thickness,
+                style.accent_rgb,
+                style.accent,
+                style.fill,
+            )
+        };
         if hr >= 0 {
             Ok(())
         } else {
@@ -863,13 +906,12 @@ mod tests {
     fn glass_edge_abi_clamps() {
         let edge = GlassEdge {
             thickness_dip: 40.0,
-            layers: 0,
             light_angle_deg: -45.0,
             intensity: 900.0,
         }
         .to_abi();
         assert_eq!(edge.thickness_dip, 16.0);
-        assert_eq!(edge.layers, 1);
+        assert_eq!(edge.layers, 2);
         assert_eq!(edge.light_angle_deg, 315.0);
         assert_eq!(edge.intensity, 200.0);
     }

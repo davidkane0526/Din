@@ -29,6 +29,8 @@ fn build_and_link_dkmaterial() {
     emit_rerun_for_dir(&dk_dir.join("include/DKMaterial"));
     emit_rerun_for_dir(&dk_dir.join("src"));
     emit_rerun_for_dir(&dk_dir.join("adapters"));
+    let native_dir = manifest_dir.join("native");
+    emit_rerun_for_dir(&native_dir);
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let build_dir = out_dir.join("dkmaterial-build");
@@ -69,6 +71,14 @@ fn build_and_link_dkmaterial() {
         .arg("-DDKMATERIAL_BUILD_TESTS=OFF")
         .arg("-DDKMATERIAL_BUILD_EXAMPLES=OFF")
         .arg("-DDKMATERIAL_INSTALL=OFF")
+        .arg(format!(
+            "-DCMAKE_PROJECT_DKMaterial_INCLUDE={}",
+            native_dir
+                .join("glass_style.cmake")
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ))
         .status()
         .unwrap_or_else(|e| panic!("执行 CMake 配置 DKMaterial 失败 ({}): {e}", cmake.display()));
     assert!(cfg_status.success(), "CMake 配置 DKMaterial 失败");

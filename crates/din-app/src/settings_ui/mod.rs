@@ -67,7 +67,7 @@ use crate::theme::PanelTheme;
 use crate::updater::{
     cached_available_update, check_latest_release, download_and_install,
     set_cached_available_update, sync_cached_from_check_result, DownloadProgress,
-    UpdateCheckResult, UpdateSource, UpdateSourcePref,
+    UpdateCheckResult,
 };
 
 use self::controls::{draw_overlay_layer, OverlaySnapshot, PageCtx};
@@ -79,6 +79,8 @@ const WM_ADMIN_AUTOSTART_DONE: u32 = WM_USER + 62;
 /// 设置页内检查更新导致新版本状态变化时，通知主控制器刷新托盘提示。
 pub const WM_UPDATE_STATE_CHANGED: u32 = WM_USER + 142;
 const TIMER_UPDATE: usize = 103;
+/// 更新进行中的轮询间隔，同时驱动按钮内的进度动画。
+const UPDATE_TICK_MS: u32 = 33;
 const TIMER_ENSURE_VISIBLE: usize = 104;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_SETPASSWORDCHAR: u32 = 0x00CC;
@@ -87,16 +89,45 @@ const TIMER_RESET_CONFIRM: usize = 102;
 const NOTICE_DURATION_MS: u32 = 3500;
 const RESET_CONFIRM_DURATION_MS: u32 = 3500;
 
-pub(super) const UPDATE_SOURCE_OPTIONS: [(&str, &str); 2] =
-    [("github", "GitHub"), ("cnb", "CNB 国内源")];
+/// 更新按钮内的进度动画；位置均为占按钮宽度的比例。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct UpdateAnim {
+    /// 已知总大小时，平滑追赶真实下载进度的填充量。
+    fill: f32,
+    /// 总大小未知（检查中、刚开始下载）时流光的循环位置。
+    phase: f32,
+    determinate: bool,
+}
+
+impl UpdateAnim {
+    const BAND: f32 = 0.7;
+
+    fn tick(&mut self, target: Option<f32>) {
+        self.determinate = target.is_some();
+        match target {
+            Some(t) => self.fill += (t.clamp(0.0, 1.0) - self.fill) * 0.25,
+            None => self.phase = (self.phase + 0.025) % 1.0,
+        }
+    }
+
+    pub(super) fn flowing(&self) -> bool {
+        !self.determinate
+    }
+
+    /// 当前高亮区间的左右端，可能超出 0..1，由绘制端裁切。
+    pub(super) fn span(&self) -> (f32, f32) {
+        if self.determinate {
+            (0.0, self.fill)
+        } else {
+            let start = self.phase * (1.0 + Self::BAND) - Self::BAND;
+            (start, start + Self::BAND)
+        }
+    }
+}
 
 enum UpdateEvent {
     Checked(UpdateCheckResult),
-    AutoInstalling {
-        latest: String,
-        url: String,
-        source: UpdateSource,
-    },
+    AutoInstalling { latest: String, url: String },
     Progress(DownloadProgress),
     Installed(Result<(), String>),
 }
@@ -244,16 +275,36 @@ pub(super) const MATERIAL_EDGE_THICKNESS_OPTIONS: [(u32, &str); 8] = [
     (16, "16 DIP"),
 ];
 
-pub(super) const MATERIAL_EDGE_LAYERS_OPTIONS: [(u32, &str); 8] = [
-    (1, "1 层"),
-    (2, "2 层"),
-    (3, "3 层"),
-    (4, "4 层"),
-    (5, "5 层"),
-    (6, "6 层"),
-    (7, "7 层"),
-    (8, "8 层"),
+pub(super) const MATERIAL_STYLE_OPTIONS: [(bool, &str); 2] = [(false, "经典"), (true, "新样式")];
+
+/// 新样式的厚度：四个名称对应 DKMaterial 的预设档位。
+pub(super) const MATERIAL_STYLE_THICKNESS_OPTIONS: [(u32, &str); 7] = [
+    (0, "超薄"),
+    (17, "17%"),
+    (33, "薄"),
+    (50, "50%"),
+    (67, "标准"),
+    (83, "83%"),
+    (100, "厚"),
 ];
+
+/// 新样式的强调色浓度与卡片底色共用的档位。
+pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, &str); 9] = [
+    (0, "关"),
+    (10, "10%"),
+    (20, "20%"),
+    (30, "30%"),
+    (40, "40%"),
+    (50, "50%"),
+    (60, "60%"),
+    (80, "80%"),
+    (100, "100%"),
+];
+
+/// 新样式只由桌面亚克力和持久亚克力绘制。
+pub(super) fn material_style_supported(kind: &str) -> bool {
+    matches!(kind, "desktop_acrylic" | "persistent_acrylic")
+}
 
 /// 光照方向：滑杆从正上方顺时针转一圈。
 pub(super) const MATERIAL_EDGE_LIGHT_OPTIONS: [(u32, &str); 8] = [
@@ -440,13 +491,15 @@ pub(super) enum DropdownId {
     MaterialCornerRadius(bool),
     MaterialShadow(bool),
     MaterialEdgeThickness(bool),
-    MaterialEdgeLayers(bool),
+    MaterialStyle(bool),
+    MaterialStyleThickness(bool),
+    MaterialStyleAccent(bool),
+    MaterialStyleFill(bool),
     MaterialEdgeLight(bool),
     MaterialEdgeIntensity(bool),
     MaterialGlassTone(bool),
     MaterialBlendPolicy(bool),
     FloatingDockLayout,
-    UpdateSource,
     HistoryLimit,
     SnapMode,
     PinCardStyle,
@@ -643,9 +696,10 @@ struct SettingsState {
     admin_autostart_busy: bool,
     update_checking: bool,
     update_status: Option<(bool, String, Option<String>)>,
-    update_available: Option<(String, UpdateSource)>,
+    update_available: Option<String>,
     update_installing: bool,
     download_progress: Option<DownloadProgress>,
+    update_anim: UpdateAnim,
     update_events: Option<Receiver<UpdateEvent>>,
     /// 侧边栏搜索关键词；非空时内容区显示跨页搜索结果。
     search_query: String,
@@ -685,15 +739,11 @@ pub fn refresh_update_badge() {
         if !st.update_checking && !st.update_installing {
             if st.config.auto_check_update {
                 if let Some(info) = cached {
-                    st.update_available = Some((info.latest.clone(), info.source));
+                    st.update_available = Some(info.latest.clone());
                     if st.update_status.is_none() {
                         st.update_status = Some((
                             true,
-                            format!(
-                                "发现新版本 {}（{}），点击右侧按钮一键更新",
-                                info.latest,
-                                info.source.label()
-                            ),
+                            format!("发现新版本 {}，点击右侧按钮一键更新", info.latest),
                             Some(info.url),
                         ));
                     }
@@ -982,6 +1032,7 @@ fn open_settings_window_inner(
             update_available: None,
             update_installing: false,
             download_progress: None,
+            update_anim: UpdateAnim::default(),
             update_events: None,
             search_query: String::new(),
             search_focused: false,
@@ -1101,15 +1152,11 @@ fn sync_cached_update_into_state(st: &mut SettingsState) {
             st.update_available = None;
             return;
         }
-        st.update_available = Some((info.latest.clone(), info.source));
+        st.update_available = Some(info.latest.clone());
         if st.update_status.is_none() {
             st.update_status = Some((
                 true,
-                format!(
-                    "发现新版本 {}（{}），点击右侧按钮一键更新",
-                    info.latest,
-                    info.source.label()
-                ),
+                format!("发现新版本 {}，点击右侧按钮一键更新", info.latest),
                 Some(info.url),
             ));
         }
@@ -1117,77 +1164,54 @@ fn sync_cached_update_into_state(st: &mut SettingsState) {
 }
 
 /// 一键检查并自动热更新：
-/// - 若已缓存与当前所选源匹配的新版本，直接开始下载校验并重启替换；
+/// - 若已缓存新版本，直接开始下载校验并重启替换；
 /// - 否则先检测最新版本，若发现新版本则在同一后台线程紧接着自动下载并安装，无需二次点击。
 fn start_check_or_install_update(hwnd: HWND, st: &mut SettingsState) {
     if st.update_checking || st.update_installing {
         return;
     }
-    let pref = UpdateSourcePref::from_key(&st.config.update_source);
-    let desired_source = match pref {
-        UpdateSourcePref::Cnb => UpdateSource::Cnb,
-        UpdateSourcePref::GitHub => UpdateSource::GitHub,
-    };
+    st.download_progress = None;
+    st.update_anim = UpdateAnim::default();
+    let (tx, rx) = mpsc::channel();
+    st.update_events = Some(rx);
+    unsafe {
+        let _ = SetTimer(hwnd, TIMER_UPDATE, UPDATE_TICK_MS, None);
+    }
 
-    if let Some((tag, source)) = st.update_available.clone() {
-        if source == desired_source {
-            st.update_installing = true;
-            st.download_progress = None;
-            st.update_status = Some((
-                true,
-                format!("正在通过 {} 下载新版本 {tag}...", source.label()),
-                None,
-            ));
-            let (tx, rx) = mpsc::channel();
-            st.update_events = Some(rx);
-            unsafe {
-                let _ = SetTimer(hwnd, TIMER_UPDATE, 150, None);
-            }
-            std::thread::spawn(move || {
-                let result = download_and_install(&tag, source, &mut |p| {
-                    let _ = tx.send(UpdateEvent::Progress(p));
-                });
-                let _ = tx.send(UpdateEvent::Installed(result));
-            });
-            return;
-        }
+    if let Some(tag) = st.update_available.clone() {
+        st.update_installing = true;
+        st.update_status = Some((true, format!("正在更新至 {tag}"), None));
+        std::thread::spawn(move || install_in_background(&tag, &tx));
+        return;
     }
 
     st.update_checking = true;
     st.update_installing = false;
-    st.update_status = Some((true, "正在检查新版本...".into(), None));
-    st.update_available = None;
-    st.download_progress = None;
-    let (tx, rx) = mpsc::channel();
-    st.update_events = Some(rx);
-    unsafe {
-        let _ = SetTimer(hwnd, TIMER_UPDATE, 150, None);
-    }
+    // 检查状态由按钮自身呈现，清掉上一次的结果文字。
+    st.update_status = None;
     std::thread::spawn(move || {
-        let res = check_latest_release(pref);
+        let res = check_latest_release();
         sync_cached_from_check_result(&res);
         match res {
-            UpdateCheckResult::UpdateAvailable {
-                latest,
-                url,
-                source,
-                ..
-            } => {
+            UpdateCheckResult::UpdateAvailable { latest, url, .. } => {
                 let _ = tx.send(UpdateEvent::AutoInstalling {
                     latest: latest.clone(),
                     url,
-                    source,
                 });
-                let result = download_and_install(&latest, source, &mut |p| {
-                    let _ = tx.send(UpdateEvent::Progress(p));
-                });
-                let _ = tx.send(UpdateEvent::Installed(result));
+                install_in_background(&latest, &tx);
             }
             other => {
                 let _ = tx.send(UpdateEvent::Checked(other));
             }
         }
     });
+}
+
+fn install_in_background(tag: &str, tx: &mpsc::Sender<UpdateEvent>) {
+    let result = download_and_install(tag, &mut |p| {
+        let _ = tx.send(UpdateEvent::Progress(p));
+    });
+    let _ = tx.send(UpdateEvent::Installed(result));
 }
 
 fn set_notice(st: &mut SettingsState, kind: NoticeKind, msg: impl Into<String>, auto_hide: bool) {
@@ -1373,7 +1397,10 @@ pub(super) fn dropdown_option_count(dd_id: DropdownId) -> usize {
         DropdownId::MaterialCornerRadius(_) => MATERIAL_CORNER_RADIUS_OPTIONS.len(),
         DropdownId::MaterialShadow(_) => MATERIAL_SHADOW_OPTIONS.len(),
         DropdownId::MaterialEdgeThickness(_) => MATERIAL_EDGE_THICKNESS_OPTIONS.len(),
-        DropdownId::MaterialEdgeLayers(_) => MATERIAL_EDGE_LAYERS_OPTIONS.len(),
+        DropdownId::MaterialStyleThickness(_) => MATERIAL_STYLE_THICKNESS_OPTIONS.len(),
+        DropdownId::MaterialStyleAccent(_) | DropdownId::MaterialStyleFill(_) => {
+            MATERIAL_STYLE_PERCENT_OPTIONS.len()
+        }
         DropdownId::MaterialEdgeLight(_) => MATERIAL_EDGE_LIGHT_OPTIONS.len(),
         DropdownId::MaterialEdgeIntensity(_) => MATERIAL_EDGE_INTENSITY_OPTIONS.len(),
         DropdownId::MaterialGlassTone(_) => MATERIAL_GLASS_TONE_OPTIONS.len(),
@@ -1451,8 +1478,9 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
                 ai_test_status: st.ai_test_status.as_ref(),
                 update_checking: st.update_checking,
                 update_installing: st.update_installing,
-                update_available: st.update_available.as_ref().map(|(tag, _)| tag.as_str()),
+                update_available: st.update_available.as_deref(),
                 download_progress: st.download_progress,
+                update_anim: st.update_anim,
                 update_status: st.update_status.as_ref(),
                 material_status: &material_status,
                 confirm_reset: st.confirm_reset,
@@ -1584,7 +1612,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         has_update_badge,
         search_query: st.search_query.clone(),
         search_focused: st.search_focused,
-        update_available: st.update_available.as_ref().map(|(tag, _)| tag.clone()),
+        update_available: st.update_available.clone(),
         saved_notice: st.saved_notice.clone(),
         scrollbar_track: st.scrollbar_track,
         scrollbar_thumb: st.scrollbar_thumb,
@@ -2644,24 +2672,18 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                             st.update_checking = false;
                             st.update_available = None;
                             st.update_status = Some(match res {
-                                UpdateCheckResult::UpToDate { current, source } => (
-                                    true,
-                                    format!("✓ 当前已是最新版本 (v{current} · {})", source.label()),
-                                    None,
-                                ),
+                                UpdateCheckResult::UpToDate { current } => {
+                                    (true, format!("✓ 当前已是最新版本 (v{current})"), None)
+                                }
                                 UpdateCheckResult::UpdateAvailable {
                                     current,
                                     latest,
                                     url,
-                                    source,
                                 } => {
-                                    st.update_available = Some((latest.clone(), source));
+                                    st.update_available = Some(latest.clone());
                                     (
                                         true,
-                                        format!(
-                                            "发现新版本 {latest}（当前 v{current} · {}）",
-                                            source.label()
-                                        ),
+                                        format!("发现新版本 {latest}（当前 v{current}）"),
                                         Some(url),
                                     )
                                 }
@@ -2673,47 +2695,16 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                                 UpdateCheckResult::Failed(err) => (false, format!("✗ {err}"), None),
                             });
                         }
-                        UpdateEvent::AutoInstalling {
-                            latest,
-                            url,
-                            source,
-                        } => {
+                        UpdateEvent::AutoInstalling { latest, url } => {
                             state_changed = true;
                             st.update_checking = false;
                             st.update_installing = true;
                             st.download_progress = None;
-                            st.update_available = Some((latest.clone(), source));
-                            st.update_status = Some((
-                                true,
-                                format!(
-                                    "发现新版本 {latest}（{}），正在自动下载更新...",
-                                    source.label()
-                                ),
-                                Some(url),
-                            ));
+                            st.update_status =
+                                Some((true, format!("正在更新至 {latest}"), Some(url)));
+                            st.update_available = Some(latest);
                         }
-                        UpdateEvent::Progress(p) => {
-                            st.download_progress = Some(p);
-                            let tag_prefix = st
-                                .update_available
-                                .as_ref()
-                                .map(|(tag, _)| format!("正在更新至 {tag}："))
-                                .unwrap_or_else(|| "正在下载并校验：".to_string());
-                            let message = match p.total {
-                                Some(total) => format!(
-                                    "{tag_prefix}{}%",
-                                    (p.received.saturating_mul(100) / total.max(1)).min(100)
-                                ),
-                                None => {
-                                    format!("{tag_prefix}{} MB", p.received / (1024 * 1024))
-                                }
-                            };
-                            st.update_status = Some((
-                                true,
-                                message,
-                                st.update_status.as_ref().and_then(|s| s.2.clone()),
-                            ));
-                        }
+                        UpdateEvent::Progress(p) => st.download_progress = Some(p),
                         UpdateEvent::Installed(Ok(())) => {
                             installed = true;
                             finished = true;
@@ -2725,6 +2716,8 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                     }
                 }
             }
+            st.update_anim
+                .tick(st.download_progress.and_then(|p| p.fraction()));
             if finished {
                 st.update_checking = false;
                 st.update_installing = false;
@@ -2848,9 +2841,30 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
                 persist_config(st, material_toast(dark), false);
             }
         }
-        DropdownId::MaterialEdgeLayers(dark) => {
-            if let Some(&(v, _)) = MATERIAL_EDGE_LAYERS_OPTIONS.get(idx) {
-                st.config.set_material_edge_layers(dark, v);
+        DropdownId::MaterialStyle(dark) => {
+            if let Some(&(v, _)) = MATERIAL_STYLE_OPTIONS.get(idx) {
+                st.config.set_material_style_new(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialStyleThickness(dark) => {
+            if let Some(&(v, _)) = MATERIAL_STYLE_THICKNESS_OPTIONS.get(idx) {
+                st.config.set_material_style_thickness(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialStyleAccent(dark) => {
+            if let Some(&(v, _)) = MATERIAL_STYLE_PERCENT_OPTIONS.get(idx) {
+                st.config.set_material_style_accent(dark, v);
+                sync_settings_material(st);
+                persist_config(st, material_toast(dark), false);
+            }
+        }
+        DropdownId::MaterialStyleFill(dark) => {
+            if let Some(&(v, _)) = MATERIAL_STYLE_PERCENT_OPTIONS.get(idx) {
+                st.config.set_material_style_fill(dark, v);
                 sync_settings_material(st);
                 persist_config(st, material_toast(dark), false);
             }
@@ -2984,17 +2998,6 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
                 st.config.ai_ocr_protocol = k.to_string();
                 st.ai_test_status = None;
                 persist_config(st, "接口协议已保存", false);
-            }
-        }
-        DropdownId::UpdateSource => {
-            if st.update_checking || st.update_installing {
-                return;
-            }
-            if let Some(&(key, _)) = UPDATE_SOURCE_OPTIONS.get(idx) {
-                st.config.update_source = key.to_string();
-                st.update_available = None;
-                st.update_status = None;
-                persist_config(st, "更新源已保存", false);
             }
         }
     }
@@ -3360,6 +3363,29 @@ pub fn debug_open_dropdown(nth: usize) {
     }
 }
 
+/// 界面快照脚本用：在「关于」页展示更新进行中的按钮；`percent` 为 `None` 时展示检查中。
+pub fn debug_show_update(percent: Option<u64>) {
+    SETTINGS_WIN.with(|s| {
+        if let Ok(mut guard) = s.try_borrow_mut() {
+            if let Some(st) = guard.as_mut() {
+                st.update_checking = percent.is_none();
+                st.update_installing = percent.is_some();
+                st.update_status = percent.map(|_| (true, "正在更新至 v9.9.9".into(), None));
+                st.download_progress = percent.map(|received| DownloadProgress {
+                    received,
+                    total: Some(100),
+                });
+                st.update_anim = UpdateAnim {
+                    fill: percent.unwrap_or(0) as f32 / 100.0,
+                    phase: 0.5,
+                    determinate: percent.is_some(),
+                };
+            }
+        }
+    });
+    debug_select_tab(SettingsTab::ALL.len() - 1, 0);
+}
+
 /// 界面快照脚本用：标签页数量。
 pub fn debug_tab_count() -> usize {
     SettingsTab::ALL.len()
@@ -3378,6 +3404,48 @@ pub fn debug_close() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_anim_fills_toward_progress_and_loops_when_unknown() {
+        let mut a = UpdateAnim::default();
+        let mut last = 0.0;
+        for _ in 0..60 {
+            a.tick(Some(0.6));
+            let (start, end) = a.span();
+            assert_eq!(start, 0.0);
+            assert!(end >= last && end <= 0.6);
+            last = end;
+        }
+        assert!(last > 0.599);
+
+        let mut b = UpdateAnim::default();
+        let starts: Vec<f32> = (0..100)
+            .map(|_| {
+                b.tick(None);
+                let (start, end) = b.span();
+                assert!(start < 1.0 && end > 0.0 && end > start);
+                start
+            })
+            .collect();
+        assert!(starts.windows(2).any(|w| w[1] < w[0]), "流光应循环");
+    }
+
+    #[test]
+    fn style_defaults_sit_on_slider_stops() {
+        let cfg = AppConfig::default();
+        for dark in [false, true] {
+            let set = cfg.material_set(dark);
+            assert!(!set.style_new, "默认保持经典样式");
+            let has = |opts: &[(u32, &str)], v| opts.iter().any(|(o, _)| *o == v);
+            assert!(has(&MATERIAL_STYLE_THICKNESS_OPTIONS, set.style_thickness));
+            assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_accent));
+            assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_fill));
+        }
+        assert!(material_style_supported(
+            crate::config::AppConfig::default().material_set(false).kind
+        ));
+        assert!(!material_style_supported("mica"));
+    }
 
     #[test]
     fn slider_snaps_to_nearest_option() {

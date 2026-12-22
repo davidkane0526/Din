@@ -43,6 +43,7 @@ enum Step {
     ScreenGrab(&'static str),
     SettingsTab(usize, i32),
     SettingsDropdown(usize),
+    SettingsUpdate(Option<u64>),
     CloseSettings,
     TrayMenu,
     Toast,
@@ -81,6 +82,8 @@ fn steps() -> Vec<Step> {
             v.push(Step::SettingsTab(tab, 0));
             v.push(Step::SettingsTab(tab, 640));
         }
+        v.push(Step::SettingsUpdate(None));
+        v.push(Step::SettingsUpdate(Some(43)));
         v.push(Step::SettingsTab(0, 0));
         v.push(Step::SettingsDropdown(1));
         v.push(Step::SettingsDropdown(2));
@@ -220,6 +223,15 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             set_scene(&format!("{t}_settings_dropdown{n}"));
             crate::settings_ui::debug_select_tab(0, 0);
             crate::settings_ui::debug_open_dropdown(n);
+        }
+        Step::SettingsUpdate(percent) => {
+            let state = if percent.is_some() {
+                "download"
+            } else {
+                "check"
+            };
+            set_scene(&format!("{t}_settings_update_{state}"));
+            crate::settings_ui::debug_show_update(percent);
         }
         Step::CloseSettings => {
             set_scene("");
