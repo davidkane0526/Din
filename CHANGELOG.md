@@ -1,5 +1,17 @@
 # 更新日志
 
+## [v0.6.26] - 2026-12-22 — 剪贴板标明来自 Din
+
+### 🐛 问题修复
+- **剪贴板来源**：Din 复制的截图、贴图、颜色和文字现在会向 Windows 标明来自 Din，Daste 等剪贴板管理器不再显示“来源未知”。之前已经保存的条目不会改变。
+- **跨设备同步**：Daste 不同步来源不明的内容。更新后，如果在 Daste 里开了同步，Din 复制的内容也会一起同步。
+
+### 📦 下载与校验
+- GitHub Releases：`https://github.com/davidkane0526/Din/releases/tag/v0.6.26`
+- 产物清单：
+  - `Din-Setup-v0.6.26-x64.exe` / `Din-Setup-v0.6.26-x64.exe.sha256`（Windows x64 安装版及校验文件）
+  - `din.exe` / `din.exe.sha256`（Windows x64 单文件便携版及校验文件）
+
 ## [v0.6.25] - 2026-12-22 — 标题栏全部自绘
 
 ### ✨ 新增功能

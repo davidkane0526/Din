@@ -13,7 +13,8 @@ pub mod tray;
 pub mod window;
 
 pub use clipboard::{
-    read_clipboard_content, write_image_to_clipboard, write_text_to_clipboard, ClipboardContent,
+    read_clipboard_content, set_clipboard_owner, write_image_to_clipboard, write_text_to_clipboard,
+    ClipboardContent,
 };
 pub use dpi::enable_per_monitor_v2;
 pub use elevation::{

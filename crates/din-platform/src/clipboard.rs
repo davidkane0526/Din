@@ -1,5 +1,6 @@
 use std::mem::size_of;
 use std::ptr::copy_nonoverlapping;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use din_core::{CapturedFrame, PhysicalRect};
 use windows::core::w;
@@ -28,12 +29,28 @@ pub enum ClipboardContent {
     Text(String),
 }
 
+/// 写剪贴板时登记的所有者窗口（0 表示还没设置）。
+static CLIPBOARD_OWNER: AtomicIsize = AtomicIsize::new(0);
+
+/// 设置剪贴板所有者窗口，剪贴板管理器靠它认出内容来自 Din。
+///
+/// 用空窗口打开剪贴板时，`EmptyClipboard` 会把所有者清空，别的程序只能显示「来源未知」。
+/// 窗口要活到进程退出，并由一直在跑消息循环的线程创建：别的程序清空剪贴板时，
+/// 系统会同步给它发 `WM_DESTROYCLIPBOARD`。
+pub fn set_clipboard_owner(hwnd: HWND) {
+    CLIPBOARD_OWNER.store(hwnd.0 as isize, Ordering::Relaxed);
+}
+
+fn clipboard_owner() -> HWND {
+    HWND(CLIPBOARD_OWNER.load(Ordering::Relaxed) as *mut _)
+}
+
 struct ClipboardGuard;
 
 impl ClipboardGuard {
     fn open() -> Result<Self, PlatformError> {
         unsafe {
-            OpenClipboard(HWND::default())
+            OpenClipboard(clipboard_owner())
                 .map_err(|e| PlatformError::Clipboard(format!("OpenClipboard: {e}")))?;
         }
         Ok(Self)
@@ -270,4 +287,45 @@ fn build_dibv5_bytes(frame: &CapturedFrame) -> Vec<u8> {
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::DataExchange::GetClipboardOwner;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+    };
+
+    #[test]
+    fn written_content_names_din_as_the_owner() {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("Din clipboard owner test"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        set_clipboard_owner(hwnd);
+
+        let frame = CapturedFrame::new(PhysicalRect::new(0, 0, 2, 2), vec![200; 16]).unwrap();
+        write_image_to_clipboard(&frame).unwrap();
+        assert_eq!(unsafe { GetClipboardOwner() }.unwrap(), hwnd);
+
+        write_text_to_clipboard("din").unwrap();
+        assert_eq!(unsafe { GetClipboardOwner() }.unwrap(), hwnd);
+
+        set_clipboard_owner(HWND::default());
+        unsafe { DestroyWindow(hwnd).unwrap() };
+    }
 }
