@@ -7,8 +7,7 @@ use std::sync::{Arc, Mutex, Once};
 
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect};
 use din_platform::{
-    collect_window_elements, read_clipboard_content, write_text_to_clipboard, ClipboardContent,
-    SnapWindow,
+    read_clipboard_content, write_text_to_clipboard, ClipboardContent, SnapTracker, SnapWindow,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -135,8 +134,9 @@ struct SharedState {
     force_full_blit: Vec<bool>,
     render_epoch: u64,
     outcome: Option<CaptureOutcome>,
-    snap_cancel: Arc<AtomicBool>,
-    pending_elements: Arc<Mutex<Option<Vec<Vec<PhysicalRect>>>>>,
+    /// 二维码后台任务的取消标志。
+    qr_cancel: Arc<AtomicBool>,
+    snap_tracker: SnapTracker,
     qr_epoch: u64,
     pending_qr: PendingQrResult,
 }
@@ -274,7 +274,7 @@ impl SharedState {
         };
         let epoch = self.qr_epoch;
         let pending = Arc::clone(&self.pending_qr);
-        let cancel = Arc::clone(&self.snap_cancel);
+        let cancel = Arc::clone(&self.qr_cancel);
         let notify_raw = self.windows[0].0 as isize;
         std::thread::spawn(move || {
             let results = din_ocr::decode_qr_bgra(&cropped.bgra, cropped.width(), cropped.height());
@@ -293,6 +293,15 @@ impl SharedState {
                 );
             }
         });
+    }
+}
+
+impl SharedState {
+    /// 请求后台查询光标下的元素，结果经 `WM_SNAP_READY` 回传。
+    fn query_snap(&self) {
+        if let Some((hwnd, bounds)) = self.session.snap_query_target() {
+            self.snap_tracker.query(hwnd, bounds, self.session.cursor);
+        }
     }
 }
 
@@ -318,7 +327,7 @@ impl OverlayInner {
     fn destroy_windows(&mut self) {
         self.shared
             .borrow()
-            .snap_cancel
+            .qr_cancel
             .store(true, Ordering::Relaxed);
         if let Some(mut panels) = self.shared.borrow_mut().panels.take() {
             panels.destroy_all();
@@ -358,6 +367,7 @@ impl ActiveOverlay {
         monitors: Vec<MonitorInfo>,
         snapshot: CapturedFrame,
         snap_windows: Vec<SnapWindow>,
+        snap_tracker: SnapTracker,
         options: OverlayOptions,
     ) -> Result<Self, windows::core::Error> {
         register_overlay_class();
@@ -366,11 +376,6 @@ impl ActiveOverlay {
         unsafe {
             let _ = GetCursorPos(&mut cursor);
         }
-
-        let uia_targets: Vec<(isize, PhysicalRect)> =
-            snap_windows.iter().map(|w| (w.hwnd, w.bounds)).collect();
-        let snap_cancel = Arc::new(AtomicBool::new(false));
-        let pending_elements = Arc::new(Mutex::new(None));
 
         let mut session = CaptureSession::new(
             snapshot,
@@ -385,6 +390,9 @@ impl ActiveOverlay {
         );
         session.quick_copy_mode = options.quick_copy_mode;
         session.apply_annotation_prefs(&options.annotation_prefs);
+        // 首帧渲染前合入已就绪的结果，光标下的元素一出现就是正确的高亮。
+        snap_tracker.wait_initial();
+        session.apply_snap_updates(snap_tracker.drain());
         if let Some(sel) = options.initial_selection {
             session.selection = Some(sel);
             session.hovered_snap = None;
@@ -407,8 +415,8 @@ impl ActiveOverlay {
             force_full_blit: vec![false; monitors.len()],
             render_epoch: 0,
             outcome: None,
-            snap_cancel: Arc::clone(&snap_cancel),
-            pending_elements: Arc::clone(&pending_elements),
+            qr_cancel: Arc::new(AtomicBool::new(false)),
+            snap_tracker,
             qr_epoch: 0,
             pending_qr: Arc::new(Mutex::new(None)),
         }));
@@ -517,27 +525,10 @@ impl ActiveOverlay {
                 state.panels = Some(panels);
             }
 
-            // 后台异步扫描可见窗口的 UIA 控件树，完成后通知主线程刷新最小单元吸附。
-            let notify_raw = focus_hwnd.0 as isize;
-            if !uia_targets.is_empty() {
-                std::thread::spawn(move || {
-                    let elements = collect_window_elements(&uia_targets, &snap_cancel);
-                    if snap_cancel.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    if let Ok(mut guard) = pending_elements.lock() {
-                        *guard = Some(elements);
-                    }
-                    unsafe {
-                        let _ = PostMessageW(
-                            HWND(notify_raw as *mut _),
-                            WM_SNAP_READY,
-                            WPARAM(0),
-                            LPARAM(0),
-                        );
-                    }
-                });
-            }
+            shared
+                .borrow()
+                .snap_tracker
+                .set_notify(focus_hwnd, WM_SNAP_READY);
         }
 
         if shared.borrow().session.selection.is_some() && shared.borrow().pin_viewport.is_none() {
@@ -640,13 +631,8 @@ unsafe extern "system" fn overlay_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_SNAP_READY => {
             let mut state = ctx.shared.borrow_mut();
-            let elements = state
-                .pending_elements
-                .lock()
-                .ok()
-                .and_then(|mut g| g.take());
-            if let Some(elements) = elements {
-                state.session.attach_snap_elements(elements);
+            let updates = state.snap_tracker.drain();
+            if state.session.apply_snap_updates(updates) {
                 state.invalidate_all();
             }
             LRESULT(0)
@@ -908,6 +894,7 @@ unsafe extern "system" fn overlay_wnd_proc(
             }
             shared.session.shift_down = shift_down;
             shared.session.on_mouse_move(pt);
+            shared.query_snap();
             shared.invalidate_all();
             LRESULT(0)
         }
@@ -1443,6 +1430,7 @@ fn handle_key_down(ctx: &WindowCtx, vk: u16) {
         }
         x if x == VK_TAB.0 && !ctrl_down => {
             if shared.session.toggle_snap_mode() {
+                shared.query_snap();
                 shared.invalidate_all();
             }
         }
@@ -1590,8 +1578,8 @@ mod tests {
             force_full_blit: Vec::new(),
             render_epoch: 0,
             outcome: None,
-            snap_cancel: Arc::new(AtomicBool::new(false)),
-            pending_elements: Arc::new(Mutex::new(None)),
+            qr_cancel: Arc::new(AtomicBool::new(false)),
+            snap_tracker: SnapTracker::start(&[], PhysicalPoint::default()),
             qr_epoch: 0,
             pending_qr: Arc::new(Mutex::new(None)),
             panels: None,

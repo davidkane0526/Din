@@ -40,23 +40,23 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use din_capture::capture_desktop;
-use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_core::{virtual_bounds, CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{
     enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, has_elevated_handoff_arg,
     is_capture_hotkey_id, is_elevated, relaunch_as_admin, save_png_with_dialog,
     should_request_admin_on_startup, write_image_to_clipboard, write_text_to_clipboard,
-    HotKeyRegistration, PlatformError, SingleInstance, TrayIcon, TrayMenuState, CMD_CAPTURE,
-    CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD,
-    CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN, CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS,
-    CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID,
-    HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
+    HotKeyRegistration, PlatformError, SingleInstance, SnapTracker, TrayIcon, TrayMenuState,
+    CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY, CMD_IGNORE_UPDATE,
+    CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN, CMD_RESTORE_PIN,
+    CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID,
+    HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
 };
 use tracing::{error, info, warn};
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
     GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
     SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA, MSG, WM_COMMAND, WM_HOTKEY,
     WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_USER, WNDCLASSW,
@@ -379,6 +379,18 @@ impl AppController {
         };
 
         // 在创建 Overlay 之前先采集可见窗口轮廓并冻结桌面帧，防止抢占焦点导致悬浮弹窗消失。
+        // 元素采集与截屏并行，利用截屏耗时取得光标下的元素，不额外拖慢首帧。
+        let t_win = Instant::now();
+        let snap_windows = virtual_bounds(&monitors)
+            .map(enumerate_visible_windows)
+            .unwrap_or_default();
+        let mut cursor = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut cursor);
+        }
+        let snap_tracker =
+            SnapTracker::start(&snap_windows, PhysicalPoint::new(cursor.x, cursor.y));
+        let windows_ms = t_win.elapsed().as_millis();
         let t_cap = Instant::now();
         let snapshot = match capture_desktop(&monitors) {
             Ok(frame) => frame,
@@ -388,16 +400,14 @@ impl AppController {
             }
         };
         let capture_ms = t_cap.elapsed().as_millis();
-        let t_win = Instant::now();
-        let snap_rects = enumerate_visible_windows(snapshot.bounds);
-        let windows_ms = t_win.elapsed().as_millis();
         let t_ov = Instant::now();
 
         match ActiveOverlay::start(
             self.hwnd,
             monitors,
             snapshot,
-            snap_rects,
+            snap_windows,
+            snap_tracker,
             OverlayOptions {
                 show_shortcut_guide: self.config.show_shortcut_guide,
                 default_window_snap: self.config.default_window_snap,
@@ -466,6 +476,7 @@ impl AppController {
             monitors,
             snapshot,
             Vec::new(),
+            SnapTracker::start(&[], PhysicalPoint::default()),
             OverlayOptions {
                 show_shortcut_guide: false,
                 default_window_snap: true,

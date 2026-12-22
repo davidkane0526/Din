@@ -1,38 +1,38 @@
-use std::collections::VecDeque;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use din_core::PhysicalRect;
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows::core::w;
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetLayeredWindowAttributes, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    EnumWindows, FindWindowExW, GetAncestor, GetClassNameW, GetLayeredWindowAttributes,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    WindowFromPoint, GA_ROOT, GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
-const MAX_UIA_WINDOWS: usize = 8;
-const MAX_ELEMENTS_PER_WINDOW: usize = 800;
-const MAX_TOTAL_ELEMENTS: usize = 2000;
-const MAX_UIA_DEPTH: u8 = 16;
-const MAX_UIA_BUDGET: Duration = Duration::from_millis(550);
+/// 窗口内单个可吸附元素；父节点下标总小于自身下标（广度优先写入）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapElement {
+    pub rect: PhysicalRect,
+    /// 在所属 `SnapWindow::elements` 中的父节点下标；`None` 表示直接挂在顶层窗口下。
+    pub parent: Option<usize>,
+}
 
-/// 按 Z 轴顺序保存的顶层窗口及其内部 UI 控件区域集合。
+/// 按 Z 轴顺序保存的顶层窗口及其内部 UI 元素树。
 #[derive(Debug, Clone)]
 pub struct SnapWindow {
     pub hwnd: isize,
     pub bounds: PhysicalRect,
-    pub elements: Vec<PhysicalRect>,
+    pub elements: Vec<SnapElement>,
+    /// 失去焦点就会消失的菜单 / 下拉列表，必须在蒙层抢占前台之前采完内部元素。
+    pub is_popup: bool,
 }
 
 struct EnumState {
@@ -56,7 +56,47 @@ pub fn enumerate_visible_windows(virtual_bounds: PhysicalRect) -> Vec<SnapWindow
         );
     }
 
-    state.windows
+    let mut windows = shell_panels(&state);
+    windows.append(&mut state.windows);
+    windows
+}
+
+/// 补齐 `EnumWindows` 不返回的系统面板：开始菜单、通知中心等位于更高的窗口带，
+/// 打开时连任务栏也会一并移入该带，只能按类名查找。
+fn shell_panels(listed: &EnumState) -> Vec<SnapWindow> {
+    let mut found = EnumState {
+        current_pid: listed.current_pid,
+        bounds: listed.bounds,
+        windows: Vec::new(),
+    };
+    for class in [w!("Windows.UI.Core.CoreWindow"), w!("Shell_TrayWnd")] {
+        let mut prev = HWND::default();
+        while let Ok(hwnd) = unsafe { FindWindowExW(None, prev, class, None) } {
+            if hwnd.0.is_null() {
+                break;
+            }
+            prev = hwnd;
+            if !listed.windows.iter().any(|w| w.hwnd == hwnd.0 as isize) {
+                let _ = unsafe {
+                    enum_window_proc(hwnd, LPARAM(&mut found as *mut EnumState as isize))
+                };
+            }
+        }
+    }
+    // 按类名查找拿不到可靠的前后顺序，且搜索面板会以透明窗口叠在开始菜单上，
+    // 因此只保留中心点确实由自己接收鼠标的面板。
+    found.windows.retain(|w| {
+        let center = POINT {
+            x: w.bounds.x + w.bounds.width as i32 / 2,
+            y: w.bounds.y + w.bounds.height as i32 / 2,
+        };
+        let hit = unsafe { GetAncestor(WindowFromPoint(center), GA_ROOT) };
+        hit.0 as isize == w.hwnd
+    });
+    for w in &mut found.windows {
+        w.is_popup = true;
+    }
+    found.windows
 }
 
 unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -73,7 +113,7 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     }
 
     let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
-    if (ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0)) != 0 {
+    if (ex_style & WS_EX_TRANSPARENT.0) != 0 {
         return BOOL(1);
     }
 
@@ -107,15 +147,10 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 
     // 跳过桌面背景容器，避免空桌面区域误吸附。
     let mut class_buf = [0u16; 64];
-    let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) } as usize;
-    if class_len > 0 {
-        let class_name = String::from_utf16_lossy(&class_buf[..class_len]);
-        if matches!(
-            class_name.as_str(),
-            "Progman" | "WorkerW" | "Windows.UI.Core.CoreWindow"
-        ) {
-            return BOOL(1);
-        }
+    let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) }.max(0) as usize;
+    let class_name = String::from_utf16_lossy(&class_buf[..class_len]);
+    if matches!(class_name.as_str(), "Progman" | "WorkerW") {
+        return BOOL(1);
     }
 
     // 优先使用 DWM 扩展边框以剔除 Win10/11 的隐形阴影外框。
@@ -133,6 +168,14 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         return BOOL(1);
     }
 
+    // 菜单、任务栏、浮动面板都是工具窗口，开始菜单等系统面板是 CoreWindow，均应可吸附；
+    // 但同类窗口里也有铺满整屏的隐形覆盖层，会挡住下方所有真实窗口，只按尺寸剔除这一种。
+    let shell_like =
+        (ex_style & WS_EX_TOOLWINDOW.0) != 0 || class_name == "Windows.UI.Core.CoreWindow";
+    if shell_like && covers_monitor(hwnd, &rect) {
+        return BOOL(1);
+    }
+
     let left = rect.left.max(state.bounds.x);
     let top = rect.top.max(state.bounds.y);
     let right = rect.right.min(state.bounds.right());
@@ -145,129 +188,32 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
             hwnd: hwnd.0 as isize,
             bounds: PhysicalRect::new(left, top, width as u32, height as u32),
             elements: Vec::new(),
+            is_popup: is_transient_popup(&class_name, ex_style),
         });
     }
 
     BOOL(1)
 }
 
-struct ComGuard(bool);
-
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() };
-        }
-    }
+/// 判断窗口是否铺满其所在显示器。
+fn covers_monitor(hwnd: HWND, rect: &RECT) -> bool {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let ok = unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool();
+    let m = info.rcMonitor;
+    ok && rect.left <= m.left
+        && rect.top <= m.top
+        && rect.right >= m.right
+        && rect.bottom >= m.bottom
 }
 
-/// 在后台线程中通过 Windows UI Automation 以 BFS 采集各顶层窗口内的可见子控件区域。
-pub fn collect_window_elements(
-    targets: &[(isize, PhysicalRect)],
-    cancel: &AtomicBool,
-) -> Vec<Vec<PhysicalRect>> {
-    let mut results = vec![Vec::new(); targets.len()];
-    if targets.is_empty() || cancel.load(Ordering::Relaxed) {
-        return results;
-    }
-
-    let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    let _guard = ComGuard(com_ok);
-
-    let Ok(automation): Result<IUIAutomation, _> =
-        (unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) })
-    else {
-        return results;
-    };
-    let Ok(walker) = (unsafe { automation.ControlViewWalker() }) else {
-        return results;
-    };
-
-    let deadline = Instant::now() + MAX_UIA_BUDGET;
-    let mut total_collected = 0usize;
-
-    for (idx, &(hwnd_raw, win_bounds)) in targets.iter().take(MAX_UIA_WINDOWS).enumerate() {
-        if cancel.load(Ordering::Relaxed)
-            || Instant::now() >= deadline
-            || total_collected >= MAX_TOTAL_ELEMENTS
-        {
-            break;
-        }
-
-        let Ok(root) = (unsafe { automation.ElementFromHandle(HWND(hwnd_raw as *mut _)) }) else {
-            continue;
-        };
-
-        let remaining = MAX_TOTAL_ELEMENTS - total_collected;
-        let budget = remaining.min(MAX_ELEMENTS_PER_WINDOW);
-        let rects = collect_bfs(&walker, root, win_bounds, budget, deadline, cancel);
-        total_collected += rects.len();
-        results[idx] = rects;
-    }
-
-    results
-}
-
-fn collect_bfs(
-    walker: &IUIAutomationTreeWalker,
-    root: IUIAutomationElement,
-    win_bounds: PhysicalRect,
-    budget: usize,
-    deadline: Instant,
-    cancel: &AtomicBool,
-) -> Vec<PhysicalRect> {
-    let mut out = Vec::with_capacity(64);
-    let mut queue: VecDeque<(IUIAutomationElement, PhysicalRect, u8)> = VecDeque::with_capacity(64);
-    queue.push_back((root, win_bounds, 0));
-
-    while let Some((node, parent_rect, depth)) = queue.pop_front() {
-        if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline || out.len() >= budget {
-            break;
-        }
-        if depth >= MAX_UIA_DEPTH {
-            continue;
-        }
-
-        let mut child_opt = unsafe { walker.GetFirstChildElement(&node) }.ok();
-        while let Some(child) = child_opt {
-            if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline || out.len() >= budget {
-                break;
-            }
-
-            let next = unsafe { walker.GetNextSiblingElement(&child) }.ok();
-
-            let offscreen = unsafe { child.CurrentIsOffscreen() }
-                .map(|b| b.as_bool())
-                .unwrap_or(false);
-            if !offscreen {
-                let mut child_rect = parent_rect;
-                let mut should_descend = true;
-                if let Ok(r) = unsafe { child.CurrentBoundingRectangle() } {
-                    let left = r.left.max(win_bounds.x);
-                    let top = r.top.max(win_bounds.y);
-                    let right = r.right.min(win_bounds.right());
-                    let bottom = r.bottom.min(win_bounds.bottom());
-                    let w = right - left;
-                    let h = bottom - top;
-
-                    if w >= 12 && h >= 12 {
-                        let rect = PhysicalRect::new(left, top, w as u32, h as u32);
-                        child_rect = rect;
-                        // 跳过与顶层窗口或父容器完全重合的包装节点，避免 Electron 深层 DOM 消耗预算。
-                        if rect != win_bounds && rect != parent_rect {
-                            out.push(rect);
-                        }
-                        should_descend = w >= 32 && h >= 32;
-                    }
-                }
-                if should_descend {
-                    queue.push_back((child, child_rect, depth + 1));
-                }
-            }
-
-            child_opt = next;
-        }
-    }
-
-    out
+/// 识别失焦即销毁的弹出窗口：系统菜单、下拉列表、WinUI 弹层，以及 Chromium 自绘菜单。
+fn is_transient_popup(class_name: &str, ex_style: u32) -> bool {
+    matches!(
+        class_name,
+        "#32768" | "ComboLBox" | "Xaml_WindowedPopupClass"
+    ) || (class_name.starts_with("Chrome_WidgetWin_") && (ex_style & WS_EX_TOOLWINDOW.0) != 0)
 }

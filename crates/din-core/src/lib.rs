@@ -2,11 +2,13 @@ pub mod color;
 pub mod error;
 pub mod frame;
 pub mod geometry;
+pub mod order;
 
 pub use color::Rgba;
 pub use error::CoreError;
 pub use frame::CapturedFrame;
 pub use geometry::{virtual_bounds, MonitorInfo, PhysicalPoint, PhysicalRect};
+pub use order::insert_by_key;
 
 #[cfg(test)]
 mod tests {

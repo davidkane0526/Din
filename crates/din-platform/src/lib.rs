@@ -8,6 +8,7 @@ pub mod material;
 pub mod memory;
 pub mod monitor;
 pub mod save;
+pub mod snap;
 pub mod tray;
 pub mod window;
 
@@ -40,10 +41,11 @@ pub use save::{
     local_datetime_stamp, pick_file_dialog, pick_folder_dialog, save_file_dialog,
     save_png_with_dialog,
 };
+pub use snap::{SnapTracker, SnapUpdate};
 pub use tray::{
     TrayIcon, TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY,
     CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,
     CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
     WM_TRAY_ICON,
 };
-pub use window::{collect_window_elements, enumerate_visible_windows, SnapWindow};
+pub use window::{enumerate_visible_windows, SnapElement, SnapWindow};
