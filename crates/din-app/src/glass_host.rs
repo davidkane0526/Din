@@ -16,6 +16,14 @@
 //! `WM_PRINT` 截取到面板位图里，光标按系统闪烁频率补画。
 //!
 //! 面板只需要额外响应 `WM_PRINTCLIENT`：把平时 `WM_PAINT` 画的内容画进给定 DC。
+//!
+//! # 标准窗口模式（Mica / Aero / 关闭材质）
+//!
+//! 这些模式的材质由 DWM 直接画在窗口自身上（或没有材质），窗口必须保持非分层，否则背景、
+//! 阴影和圆角都会丢失。此时标题栏同样自绘：`WM_NCCALCSIZE` 去掉系统标题栏、保留左右下的
+//! 系统缩放边框，客户区因此多出顶部一条标题栏高度。为了不改面板代码，子类过程把鼠标坐标和
+//! `WM_SIZE` 换算回"标题栏以下"的内容坐标；面板自己摆放子控件、局部重绘时用
+//! [`move_child`] / [`invalidate_content_rect`]。
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -30,33 +38,40 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_NCRENDERING_POLICY, DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
-    EndPaint, GetDIBits, GetMonitorInfoW, GetObjectW, GetTextMetricsW, InvalidateRect,
-    MonitorFromWindow, RedrawWindow, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HFONT, HGDIOBJ,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME,
-    RDW_INVALIDATE, TEXTMETRICW,
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC,
+    DeleteObject, EndPaint, GetDIBits, GetMonitorInfoW, GetObjectW, GetTextMetricsW,
+    InvalidateRect, MonitorFromWindow, RedrawWindow, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER,
+    BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC,
+    HFONT, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
+    RDW_FRAME, RDW_INVALIDATE, SRCCOPY, TEXTMETRICW,
 };
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
 };
-use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, RemoveWindowSubclass, SHAppBarMessage, SetWindowSubclass, ABE_BOTTOM,
+    ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetCaretBlinkTime, GetCaretPos, GetClientRect, GetForegroundWindow, GetIconInfo,
-    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic,
-    IsWindowVisible, IsZoomed, KillTimer, PostMessageW, RegisterWindowMessageW, SendMessageW,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, UpdateLayeredWindow, GA_ROOT, GWL_EXSTYLE, GW_CHILD,
-    GW_HWNDNEXT, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLOSE, HTLEFT,
-    HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICONINFO, ICON_SMALL,
-    ICON_SMALL2, MINMAXINFO, NCCALCSIZE_PARAMS, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, ULW_ALPHA, WM_ACTIVATE,
-    WM_CHAR, WM_CLEAR, WM_CUT, WM_GETFONT, WM_GETICON, WM_GETMINMAXINFO, WM_HSCROLL, WM_IME_CHAR,
-    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
-    WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    GetParent, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    IsIconic, IsWindowVisible, IsZoomed, KillTimer, MoveWindow, PostMessageW,
+    RegisterWindowMessageW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    UpdateLayeredWindow, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GW_CHILD, GW_HWNDNEXT, HICON, HTBOTTOM,
+    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICONINFO, ICON_SMALL, ICON_SMALL2, MINMAXINFO,
+    NCCALCSIZE_PARAMS, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SIZE_MAXIMIZED,
+    SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, ULW_ALPHA, WM_ACTIVATE, WM_CHAR, WM_CLEAR, WM_CUT, WM_DPICHANGED,
+    WM_GETFONT, WM_GETICON, WM_GETMINMAXINFO, WM_HSCROLL, WM_IME_CHAR, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_PAINT, WM_PASTE, WM_PRINT,
-    WM_PRINTCLIENT, WM_SETFOCUS, WM_SETICON, WM_SETTEXT, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
-    WM_TIMER, WM_UNDO, WM_VSCROLL, WS_EX_LAYERED,
+    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_NCRBUTTONUP, WM_PAINT,
+    WM_PASTE, WM_PRINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_SETICON, WM_SETTEXT, WM_SHOWWINDOW,
+    WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WM_UNDO, WM_VSCROLL, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
+    WS_CAPTION, WS_EX_LAYERED,
 };
 
 use crate::floating_ui::window_scale_factor;
@@ -82,6 +97,9 @@ const PRF_NONCLIENT: isize = 0x0002;
 const PRF_CLIENT: isize = 0x0004;
 const PRF_ERASEBKGND: isize = 0x0008;
 const PRF_CHILDREN: isize = 0x0010;
+
+/// 让系统在 lParam（屏幕坐标）处弹出窗口菜单；未写进 SDK，任务栏一直用它。
+const WM_POPUPSYSTEMMENU: u32 = 0x0313;
 
 const DWMWA_TRANSITIONS_FORCEDISABLED: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(3);
 const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
@@ -119,14 +137,28 @@ impl CaptionButton {
     }
 }
 
+/// 面板的窗口框架形态。两种自绘形态共用同一套标题栏外观与命中测试。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Frame {
+    /// 刚创建，还是系统标题栏。
+    #[default]
+    System,
+    /// 非分层窗口：边框、阴影、圆角由 DWM 负责，标题栏自绘在客户区顶部。
+    Standard,
+    /// 逐像素透明的分层窗口：整窗（含圆角与描边）自绘，供伴生玻璃从背后透出。
+    Layered,
+}
+
 #[derive(Default)]
 struct PanelState {
-    /// 期望状态：伴生材质激活时为 true。
-    want: bool,
+    /// 期望形态：伴生玻璃激活时为 `Layered`，其余为 `Standard`。
+    want: Frame,
+    /// 标准窗口模式下客户区是否带 Alpha（Mica / Aero 由 DWM 从客户区背后透出）。
+    translucent: bool,
     /// 首帧不透明呈现：伴生材质还没合成上屏时标题栏先用不透明底色。
     first_frame_opaque: bool,
-    /// 当前是否已切换成无边框逐像素透明窗口。
-    active: bool,
+    /// 当前已落地的形态。
+    active: Frame,
     hover: Option<CaptionButton>,
     pressed: Option<CaptionButton>,
     nc_tracking: bool,
@@ -152,14 +184,55 @@ fn key(hwnd: HWND) -> isize {
 
 /// 面板当前是否处于"无边框逐像素透明"模式。
 pub(crate) fn is_glass_panel(hwnd: HWND) -> bool {
-    PANELS.with(|m| m.borrow().get(&key(hwnd)).is_some_and(|s| s.active))
+    frame_of(hwnd) == Frame::Layered
 }
 
-/// 打开或关闭面板的伴生材质宿主模式。
+fn frame_of(hwnd: HWND) -> Frame {
+    PANELS.with(|m| {
+        m.borrow()
+            .get(&key(hwnd))
+            .map_or(Frame::System, |s| s.active)
+    })
+}
+
+/// 面板内容区相对客户区顶部的偏移：标准窗口模式下客户区最上面一条是自绘标题栏。
+fn content_top(hwnd: HWND) -> i32 {
+    if frame_of(hwnd) == Frame::Standard {
+        caption_height(window_scale_factor(hwnd))
+    } else {
+        0
+    }
+}
+
+/// 按内容坐标摆放面板的子控件。
+pub(crate) fn move_child(child: HWND, x: i32, y: i32, w: i32, h: i32) {
+    unsafe {
+        let top = content_top(GetParent(child).unwrap_or_default());
+        let _ = MoveWindow(child, x, y + top, w, h, true);
+    }
+}
+
+/// 按内容坐标请求局部重绘。
+pub(crate) fn invalidate_content_rect(hwnd: HWND, rc: RECT) {
+    let top = content_top(hwnd);
+    let rc = RECT {
+        top: rc.top + top,
+        bottom: rc.bottom + top,
+        ..rc
+    };
+    unsafe {
+        let _ = InvalidateRect(hwnd, Some(&rc), false);
+    }
+}
+
+/// 设定面板的窗口形态，标题栏始终自绘。
+///
+/// `companion` 表示伴生玻璃已激活，面板要变成逐像素透明的分层窗口；否则保持标准窗口，
+/// `translucent` 说明此时客户区是否带 Alpha（Mica / Aero）。
 ///
 /// 实际的样式切换通过投递消息异步完成：调用方往往正持有面板状态的 `RefCell` 借用，
 /// 同步改框架会立刻触发 `WM_SIZE` 等消息重入面板窗口过程。
-pub(crate) fn set_glass_panel(hwnd: HWND, enable: bool) {
+pub(crate) fn set_panel_frame(hwnd: HWND, companion: bool, translucent: bool) {
     if hwnd.0.is_null() {
         return;
     }
@@ -167,7 +240,7 @@ pub(crate) fn set_glass_panel(hwnd: HWND, enable: bool) {
     // 动画期间面板从小放大，玻璃却一开始就是完整尺寸，看起来就是"两层"。关掉面板的
     // DWM 过渡动画，让面板和玻璃同时出现、同时消失。
     unsafe {
-        let disable: i32 = i32::from(enable);
+        let disable: i32 = i32::from(companion);
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_TRANSITIONS_FORCEDISABLED,
@@ -175,31 +248,25 @@ pub(crate) fn set_glass_panel(hwnd: HWND, enable: bool) {
             4,
         );
     }
-    let need_post = PANELS.with(|m| {
+    let want = if companion {
+        Frame::Layered
+    } else {
+        Frame::Standard
+    };
+    let (need_post, first) = PANELS.with(|m| {
         let mut map = m.borrow_mut();
-        match map.get_mut(&key(hwnd)) {
-            Some(st) => {
-                let changed = st.want != enable;
-                st.want = enable;
-                changed && st.want != st.active
-            }
-            None if enable => {
-                map.insert(
-                    key(hwnd),
-                    PanelState {
-                        want: true,
-                        ..Default::default()
-                    },
-                );
-                unsafe {
-                    let _ =
-                        SetWindowSubclass(hwnd, Some(panel_subclass_proc), PANEL_SUBCLASS_ID, 0);
-                }
-                true
-            }
-            None => false,
-        }
+        let first = !map.contains_key(&key(hwnd));
+        let st = map.entry(key(hwnd)).or_default();
+        let changed = st.want != want;
+        st.want = want;
+        st.translucent = translucent;
+        (changed && want != st.active, first)
     });
+    if first {
+        unsafe {
+            let _ = SetWindowSubclass(hwnd, Some(panel_subclass_proc), PANEL_SUBCLASS_ID, 0);
+        }
+    }
     if need_post {
         unsafe {
             let _ = PostMessageW(hwnd, mode_message(), WPARAM(0), LPARAM(0));
@@ -207,7 +274,7 @@ pub(crate) fn set_glass_panel(hwnd: HWND, enable: bool) {
     }
 }
 
-/// 立即落地面板的伴生材质模式，并在窗口显示之前提交一次完整画面。
+/// 立即落地面板的窗口形态，伴生玻璃模式下还会在窗口显示之前提交一次完整画面。
 ///
 /// 面板首次打开时调用：先隐藏创建、设好状态与材质，再调用本函数，最后显示。这样窗口一出现
 /// 就是最终样子，不会先闪一下系统标题栏或空白的分层窗口。调用方不能持有面板状态的借用。
@@ -229,8 +296,9 @@ pub(crate) fn set_first_frame_opaque(hwnd: HWND, opaque: bool) {
         return;
     }
     PANELS.with(|m| {
-        let mut map = m.borrow_mut();
-        map.entry(key(hwnd)).or_default().first_frame_opaque = opaque;
+        if let Some(st) = m.borrow_mut().get_mut(&key(hwnd)) {
+            st.first_frame_opaque = opaque;
+        }
     });
 }
 
@@ -308,15 +376,53 @@ fn hit_test_frame(x: i32, y: i32, w: i32, h: i32, scale: f32, zoomed: bool) -> O
             return Some(HTBOTTOM);
         }
     }
-    if y < caption_height(scale) {
-        for btn in CaptionButton::ALL {
-            if rect_contains(caption_button_rect(btn, w, scale), x, y) {
-                return Some(btn.hit_code());
-            }
-        }
-        return Some(HTCAPTION);
+    hit_test_caption(x, y, w, scale)
+}
+
+/// 标题栏范围内的命中测试；标题栏以下返回 `None`。
+fn hit_test_caption(x: i32, y: i32, w: i32, scale: f32) -> Option<u32> {
+    if x < 0 || y < 0 || x >= w || y >= caption_height(scale) {
+        return None;
     }
-    None
+    Some(
+        CaptionButton::ALL
+            .into_iter()
+            .find(|&btn| rect_contains(caption_button_rect(btn, w, scale), x, y))
+            .map_or(HTCAPTION, CaptionButton::hit_code),
+    )
+}
+
+/// 标准窗口模式的客户区命中测试（客户区坐标）。左右下边框仍是系统非客户区，这里只补顶边缩放。
+fn hit_test_standard(x: i32, y: i32, w: i32, scale: f32, zoomed: bool) -> Option<u32> {
+    let b = (RESIZE_BORDER_DIP * scale).round().max(2.0) as i32;
+    if !zoomed && (0..b).contains(&y) && (0..w).contains(&x) {
+        return Some(if x < b * 2 {
+            HTTOPLEFT
+        } else if x >= w - b * 2 {
+            HTTOPRIGHT
+        } else {
+            HTTOP
+        });
+    }
+    hit_test_caption(x, y, w, scale)
+}
+
+/// 把客户区鼠标消息的纵坐标换算成内容坐标。
+fn shift_mouse_y(lparam: LPARAM, top: i32) -> LPARAM {
+    let y = (((lparam.0 >> 16) & 0xFFFF) as i16).wrapping_sub(top as i16);
+    LPARAM((lparam.0 & 0xFFFF) | ((y as u16 as isize) << 16))
+}
+
+/// 把 `WM_SIZE` 的客户区高度换算成内容高度。
+fn shrink_size_height(lparam: LPARAM, top: i32) -> LPARAM {
+    let h = (((lparam.0 >> 16) & 0xFFFF) as i32 - top).max(0);
+    LPARAM((lparam.0 & 0xFFFF) | ((h as isize) << 16))
+}
+
+/// 系统缩放边框（含隐形部分）的厚度。
+unsafe fn sizing_border(hwnd: HWND) -> i32 {
+    let dpi = (window_scale_factor(hwnd) * 96.0).round() as u32;
+    GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
 }
 
 fn invalidate(hwnd: HWND) {
@@ -342,12 +448,24 @@ unsafe extern "system" fn panel_subclass_proc(
         sync_mode(hwnd);
         return LRESULT(0);
     }
-    if !is_glass_panel(hwnd) {
+    let frame = frame_of(hwnd);
+    if frame == Frame::System {
         return DefSubclassProc(hwnd, msg, wparam, lparam);
     }
 
     let scale = window_scale_factor(hwnd);
+    if frame == Frame::Standard {
+        if let Some(res) = standard_frame_proc(hwnd, msg, wparam, lparam, scale) {
+            return res;
+        }
+    }
     match msg {
+        WM_DPICHANGED => {
+            // 标题栏高度随 DPI 变化，重新计算非客户区并让面板按新的内容高度排版。
+            let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+            refresh_frame(hwnd);
+            res
+        }
         WM_NCCALCSIZE => {
             // 窗口矩形 = 可见矩形：左右下不留系统边框，顶部留出自绘标题栏；客户区坐标不变。
             let cap = caption_height(scale);
@@ -454,21 +572,23 @@ unsafe extern "system" fn panel_subclass_proc(
             }
             DefSubclassProc(hwnd, msg, wparam, lparam)
         }
+        WM_NCRBUTTONUP if wparam.0 as u32 == HTCAPTION => {
+            // 系统只在它自己的标题栏范围内弹窗口菜单，这里替它弹（与任务栏右键走同一条消息）。
+            SendMessageW(hwnd, WM_POPUPSYSTEMMENU, WPARAM(0), lparam);
+            LRESULT(0)
+        }
         WM_GETMINMAXINFO => {
             let res = DefSubclassProc(hwnd, msg, wparam, lparam);
             // 去掉系统边框后，最大化要铺满所在显示器的工作区，不压任务栏也不溢出屏幕。
-            if let Some(mmi) = (lparam.0 as *mut MINMAXINFO).as_mut() {
-                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                let mut mi = MONITORINFO {
-                    cbSize: size_of::<MONITORINFO>() as u32,
-                    ..Default::default()
-                };
-                if GetMonitorInfoW(mon, &mut mi).as_bool() {
-                    mmi.ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
-                    mmi.ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
-                    mmi.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
-                    mmi.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
-                }
+            if let (Some(mmi), Some(mi)) =
+                ((lparam.0 as *mut MINMAXINFO).as_mut(), monitor_info(hwnd))
+            {
+                let mut rc = mi.rcWork;
+                keep_autohide_taskbar_reachable(hwnd, &mut rc);
+                mmi.ptMaxPosition.x = rc.left - mi.rcMonitor.left;
+                mmi.ptMaxPosition.y = rc.top - mi.rcMonitor.top;
+                mmi.ptMaxSize.x = rc.right - rc.left;
+                mmi.ptMaxSize.y = rc.bottom - rc.top;
             }
             res
         }
@@ -495,20 +615,187 @@ unsafe extern "system" fn panel_subclass_proc(
     }
 }
 
-/// 把期望模式落地为窗口样式。
+/// 标准窗口模式特有的消息处理；返回 `None` 时走两种自绘形态共用的逻辑。
+unsafe fn standard_frame_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    scale: f32,
+) -> Option<LRESULT> {
+    let res = match msg {
+        WM_NCCALCSIZE => {
+            // NCCALCSIZE_PARAMS 的第一个字段就是窗口矩形，两种 wParam 可以同样处理。
+            let rc = lparam.0 as *mut RECT;
+            let window_top = rc.as_ref()?.top;
+            let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+            let rc = rc.as_mut()?;
+            // 最大化时窗口四周会超出屏幕一圈缩放边框，顶部要让回来。
+            rc.top = window_top;
+            if IsZoomed(hwnd).as_bool() {
+                rc.top += sizing_border(hwnd);
+                keep_autohide_taskbar_reachable(hwnd, rc);
+            }
+            res
+        }
+        WM_NCHITTEST => {
+            let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+            if res.0 != HTCLIENT as isize {
+                return Some(res);
+            }
+            let mut origin = POINT::default();
+            let mut cr = RECT::default();
+            let _ = ClientToScreen(hwnd, &mut origin);
+            let _ = GetClientRect(hwnd, &mut cr);
+            let x = (lparam.0 & 0xFFFF) as i16 as i32 - origin.x;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 - origin.y;
+            hit_test_standard(x, y, cr.right, scale, IsZoomed(hwnd).as_bool())
+                .map_or(res, |code| LRESULT(code as isize))
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            paint_standard(hwnd, hdc, scale);
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            let lparam = shrink_size_height(lparam, caption_height(scale));
+            let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+            invalidate(hwnd);
+            res
+        }
+        WM_MOUSEMOVE..=WM_MBUTTONDBLCLK | WM_XBUTTONDOWN..=WM_XBUTTONDBLCLK => {
+            let lparam = shift_mouse_y(lparam, caption_height(scale));
+            DefSubclassProc(hwnd, msg, wparam, lparam)
+        }
+        WM_NCACTIVATE => {
+            // 阴影与边框的激活状态由 DWM 更新，标题栏文字颜色由我们重画。
+            let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+            invalidate(hwnd);
+            res
+        }
+        // 左右下边框由 DWM 画，最大化范围由系统算。
+        WM_NCPAINT | WM_GETMINMAXINFO => DefSubclassProc(hwnd, msg, wparam, lparam),
+        _ => return None,
+    };
+    Some(res)
+}
+
+/// 没有系统标题栏的最大化窗口会被当成全屏，自动隐藏的任务栏就唤不出来；在任务栏那一边让出一条缝。
+unsafe fn keep_autohide_taskbar_reachable(hwnd: HWND, rc: &mut RECT) {
+    const GAP: i32 = 2;
+    let mut abd = APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        ..Default::default()
+    };
+    if SHAppBarMessage(ABM_GETSTATE, &mut abd) & ABS_AUTOHIDE as usize == 0 {
+        return;
+    }
+    let Some(mi) = monitor_info(hwnd) else {
+        return;
+    };
+    abd.rc = mi.rcMonitor;
+    let mut on_edge = |edge: u32| {
+        abd.uEdge = edge;
+        SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut abd) != 0
+    };
+    if on_edge(ABE_BOTTOM) {
+        rc.bottom -= GAP;
+    } else if on_edge(ABE_TOP) {
+        rc.top += GAP;
+    } else if on_edge(ABE_LEFT) {
+        rc.left += GAP;
+    } else if on_edge(ABE_RIGHT) {
+        rc.right -= GAP;
+    }
+}
+
+/// 重新计算非客户区，并保证面板收到一次按当前内容高度换算的 `WM_SIZE`。
+unsafe fn refresh_frame(hwnd: HWND) {
+    let _ = SetWindowPos(
+        hwnd,
+        None,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+    );
+    let mut cr = RECT::default();
+    if !IsIconic(hwnd).as_bool() && GetClientRect(hwnd, &mut cr).is_ok() {
+        let size = (cr.right & 0xFFFF) as isize | ((cr.bottom & 0xFFFF) as isize) << 16;
+        let kind = if IsZoomed(hwnd).as_bool() {
+            SIZE_MAXIMIZED
+        } else {
+            SIZE_RESTORED
+        };
+        SendMessageW(hwnd, WM_SIZE, WPARAM(kind as usize), LPARAM(size));
+    }
+}
+
+/// 把期望形态落地为窗口样式。
 unsafe fn sync_mode(hwnd: HWND) {
     let state = PANELS.with(|m| m.borrow().get(&key(hwnd)).map(|st| (st.want, st.active)));
     match state {
-        Some((true, false)) => enter_glass_mode(hwnd),
-        Some((false, active)) => {
-            if active {
-                leave_glass_mode(hwnd);
-            }
-            PANELS.with(|m| m.borrow_mut().remove(&key(hwnd)));
-            let _ = RemoveWindowSubclass(hwnd, Some(panel_subclass_proc), PANEL_SUBCLASS_ID);
+        Some((Frame::Layered, Frame::System | Frame::Standard)) => enter_glass_mode(hwnd),
+        Some((Frame::Standard, active)) if active != Frame::Standard => {
+            enter_standard_mode(hwnd, active);
         }
         _ => {}
     }
+}
+
+/// 已最大化的窗口切换形态后重新贴合工作区；标准窗口的缩放边框要伸到工作区之外。
+unsafe fn fit_maximized(hwnd: HWND, outset: i32) {
+    if let Some(mi) = monitor_info(hwnd) {
+        let rc = mi.rcWork;
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            rc.left - outset,
+            rc.top - outset,
+            rc.right - rc.left + outset * 2,
+            rc.bottom - rc.top + outset * 2,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+unsafe fn monitor_info(hwnd: HWND) -> Option<MONITORINFO> {
+    let mut mi = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi)
+        .as_bool()
+        .then_some(mi)
+}
+
+/// 分层模式下要拿掉 `WS_CAPTION`，原因有两个：
+///
+/// - 带标题栏样式的窗口最大化时，系统总会把窗口矩形向外扩一圈缩放边框（`WM_GETMINMAXINFO`
+///   说了不算），而分层窗口没有隐形边框，标题栏顶部会被切掉；
+/// - 带着它进出分层模式后，DWM 不再恢复非客户区渲染，切回标准窗口会露出旧式边框。
+unsafe fn set_caption_style(hwnd: HWND, on: bool) {
+    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    let caption = WS_CAPTION.0 as isize;
+    let next = if on {
+        style | caption
+    } else {
+        style & !caption
+    };
+    SetWindowLongPtrW(hwnd, GWL_STYLE, next);
+}
+
+fn set_active_frame(hwnd: HWND, frame: Frame) {
+    PANELS.with(|m| {
+        if let Some(st) = m.borrow_mut().get_mut(&key(hwnd)) {
+            st.active = frame;
+            st.hover = None;
+            st.pressed = None;
+        }
+    });
 }
 
 unsafe fn enter_glass_mode(hwnd: HWND) {
@@ -531,17 +818,15 @@ unsafe fn enter_glass_mode(hwnd: HWND) {
         && bounds.right > bounds.left
         && bounds.bottom > bounds.top;
 
-    PANELS.with(|m| {
-        if let Some(st) = m.borrow_mut().get_mut(&key(hwnd)) {
-            st.active = true;
-            st.hover = None;
-            st.pressed = None;
-        }
-    });
+    set_active_frame(hwnd, Frame::Layered);
 
+    set_caption_style(hwnd, false);
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
     set_dwm_corner(hwnd, true);
     let flags = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE;
+    if zoomed {
+        fit_maximized(hwnd, 0);
+    }
     if has_bounds {
         let _ = SetWindowPos(
             hwnd,
@@ -559,24 +844,32 @@ unsafe fn enter_glass_mode(hwnd: HWND) {
     invalidate(hwnd);
 }
 
-unsafe fn leave_glass_mode(hwnd: HWND) {
-    PANELS.with(|m| {
-        if let Some(st) = m.borrow_mut().get_mut(&key(hwnd)) {
-            st.active = false;
+unsafe fn enter_standard_mode(hwnd: HWND, from: Frame) {
+    set_active_frame(hwnd, Frame::Standard);
+    if from == Frame::Layered {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+        set_caption_style(hwnd, true);
+        set_dwm_corner(hwnd, false);
+        // 分层模式的窗口矩形就是可见外框；标准窗口左右下各多一圈隐形边框，补回来，
+        // 来回切换材质时看得见的大小才不会越切越小。
+        let mut wr = RECT::default();
+        if IsZoomed(hwnd).as_bool() {
+            fit_maximized(hwnd, sizing_border(hwnd));
+        } else if !IsIconic(hwnd).as_bool() && GetWindowRect(hwnd, &mut wr).is_ok() {
+            let b = sizing_border(hwnd) - 1;
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                wr.left - b,
+                wr.top,
+                wr.right - wr.left + b * 2,
+                wr.bottom - wr.top + b,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
-    });
-    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
-    set_dwm_corner(hwnd, false);
-    let _ = SetWindowPos(
-        hwnd,
-        None,
-        0,
-        0,
-        0,
-        0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-    );
+    }
+    refresh_frame(hwnd);
     let _ = RedrawWindow(
         hwnd,
         None,
@@ -782,30 +1075,11 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
     let Some(mut win) = DibCanvas::new(ww, wh) else {
         return;
     };
-    let first_frame_opaque = PANELS.with(|m| {
-        m.borrow()
-            .get(&key(hwnd))
-            .is_some_and(|st| st.first_frame_opaque)
-    });
-    let palette = active_palette(!first_frame_opaque);
+    let palette = active_palette(caption_translucent(hwnd));
     let zoomed = IsZoomed(hwnd).as_bool();
-    let active = GetForegroundWindow() == hwnd;
 
     // 1) 面板客户区：让面板把平时 WM_PAINT 的内容画进离屏 DC。
-    if let Some(mut client) = DibCanvas::new(cw, ch) {
-        SendMessageW(
-            hwnd,
-            WM_PRINTCLIENT,
-            WPARAM(client.dc.0 as usize),
-            LPARAM(PRF_CLIENT),
-        );
-        let src = Pixels {
-            data: client.pixels(),
-            width: cw,
-            height: ch,
-        };
-        copy_into(win.pixels(), ww, wh, &src, (cx, cy), (0, 0, ww, wh), false);
-    }
+    print_content(hwnd, &mut win, (cx, cy), (cw, ch));
 
     // 2) 子控件（EDIT 等）：WM_PRINT 截图后不透明地贴回，并补画光标。
     let clip = (cx, cy, cx + cw, cy + ch);
@@ -824,51 +1098,7 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
     }
 
     // 3) 自绘标题栏。
-    let cap = caption_height(scale).min(wh);
-    let (hover, pressed) = PANELS.with(|m| {
-        m.borrow()
-            .get(&key(hwnd))
-            .map_or((None, None), |st| (st.hover, st.pressed))
-    });
-    let title_run = {
-        let mut surface = Surface::new_premultiplied(ww as usize, wh as usize, win.pixels());
-        surface.fill_rect(0, 0, ww, cap, palette.header_bg);
-        surface.fill_rect(0, cap - 1, ww, 1, palette.divider);
-        for btn in CaptionButton::ALL {
-            let r = caption_button_rect(btn, ww, scale);
-            let is_hover = hover == Some(btn);
-            let is_pressed = is_hover && pressed == Some(btn);
-            let (bg, fg) = caption_button_colors(btn, is_hover, is_pressed, active, &palette);
-            if let Some(bg) = bg {
-                surface.fill_rect(r.x, r.y, r.width as i32, r.height as i32, bg);
-            }
-            draw_caption_glyph(&mut surface, btn, r, scale, zoomed, fg);
-        }
-        let icon_size = (16.0 * scale).round() as i32;
-        let pad = (12.0 * scale).round() as i32;
-        let icon_drawn =
-            draw_window_icon(&mut surface, hwnd, (pad, (cap - icon_size) / 2), icon_size);
-        let text_x = if icon_drawn {
-            pad + icon_size + (8.0 * scale).round() as i32
-        } else {
-            pad
-        };
-        let buttons_left = caption_button_rect(CaptionButton::Minimize, ww, scale).x;
-        TextRun {
-            x: text_x,
-            y: 0,
-            width: (buttons_left - text_x - pad).max(0),
-            height: cap,
-            text: window_title(hwnd),
-            style: TextStyle::UiBody,
-            align: TextAlign::LeftEllipsis,
-            color: if active {
-                palette.text_primary
-            } else {
-                palette.text_muted
-            },
-        }
-    };
+    let title_run = draw_caption(hwnd, &mut win, scale, zoomed, &palette);
 
     // 4) 圆角与描边（最大化时贴边，不做圆角）。
     let radius = if zoomed {
@@ -888,12 +1118,7 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
     }
 
     // 5) 标题文字最后画，按预乘灰度抗锯齿写进位图。
-    let font_key = (scale * 100.0).round() as u32;
-    CHROME_FONTS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let fonts = cache.entry(font_key).or_insert_with(|| FontSet::new(scale));
-        fonts.draw_runs_premultiplied(win.dc, std::slice::from_ref(&title_run));
-    });
+    draw_title(&win, scale, &title_run);
     crate::ui_snapshot::dump(hwnd, ww, wh, win.pixels(), true);
 
     let pt_dst = POINT {
@@ -919,6 +1144,119 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
         Some(&blend),
         ULW_ALPHA,
     );
+}
+
+/// 标题栏底色是否半透明：伴生玻璃或 DWM 材质会从背后透出来，首帧先用不透明底色。
+fn caption_translucent(hwnd: HWND) -> bool {
+    PANELS.with(|m| {
+        m.borrow().get(&key(hwnd)).is_some_and(|st| {
+            !st.first_frame_opaque && (st.active == Frame::Layered || st.translucent)
+        })
+    })
+}
+
+/// 让面板把 `size` 大小的内容画进离屏 DC，再贴到整窗位图的 `at`。
+unsafe fn print_content(hwnd: HWND, win: &mut DibCanvas, at: (i32, i32), size: (i32, i32)) {
+    let Some(mut content) = DibCanvas::new(size.0, size.1) else {
+        return;
+    };
+    SendMessageW(
+        hwnd,
+        WM_PRINTCLIENT,
+        WPARAM(content.dc.0 as usize),
+        LPARAM(PRF_CLIENT),
+    );
+    let (ww, wh) = (win.width, win.height);
+    let src = Pixels {
+        data: content.pixels(),
+        width: size.0,
+        height: size.1,
+    };
+    copy_into(win.pixels(), ww, wh, &src, at, (0, 0, ww, wh), false);
+}
+
+/// 标准窗口模式：合成标题栏 + 内容并贴到窗口 DC。子控件由系统自己画，不参与合成。
+unsafe fn paint_standard(hwnd: HWND, hdc: HDC, scale: f32) {
+    let mut cr = RECT::default();
+    if IN_PRESENT.with(Cell::get) || GetClientRect(hwnd, &mut cr).is_err() {
+        return;
+    }
+    let (w, h) = (cr.right, cr.bottom);
+    let Some(mut win) = DibCanvas::new(w, h) else {
+        return;
+    };
+    let cap = caption_height(scale);
+    let translucent = caption_translucent(hwnd);
+    let palette = active_palette(translucent);
+    print_content(hwnd, &mut win, (0, cap), (w, h - cap));
+    let title_run = draw_caption(hwnd, &mut win, scale, IsZoomed(hwnd).as_bool(), &palette);
+    draw_title(&win, scale, &title_run);
+    crate::ui_snapshot::dump(hwnd, w, h, win.pixels(), translucent);
+    let _ = BitBlt(hdc, 0, 0, w, h, win.dc, 0, 0, SRCCOPY);
+}
+
+/// 画标题栏底色、按钮与图标，返回留到最后再画的标题文字。
+unsafe fn draw_caption(
+    hwnd: HWND,
+    win: &mut DibCanvas,
+    scale: f32,
+    zoomed: bool,
+    palette: &UiPalette,
+) -> TextRun {
+    let (ww, wh) = (win.width, win.height);
+    let active = GetForegroundWindow() == hwnd;
+    let cap = caption_height(scale).min(wh);
+    let (hover, pressed) = PANELS.with(|m| {
+        m.borrow()
+            .get(&key(hwnd))
+            .map_or((None, None), |st| (st.hover, st.pressed))
+    });
+    let mut surface = Surface::new_premultiplied(ww as usize, wh as usize, win.pixels());
+    surface.fill_rect(0, 0, ww, cap, palette.header_bg);
+    surface.fill_rect(0, cap - 1, ww, 1, palette.divider);
+    for btn in CaptionButton::ALL {
+        let r = caption_button_rect(btn, ww, scale);
+        let is_hover = hover == Some(btn);
+        let is_pressed = is_hover && pressed == Some(btn);
+        let (bg, fg) = caption_button_colors(btn, is_hover, is_pressed, active, palette);
+        if let Some(bg) = bg {
+            surface.fill_rect(r.x, r.y, r.width as i32, r.height as i32, bg);
+        }
+        draw_caption_glyph(&mut surface, btn, r, scale, zoomed, fg);
+    }
+    let icon_size = (16.0 * scale).round() as i32;
+    let pad = (12.0 * scale).round() as i32;
+    let icon_drawn = draw_window_icon(&mut surface, hwnd, (pad, (cap - icon_size) / 2), icon_size);
+    let text_x = if icon_drawn {
+        pad + icon_size + (8.0 * scale).round() as i32
+    } else {
+        pad
+    };
+    let buttons_left = caption_button_rect(CaptionButton::Minimize, ww, scale).x;
+    TextRun {
+        x: text_x,
+        y: 0,
+        width: (buttons_left - text_x - pad).max(0),
+        height: cap,
+        text: window_title(hwnd),
+        style: TextStyle::UiBody,
+        align: TextAlign::LeftEllipsis,
+        color: if active {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        },
+    }
+}
+
+/// 标题文字按预乘灰度抗锯齿写进位图。
+unsafe fn draw_title(win: &DibCanvas, scale: f32, run: &TextRun) {
+    let font_key = (scale * 100.0).round() as u32;
+    CHROME_FONTS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let fonts = cache.entry(font_key).or_insert_with(|| FontSet::new(scale));
+        fonts.draw_runs_premultiplied(win.dc, std::slice::from_ref(run));
+    });
 }
 
 fn caption_button_colors(
@@ -962,9 +1300,16 @@ fn draw_caption_glyph(
     let cy = (r.y as f32 + r.height as f32 / 2.0).round();
     let half = (5.0 * scale).round();
     let stroke = scale.max(1.0);
+    // 奇数像素粗的横竖线要落在像素中心，否则会糊成两行半透明像素。
+    let snap = if stroke.round() as i32 % 2 == 1 {
+        0.5
+    } else {
+        0.0
+    };
     match btn {
         CaptionButton::Minimize => {
-            surface.draw_line_aa(cx - half, cy, cx + half, cy, stroke, color);
+            let y = cy + snap;
+            surface.draw_line_aa(cx - half, y, cx + half, y, stroke, color);
         }
         CaptionButton::Maximize => {
             let s = (half * 2.0) as i32;
@@ -974,7 +1319,7 @@ fn draw_caption_glyph(
                 // 还原图标：后方方框只露出上、右两条边，前方是完整方框。
                 let off = (2.0 * scale).round() as i32;
                 let front = s - off;
-                let (x0, y0, x1) = ((x + off) as f32, y as f32, (x + s) as f32);
+                let (x0, y0, x1) = ((x + off) as f32, y as f32 + snap, (x + s) as f32 - snap);
                 surface.draw_line_aa(x0, y0, x1, y0, stroke, color);
                 surface.draw_line_aa(x1, y0, x1, (y + front) as f32, stroke, color);
                 surface.stroke_rounded_rect(
@@ -1325,6 +1670,32 @@ mod tests {
         assert_eq!(hit_test_frame(0, 300, w, h, s, true), None);
         assert_eq!(hit_test_frame(450, 0, w, h, s, true), Some(HTCAPTION));
         assert_eq!(hit_test_frame(899, 0, w, h, s, true), Some(HTCLOSE));
+    }
+
+    #[test]
+    fn standard_frame_keeps_system_borders_and_adds_top_edge() {
+        let (w, s) = (900, 1.0);
+        assert_eq!(hit_test_standard(450, 0, w, s, false), Some(HTTOP));
+        assert_eq!(hit_test_standard(3, 3, w, s, false), Some(HTTOPLEFT));
+        assert_eq!(hit_test_standard(897, 3, w, s, false), Some(HTTOPRIGHT));
+        assert_eq!(hit_test_standard(300, 20, w, s, false), Some(HTCAPTION));
+        assert_eq!(hit_test_standard(880, 20, w, s, false), Some(HTCLOSE));
+        assert_eq!(hit_test_standard(830, 20, w, s, false), Some(HTMAXBUTTON));
+        assert_eq!(hit_test_standard(0, 300, w, s, false), None);
+        // 最大化后点屏幕最右上角要能关闭窗口。
+        assert_eq!(hit_test_standard(899, 0, w, s, true), Some(HTCLOSE));
+        assert_eq!(hit_test_standard(450, 0, w, s, true), Some(HTCAPTION));
+    }
+
+    #[test]
+    fn client_messages_are_translated_to_content_coordinates() {
+        let pack =
+            |x: i32, y: i32| LPARAM(((x as u16 as u32) | ((y as u16 as u32) << 16)) as isize);
+        assert_eq!(shift_mouse_y(pack(120, 100), 36), pack(120, 64));
+        // 拖选时鼠标移到标题栏或窗口左侧之外，坐标为负也不能串位。
+        assert_eq!(shift_mouse_y(pack(-5, 10), 36), pack(-5, -26));
+        assert_eq!(shrink_size_height(pack(900, 600), 54), pack(900, 546));
+        assert_eq!(shrink_size_height(pack(0, 0), 36), pack(0, 0));
     }
 
     #[test]
