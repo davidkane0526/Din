@@ -1,6 +1,6 @@
 use std::mem::size_of;
 
-use din_core::{MonitorInfo, PhysicalRect};
+use din_core::{insert_by_key, MonitorInfo, PhysicalRect};
 use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
@@ -18,7 +18,6 @@ pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>, PlatformError> {
         EnumDisplayMonitors(HDC::default(), None, Some(monitor_enum_proc), LPARAM(ptr)).ok()?;
     }
 
-    monitors.sort_by_key(|m| (!m.is_primary, m.bounds.x, m.bounds.y));
     for (idx, monitor) in monitors.iter_mut().enumerate() {
         monitor.id = idx;
     }
@@ -57,12 +56,16 @@ unsafe extern "system" fn monitor_enum_proc(
         .unwrap_or(info.szDevice.len());
     let name = String::from_utf16_lossy(&info.szDevice[..name_len]);
 
-    monitors.push(MonitorInfo {
+    let monitor = MonitorInfo {
         id: 0,
         name,
         bounds: PhysicalRect::from_ltrb(r.left, r.top, r.right, r.bottom),
         dpi: dpi_x.max(96),
         is_primary: (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0,
+    };
+    // 主屏在前，其余按虚拟桌面坐标排列。
+    insert_by_key(monitors, monitor, |m| {
+        (!m.is_primary, m.bounds.x, m.bounds.y)
     });
 
     BOOL(1)

@@ -1,6 +1,6 @@
 //! 元素吸附的纯匹配逻辑：合并点查询链与窗口元素树，生成由内到外的候选层级。
 
-use din_core::{PhysicalPoint, PhysicalRect};
+use din_core::{insert_by_key, PhysicalPoint, PhysicalRect};
 use din_platform::{SnapElement, SnapUpdate, SnapWindow};
 
 use super::{CaptureSession, DragMode};
@@ -133,9 +133,10 @@ impl CaptureSession {
         if area(&probe[0]) * 100 <= area(&win.bounds) * COARSE_PERCENT {
             return collapse(probe.iter().copied(), win.bounds, tol);
         }
-        let mut merged = tree_chain(&win.elements, pt);
-        merged.extend(probe);
-        merged.sort_by_key(area);
+        let mut merged = Vec::new();
+        for r in tree_chain(&win.elements, pt).iter().chain(probe) {
+            insert_by_key(&mut merged, *r, area);
+        }
         collapse(merged, win.bounds, tol)
     }
 

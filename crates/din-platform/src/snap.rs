@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use din_core::{PhysicalPoint, PhysicalRect};
+use din_core::{insert_by_key, PhysicalPoint, PhysicalRect};
 use windows::core::{IUnknown, Interface, VARIANT};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::{
@@ -163,16 +163,16 @@ impl SnapTracker {
         }
 
         // 弹出窗口最先，其次光标所在窗口，其余保持 Z 轴顺序。
-        let mut targets: Vec<Target> = windows
-            .iter()
-            .map(|w| Target {
+        let mut targets = Vec::new();
+        for w in windows {
+            let target = Target {
                 hwnd: w.hwnd,
                 bounds: w.bounds,
                 is_popup: w.is_popup,
                 is_front: front.is_some_and(|f| f.hwnd == w.hwnd),
-            })
-            .collect();
-        targets.sort_by_key(|t| (!t.is_popup, !t.is_front));
+            };
+            insert_by_key(&mut targets, target, |t| (!t.is_popup, !t.is_front));
+        }
         targets.truncate(MAX_WINDOWS);
         let has_popup = targets.first().is_some_and(|t| t.is_popup);
 
