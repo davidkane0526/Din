@@ -393,11 +393,16 @@ impl ActiveOverlay {
         if let Some(viewport) = &options.pin_viewport {
             viewport.copy_visible_pixels(&mut session.snapshot, viewport.screen_rect);
         }
-        // 压暗底图只依赖截屏画面，先算好再等元素采集：等待与计算重叠，不再逐段累加到首帧。
-        let caches: Vec<MonitorCache> = monitors
-            .iter()
-            .map(|monitor| MonitorCache::build(&session.snapshot, monitor))
-            .collect();
+        // 压暗底图、后备缓冲和字体与元素无关，先备好再等元素采集：两段时间重叠，不累加到首帧。
+        let mut prepared = Vec::with_capacity(monitors.len());
+        for monitor in &monitors {
+            let b = monitor.bounds;
+            prepared.push((
+                MonitorCache::build(&session.snapshot, monitor),
+                BackBuffer::new(b.width as i32, b.height as i32)?,
+                FontSet::new(monitor.scale_factor().clamp(1.0, 3.0)),
+            ));
+        }
         // 首帧渲染前合入已就绪的结果，光标下的元素一出现就是正确的高亮。
         snap_tracker.wait_initial();
         session.apply_snap_updates(snap_tracker.drain());
@@ -429,10 +434,10 @@ impl ActiveOverlay {
         }));
 
         let mut ctx_vec = Vec::with_capacity(monitors.len());
-        for ((idx, monitor), cache) in monitors.iter().enumerate().zip(caches) {
+        for ((idx, monitor), (cache, mut backbuffer, fonts)) in
+            monitors.iter().enumerate().zip(prepared)
+        {
             let b = monitor.bounds;
-            let mut backbuffer = BackBuffer::new(b.width as i32, b.height as i32)?;
-            let fonts = FontSet::new(monitor.scale_factor().clamp(1.0, 3.0));
             let mut render_state = MonitorRenderState::default();
             let output = render_monitor_incremental_with_external_panels(
                 &shared.borrow().session,

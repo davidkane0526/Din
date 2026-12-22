@@ -11,10 +11,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GetAncestor, GetClassNameW, GetLayeredWindowAttributes,
-    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    WindowFromPoint, GA_ROOT, GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    EnumWindows, FindWindowExW, FindWindowW, GetAncestor, GetClassNameW,
+    GetLayeredWindowAttributes, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
+    LWA_ALPHA, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 /// 窗口内单个可吸附元素；父节点下标总小于自身下标（广度优先写入）。
@@ -93,8 +93,10 @@ fn shell_panels(listed: &EnumState) -> Vec<SnapWindow> {
         let hit = unsafe { GetAncestor(WindowFromPoint(center), GA_ROOT) };
         hit.0 as isize == w.hwnd
     });
+    // 开始菜单、通知中心失焦即收起；任务栏常驻，不能让首帧为它等待。
+    let taskbar = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.map_or(0, |h| h.0 as isize);
     for w in &mut found.windows {
-        w.is_popup = true;
+        w.is_popup = w.hwnd != taskbar;
     }
     found.windows
 }
