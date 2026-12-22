@@ -7,6 +7,7 @@
 //!   悬浮滑块/下拉弹层的动态布局、命中检测及点击触发。
 
 mod layout;
+mod snap;
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::SnapWindow;
 
@@ -434,7 +435,8 @@ pub struct CaptureSession {
     /// 一键框选直拷模式（默认 F4 触发）：框选/点选完区域立即复制到剪贴板并关闭，不弹出任何工具栏。
     pub quick_copy_mode: bool,
     pub last_selection: Option<PhysicalRect>,
-    pub snap_level: usize,
+    snap_probe: snap::ProbeChain,
+    snap_pick: Option<snap::SnapPick>,
     pub hovered_snap: Option<PhysicalRect>,
     pub cursor: PhysicalPoint,
     pub selection: Option<PhysicalRect>,
@@ -486,7 +488,8 @@ impl CaptureSession {
             show_ruler: false,
             quick_copy_mode: false,
             last_selection: None,
-            snap_level: 0,
+            snap_probe: snap::ProbeChain::default(),
+            snap_pick: None,
             hovered_snap: None,
             cursor,
             selection: None,
@@ -554,100 +557,6 @@ impl CaptureSession {
             self.pin_image_bounds
                 .map(|image| PhysicalPoint::new(image.x, image.y)),
         );
-    }
-
-    pub fn attach_snap_elements(&mut self, elements_by_window: Vec<Vec<PhysicalRect>>) {
-        for (win, elems) in self.snap_windows.iter_mut().zip(elements_by_window) {
-            win.elements = elems;
-        }
-        if self.selection.is_none() && matches!(self.drag, DragMode::Idle) {
-            self.hovered_snap = self.find_snap_rect(self.cursor);
-        }
-    }
-
-    /// 收集鼠标下最前方顶层窗口内所有包含该点的候选区域（按面积从小到大去重排列）。
-    fn snap_candidates(&self, pt: PhysicalPoint) -> Vec<PhysicalRect> {
-        let Some(win) = self.snap_windows.iter().find(|w| w.bounds.contains(pt)) else {
-            return Vec::new();
-        };
-        if self.snap_window_only {
-            return vec![win.bounds];
-        }
-        let mut rects: Vec<PhysicalRect> = win
-            .elements
-            .iter()
-            .copied()
-            .filter(|r| r.contains(pt))
-            .collect();
-        rects.push(win.bounds);
-        rects.sort_by_key(|r| (r.width as u64) * (r.height as u64));
-        rects.dedup();
-        rects
-    }
-
-    /// 先按 Z 轴命中鼠标下最前方的顶层窗口，再按当前层级选取对应的 UI 元素或整窗区域。
-    fn find_snap_rect(&self, pt: PhysicalPoint) -> Option<PhysicalRect> {
-        // 默认层级 0（鼠标移动高频路径）直接零分配扫描最小面积命中区域。
-        if self.snap_level == 0 {
-            let win = self.snap_windows.iter().find(|w| w.bounds.contains(pt))?;
-            if self.snap_window_only || win.elements.is_empty() {
-                return Some(win.bounds);
-            }
-            let mut best = win.bounds;
-            let mut best_area = (best.width as u64) * (best.height as u64);
-            for &r in &win.elements {
-                if r.contains(pt) {
-                    let area = (r.width as u64) * (r.height as u64);
-                    if area < best_area {
-                        best = r;
-                        best_area = area;
-                    }
-                }
-            }
-            return Some(best);
-        }
-        let candidates = self.snap_candidates(pt);
-        if candidates.is_empty() {
-            return None;
-        }
-        let idx = self.snap_level.min(candidates.len() - 1);
-        Some(candidates[idx])
-    }
-
-    /// 滚轮切换当前光标下的上层（更大）或下层（更小）UI 元素吸附区域。
-    pub fn cycle_snap_level(&mut self, delta: i32) -> bool {
-        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || self.snap_window_only
-        {
-            return false;
-        }
-        let candidates = self.snap_candidates(self.cursor);
-        if candidates.len() <= 1 {
-            return false;
-        }
-        let max_idx = candidates.len() - 1;
-        let cur = self.snap_level.min(max_idx);
-        let next = if delta > 0 {
-            (cur + 1).min(max_idx)
-        } else {
-            cur.saturating_sub(1)
-        };
-        if next == cur && self.hovered_snap == Some(candidates[next]) {
-            return false;
-        }
-        self.snap_level = next;
-        self.hovered_snap = Some(candidates[next]);
-        true
-    }
-
-    /// Tab 切换「仅检测顶层窗口」与「检测窗口内 UI 元素」模式。
-    pub fn toggle_snap_mode(&mut self) -> bool {
-        if self.selection.is_some() {
-            return false;
-        }
-        self.snap_window_only = !self.snap_window_only;
-        self.snap_level = 0;
-        self.hovered_snap = self.find_snap_rect(self.cursor);
-        true
     }
 
     /// 开关屏幕像素标尺与十字参考线。
@@ -743,7 +652,7 @@ impl CaptureSession {
         self.snap_window_only = window_only;
         self.last_selection = last_selection;
         if self.selection.is_none() {
-            self.hovered_snap = self.find_snap_rect(self.cursor);
+            self.hover_snap(self.cursor);
         }
     }
 
@@ -1593,8 +1502,7 @@ impl CaptureSession {
                     return;
                 }
                 if self.selection.is_none() {
-                    self.snap_level = 0;
-                    self.hovered_snap = self.find_snap_rect(pt);
+                    self.hover_snap(pt);
                     self.hovered_action = None;
                     self.hovered_style = None;
                     self.hovered_size_badge = false;
@@ -1959,7 +1867,7 @@ impl CaptureSession {
         if let Some(sel) = self.selection.filter(|_| self.pin_image_bounds.is_none()) {
             if sel.width < MIN_SELECTION_PX || sel.height < MIN_SELECTION_PX {
                 self.selection = None;
-                self.hovered_snap = self.find_snap_rect(pt);
+                self.hover_snap(pt);
             }
         }
     }
@@ -2029,7 +1937,7 @@ impl CaptureSession {
             self.canvas.clear();
             self.drag = DragMode::Idle;
             self.hovered_action = None;
-            self.hovered_snap = self.find_snap_rect(self.cursor);
+            self.hover_snap(self.cursor);
             None
         } else {
             Some(CaptureOutcome::Cancelled)
@@ -2172,6 +2080,7 @@ fn resize_rect(origin: PhysicalRect, handle: ResizeHandle, pt: PhysicalPoint) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use din_platform::SnapElement;
 
     fn test_session() -> CaptureSession {
         let bounds = PhysicalRect::new(0, 0, 1920, 1080);
@@ -2190,9 +2099,16 @@ mod tests {
                 hwnd: 1,
                 bounds: PhysicalRect::new(200, 200, 600, 400),
                 elements: vec![
-                    PhysicalRect::new(200, 200, 180, 400),
-                    PhysicalRect::new(380, 200, 420, 400),
+                    SnapElement {
+                        rect: PhysicalRect::new(200, 200, 180, 400),
+                        parent: None,
+                    },
+                    SnapElement {
+                        rect: PhysicalRect::new(380, 200, 420, 400),
+                        parent: None,
+                    },
                 ],
+                is_popup: false,
             }],
             PhysicalPoint::new(100, 100),
         )

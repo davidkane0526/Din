@@ -1318,7 +1318,7 @@ mod tests {
 
     #[test]
     fn incremental_render_matches_full_render_pixel_for_pixel() {
-        use din_platform::SnapWindow;
+        use din_platform::{SnapElement, SnapWindow};
         let bounds = PhysicalRect::new(0, 0, 1280, 800);
         let mut pixels = vec![0u8; 1280 * 800 * 4];
         for y in 0..800usize {
@@ -1345,9 +1345,16 @@ mod tests {
                 hwnd: 1,
                 bounds: PhysicalRect::new(120, 80, 900, 620),
                 elements: vec![
-                    PhysicalRect::new(140, 100, 320, 400),
-                    PhysicalRect::new(500, 120, 460, 460),
+                    SnapElement {
+                        rect: PhysicalRect::new(140, 100, 320, 400),
+                        parent: None,
+                    },
+                    SnapElement {
+                        rect: PhysicalRect::new(500, 120, 460, 460),
+                        parent: None,
+                    },
                 ],
+                is_popup: false,
             }],
             PhysicalPoint::new(600, 300),
         );
