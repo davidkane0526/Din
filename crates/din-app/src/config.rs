@@ -137,8 +137,6 @@ pub struct AppConfig {
     pub admin_auto_start: bool,
     pub show_floating_dock: bool,
     pub floating_dock_layout: String,
-    /// 检查更新源：`cnb` / `github`。
-    pub update_source: String,
     /// 启动时自动检查新版本并展示托盘/红点/桌面提醒（关闭后仍可手动检查更新）。
     pub auto_check_update: bool,
     /// 用户选择暂不提醒的版本标签（例如 `v0.4.0`）。
@@ -187,14 +185,20 @@ pub struct AppConfig {
     pub material_blend_policy: String,
     /// 浅色主题下的玻璃厚度（立体边宽度，DIP，0..=16；0 = 不画）。
     pub material_edge_thickness: u32,
-    /// 浅色主题下立体边叠几层描边（1..=8）。
-    pub material_edge_layers: u32,
     /// 浅色主题下立体边的光照方向（度，0 上、90 右、180 下、270 左）。
     pub material_edge_light: u32,
     /// 浅色主题下立体边的高光强度（0..=200）。
     pub material_edge_intensity: u32,
     /// 浅色主题下的防发灰强度（0..=100，0 = 关）：白色亚克力盖在黑色窗口上时保留的亮度（DKMaterial 亮度地板）。
     pub material_glass_tone: u32,
+    /// 浅色主题是否使用 DKMaterial 1.3 的新材质样式（仅桌面亚克力、持久亚克力有效）。
+    pub material_style_new: bool,
+    /// 新样式的厚度（0..=100：0 超薄、33 薄、67 标准、100 厚）。
+    pub material_style_thickness: u32,
+    /// 新样式的强调色浓度（0..=100），颜色取自色调；色调为自动时不着色。
+    pub material_style_accent: u32,
+    /// 新样式叠加的卡片底色（0..=100）。
+    pub material_style_fill: u32,
     /// 深色主题下的材质模式；以上 `material_*` 是浅色主题的那一套。
     pub dark_material_kind: String,
     pub dark_material_blur: u32,
@@ -209,11 +213,14 @@ pub struct AppConfig {
     pub dark_material_shadow: u32,
     pub dark_material_blend_policy: String,
     pub dark_material_edge_thickness: u32,
-    pub dark_material_edge_layers: u32,
     pub dark_material_edge_light: u32,
     pub dark_material_edge_intensity: u32,
     /// 深色主题下的防发灰强度（0..=100，0 = 关）：黑色亚克力盖在白色窗口上时压住的亮度（DKMaterial 亮度天花板）。
     pub dark_material_glass_tone: u32,
+    pub dark_material_style_new: bool,
+    pub dark_material_style_thickness: u32,
+    pub dark_material_style_accent: u32,
+    pub dark_material_style_fill: u32,
 }
 
 /// 材质色调预设的合法取值。
@@ -235,7 +242,8 @@ const MATERIAL_KIND_KEYS: [&str; 9] = [
 
 /// 玻璃厚度默认值：4 DIP、4 层、光从左上、标准强度。
 pub const DEFAULT_EDGE_THICKNESS: u32 = 4;
-pub const DEFAULT_EDGE_LAYERS: u32 = 4;
+/// 新材质样式的默认厚度（百分比，67 = 标准）。
+pub const DEFAULT_STYLE_THICKNESS: u32 = 67;
 pub const DEFAULT_EDGE_LIGHT: u32 = 315;
 pub const DEFAULT_EDGE_INTENSITY: u32 = 100;
 
@@ -257,10 +265,13 @@ pub struct MaterialSet<'a> {
     pub shadow: u32,
     pub blend_policy: &'a str,
     pub edge_thickness: u32,
-    pub edge_layers: u32,
     pub edge_light: u32,
     pub edge_intensity: u32,
     pub glass_tone: u32,
+    pub style_new: bool,
+    pub style_thickness: u32,
+    pub style_accent: u32,
+    pub style_fill: u32,
 }
 
 impl AppConfig {
@@ -281,10 +292,13 @@ impl AppConfig {
                 shadow: self.dark_material_shadow,
                 blend_policy: &self.dark_material_blend_policy,
                 edge_thickness: self.dark_material_edge_thickness,
-                edge_layers: self.dark_material_edge_layers,
                 edge_light: self.dark_material_edge_light,
                 edge_intensity: self.dark_material_edge_intensity,
                 glass_tone: self.dark_material_glass_tone,
+                style_new: self.dark_material_style_new,
+                style_thickness: self.dark_material_style_thickness,
+                style_accent: self.dark_material_style_accent,
+                style_fill: self.dark_material_style_fill,
             }
         } else {
             MaterialSet {
@@ -301,10 +315,13 @@ impl AppConfig {
                 shadow: self.material_shadow,
                 blend_policy: &self.material_blend_policy,
                 edge_thickness: self.material_edge_thickness,
-                edge_layers: self.material_edge_layers,
                 edge_light: self.material_edge_light,
                 edge_intensity: self.material_edge_intensity,
                 glass_tone: self.material_glass_tone,
+                style_new: self.material_style_new,
+                style_thickness: self.material_style_thickness,
+                style_accent: self.material_style_accent,
+                style_fill: self.material_style_fill,
             }
         }
     }
@@ -415,15 +432,6 @@ impl AppConfig {
         }
     }
 
-    pub fn set_material_edge_layers(&mut self, dark: bool, val: u32) {
-        let v = val.clamp(1, 8);
-        if dark {
-            self.dark_material_edge_layers = v;
-        } else {
-            self.material_edge_layers = v;
-        }
-    }
-
     pub fn set_material_edge_light(&mut self, dark: bool, val: u32) {
         let v = val % 360;
         if dark {
@@ -448,6 +456,41 @@ impl AppConfig {
             self.dark_material_glass_tone = v;
         } else {
             self.material_glass_tone = v;
+        }
+    }
+
+    pub fn set_material_style_new(&mut self, dark: bool, on: bool) {
+        if dark {
+            self.dark_material_style_new = on;
+        } else {
+            self.material_style_new = on;
+        }
+    }
+
+    pub fn set_material_style_thickness(&mut self, dark: bool, val: u32) {
+        let v = val.min(100);
+        if dark {
+            self.dark_material_style_thickness = v;
+        } else {
+            self.material_style_thickness = v;
+        }
+    }
+
+    pub fn set_material_style_accent(&mut self, dark: bool, val: u32) {
+        let v = val.min(100);
+        if dark {
+            self.dark_material_style_accent = v;
+        } else {
+            self.material_style_accent = v;
+        }
+    }
+
+    pub fn set_material_style_fill(&mut self, dark: bool, val: u32) {
+        let v = val.min(100);
+        if dark {
+            self.dark_material_style_fill = v;
+        } else {
+            self.material_style_fill = v;
         }
     }
 
@@ -491,10 +534,13 @@ impl Default for AppConfig {
             material_shadow: 0,
             material_blend_policy: "multi_layer".into(),
             material_edge_thickness: DEFAULT_EDGE_THICKNESS,
-            material_edge_layers: DEFAULT_EDGE_LAYERS,
             material_edge_light: DEFAULT_EDGE_LIGHT,
             material_edge_intensity: DEFAULT_EDGE_INTENSITY,
             material_glass_tone: 0,
+            material_style_new: false,
+            material_style_thickness: DEFAULT_STYLE_THICKNESS,
+            material_style_accent: 0,
+            material_style_fill: 0,
             dark_material_kind: "desktop_acrylic".into(),
             dark_material_blur: 28,
             dark_material_opacity: 68,
@@ -508,10 +554,13 @@ impl Default for AppConfig {
             dark_material_shadow: 0,
             dark_material_blend_policy: "multi_layer".into(),
             dark_material_edge_thickness: DEFAULT_EDGE_THICKNESS,
-            dark_material_edge_layers: DEFAULT_EDGE_LAYERS,
             dark_material_edge_light: DEFAULT_EDGE_LIGHT,
             dark_material_edge_intensity: DEFAULT_EDGE_INTENSITY,
             dark_material_glass_tone: 0,
+            dark_material_style_new: false,
+            dark_material_style_thickness: DEFAULT_STYLE_THICKNESS,
+            dark_material_style_accent: 0,
+            dark_material_style_fill: 0,
             ocr_engine: "local".into(),
             ocr_fallback_windows: true,
             local_ocr_bridge: String::new(),
@@ -528,7 +577,6 @@ impl Default for AppConfig {
             admin_auto_start: false,
             show_floating_dock: true,
             floating_dock_layout: "vertical".into(),
-            update_source: "github".into(),
             auto_check_update: true,
             ignored_update_version: String::new(),
             show_shortcut_guide: true,
@@ -826,10 +874,6 @@ impl AppConfig {
             "floating_dock_layout = \"{}\"\n",
             escape_toml(&self.floating_dock_layout)
         ));
-        out.push_str(&format!(
-            "update_source = \"{}\"\n",
-            escape_toml(&self.update_source)
-        ));
         out.push_str(&format!("auto_check_update = {}\n", self.auto_check_update));
         if !self.ignored_update_version.trim().is_empty() {
             out.push_str(&format!(
@@ -896,10 +940,6 @@ impl AppConfig {
             self.material_edge_thickness
         ));
         out.push_str(&format!(
-            "material_edge_layers = {}\n",
-            self.material_edge_layers
-        ));
-        out.push_str(&format!(
             "material_edge_light = {}\n",
             self.material_edge_light
         ));
@@ -910,6 +950,22 @@ impl AppConfig {
         out.push_str(&format!(
             "material_glass_tone = {}\n",
             self.material_glass_tone
+        ));
+        out.push_str(&format!(
+            "material_style_new = {}\n",
+            self.material_style_new
+        ));
+        out.push_str(&format!(
+            "material_style_thickness = {}\n",
+            self.material_style_thickness
+        ));
+        out.push_str(&format!(
+            "material_style_accent = {}\n",
+            self.material_style_accent
+        ));
+        out.push_str(&format!(
+            "material_style_fill = {}\n",
+            self.material_style_fill
         ));
         out.push_str(&format!(
             "dark_material_kind = \"{}\"\n",
@@ -964,10 +1020,6 @@ impl AppConfig {
             self.dark_material_edge_thickness
         ));
         out.push_str(&format!(
-            "dark_material_edge_layers = {}\n",
-            self.dark_material_edge_layers
-        ));
-        out.push_str(&format!(
             "dark_material_edge_light = {}\n",
             self.dark_material_edge_light
         ));
@@ -978,6 +1030,22 @@ impl AppConfig {
         out.push_str(&format!(
             "dark_material_glass_tone = {}\n",
             self.dark_material_glass_tone
+        ));
+        out.push_str(&format!(
+            "dark_material_style_new = {}\n",
+            self.dark_material_style_new
+        ));
+        out.push_str(&format!(
+            "dark_material_style_thickness = {}\n",
+            self.dark_material_style_thickness
+        ));
+        out.push_str(&format!(
+            "dark_material_style_accent = {}\n",
+            self.dark_material_style_accent
+        ));
+        out.push_str(&format!(
+            "dark_material_style_fill = {}\n",
+            self.dark_material_style_fill
         ));
         out.push_str(&format!(
             "hotkey_capture = \"{}\"\n",
@@ -1315,11 +1383,6 @@ impl AppConfig {
                         cfg.material_edge_thickness = n.clamp(0, 16);
                     }
                 }
-                "material_edge_layers" => {
-                    if let Ok(n) = val.parse::<u32>() {
-                        cfg.material_edge_layers = n.clamp(1, 8);
-                    }
-                }
                 "material_edge_light" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.material_edge_light = n % 360;
@@ -1333,11 +1396,6 @@ impl AppConfig {
                 "dark_material_edge_thickness" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.dark_material_edge_thickness = n.clamp(0, 16);
-                    }
-                }
-                "dark_material_edge_layers" => {
-                    if let Ok(n) = val.parse::<u32>() {
-                        cfg.dark_material_edge_layers = n.clamp(1, 8);
                     }
                 }
                 "dark_material_edge_light" => {
@@ -1355,9 +1413,49 @@ impl AppConfig {
                         cfg.material_glass_tone = n.clamp(0, 100);
                     }
                 }
+                "material_style_new" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.material_style_new = b;
+                    }
+                }
+                "material_style_thickness" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_style_thickness = n.min(100);
+                    }
+                }
+                "material_style_accent" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_style_accent = n.min(100);
+                    }
+                }
+                "material_style_fill" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.material_style_fill = n.min(100);
+                    }
+                }
                 "dark_material_glass_tone" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.dark_material_glass_tone = n.clamp(0, 100);
+                    }
+                }
+                "dark_material_style_new" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.dark_material_style_new = b;
+                    }
+                }
+                "dark_material_style_thickness" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_style_thickness = n.min(100);
+                    }
+                }
+                "dark_material_style_accent" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_style_accent = n.min(100);
+                    }
+                }
+                "dark_material_style_fill" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.dark_material_style_fill = n.min(100);
                     }
                 }
                 "save_dir" => cfg.save_dir = unescape_toml(val),
@@ -1435,12 +1533,6 @@ impl AppConfig {
                     let s = unescape_toml(val);
                     if matches!(s.as_str(), "openai" | "ollama" | "anthropic") {
                         cfg.ai_ocr_protocol = s;
-                    }
-                }
-                "update_source" => {
-                    let s = unescape_toml(val);
-                    if matches!(s.as_str(), "auto" | "cnb" | "github") {
-                        cfg.update_source = if s == "auto" { "github".into() } else { s };
                     }
                 }
                 "auto_check_update" => {
@@ -2076,6 +2168,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn removed_update_source_key_is_ignored() {
+        let cfg = AppConfig::from_toml_str("update_source = \"cnb\"\nauto_check_update = false\n");
+        assert!(!cfg.auto_check_update);
+        assert!(!cfg.to_toml_string().contains("update_source"));
+    }
+
+    #[test]
     fn config_round_trip_preserves_fields() {
         let cfg = AppConfig {
             auto_save: true,
@@ -2101,13 +2200,19 @@ mod tests {
             dark_material_opacity: 82,
             dark_material_tint: "indigo".into(),
             material_edge_thickness: 8,
-            material_edge_layers: 6,
+            material_style_new: true,
+            material_style_thickness: 33,
+            material_style_accent: 40,
+            material_style_fill: 20,
+            dark_material_style_new: true,
+            dark_material_style_thickness: 100,
+            dark_material_style_accent: 10,
+            dark_material_style_fill: 60,
             material_edge_light: 0,
             material_edge_intensity: 150,
             material_glass_tone: 60,
             dark_material_glass_tone: 45,
             dark_material_edge_thickness: 0,
-            dark_material_edge_layers: 2,
             dark_material_edge_light: 270,
             ocr_engine: "ai".into(),
             ocr_fallback_windows: false,
@@ -2125,7 +2230,6 @@ mod tests {
             admin_auto_start: true,
             show_floating_dock: false,
             floating_dock_layout: "horizontal".into(),
-            update_source: "github".into(),
             auto_check_update: false,
             ignored_update_version: "v0.4.0".into(),
             show_shortcut_guide: false,

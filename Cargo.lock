@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "din-app"
-version = "0.6.22"
+version = "0.6.23"
 dependencies = [
  "din-capture",
  "din-core",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "din-capture"
-version = "0.6.22"
+version = "0.6.23"
 dependencies = [
  "din-core",
  "thiserror",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "din-core"
-version = "0.6.22"
+version = "0.6.23"
 dependencies = [
  "png",
  "thiserror",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "din-ocr"
-version = "0.6.22"
+version = "0.6.23"
 dependencies = [
  "din-core",
  "rqrr",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "din-platform"
-version = "0.6.22"
+version = "0.6.23"
 dependencies = [
  "din-core",
  "thiserror",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "din-recorder"
-version = "0.6.22"
+version = "0.6.23"
 dependencies = [
  "din-core",
  "tracing",
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "din-stitch"
-version = "0.6.22"
+version = "0.6.23"
 dependencies = [
  "din-core",
 ]
@@ -137,32 +137,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
-name = "g2gen"
-version = "1.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5a7e0eb46f83a20260b850117d204366674e85d3a908d90865c78df9a6b1dfc"
-dependencies = [
- "g2poly",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "g2p"
 version = "1.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "539e2644c030d3bf4cd208cb842d2ce2f80e82e6e8472390bcef83ceba0d80ad"
-dependencies = [
- "g2gen",
- "g2poly",
-]
-
-[[package]]
-name = "g2poly"
-version = "1.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "312d2295c7302019c395cfb90dacd00a82a2eabd700429bba9c7a3f38dbbe11b"
 
 [[package]]
 name = "hashbrown"

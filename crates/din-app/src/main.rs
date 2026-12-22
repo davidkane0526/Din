@@ -707,6 +707,10 @@ fn main() {
     if let Err(err) = run_app() {
         error!("fatal error: {err}");
     }
+    // 主线程的线程局部变量要到进程关闭阶段才析构，此时再释放材质会话或 Direct2D 工厂
+    // 会让进程崩溃（0xc0000005 / 0x87a），所以必须在这里提前释放。
+    din_platform::detach_thread_sessions();
+    text::release_dwrite_cache();
 }
 
 /// 换版本后让资源管理器重新读一次图标：任务栏和固定的快捷方式会缓存旧的 exe 图标，
@@ -984,17 +988,12 @@ unsafe extern "system" fn controller_wnd_proc(
         }
         WM_TIMER if wparam.0 == TIMER_BG_UPDATE_CHECK => {
             let _ = KillTimer(hwnd, TIMER_BG_UPDATE_CHECK);
-            let (enabled, source_key) = {
-                let c = controller.borrow();
-                (c.config.auto_check_update, c.config.update_source.clone())
-            };
-            if !enabled {
+            if !controller.borrow().config.auto_check_update {
                 return LRESULT(0);
             }
-            let pref = updater::UpdateSourcePref::from_key(&source_key);
             let hwnd_raw = hwnd.0 as isize;
             std::thread::spawn(move || {
-                let res = updater::check_latest_release(pref);
+                let res = updater::check_latest_release();
                 let payload = Box::into_raw(Box::new(res));
                 let _ = PostMessageW(
                     HWND(hwnd_raw as *mut _),
@@ -1018,20 +1017,17 @@ unsafe extern "system" fn controller_wnd_proc(
                 if !enabled {
                     return LRESULT(0);
                 }
-                if let updater::UpdateCheckResult::UpdateAvailable {
-                    ref latest, source, ..
-                } = res
-                {
+                if let updater::UpdateCheckResult::UpdateAvailable { ref latest, .. } = res {
                     if *latest == ignored {
                         return LRESULT(0);
                     }
                     updater::sync_cached_from_check_result(&res);
                     controller.borrow().refresh_tray_tooltip();
                     settings_ui::refresh_update_badge();
-                    info!(latest = %latest, source = source.label(), "background update available");
+                    info!(latest = %latest, "background update available");
                     toast::show_action_toast(
                         format!("Din 有新版本 {latest}"),
-                        format!("来自 {} · 点击前往设置，右键托盘可关闭提醒", source.label()),
+                        "点击前往设置，右键托盘可关闭提醒".into(),
                         hwnd,
                         WM_OPEN_UPDATE_SETTINGS,
                     );

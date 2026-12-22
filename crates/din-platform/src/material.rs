@@ -6,11 +6,12 @@
 //! - 系统深浅色偏好探测（`AppsUseLightTheme`）与伴生毛玻璃宿主 HWND 探测。
 
 use std::mem::size_of;
+use std::sync::{Mutex, PoisonError};
 
 use windows::core::w;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindow, GetWindowThreadProcessId, GW_HWNDNEXT,
 };
@@ -340,6 +341,14 @@ extern "system" {
     fn dkm_last_error() -> i32;
     fn dkm_set_glass_edge_v1(hwnd: usize, edge: *const DkmGlassEdgeV1) -> i32;
     fn dkm_set_glass_tone_v1(hwnd: usize, tone: *const DkmGlassToneV1) -> i32;
+    // 由 native/glass_style_bridge.cpp 导出，参数由 DKMaterial 归一化。
+    fn din_set_glass_style(
+        hwnd: usize,
+        thickness: f32,
+        accent_rgb: u32,
+        accent: f32,
+        fill: f32,
+    ) -> i32;
 }
 
 /// 材质外观参数配置。
@@ -396,15 +405,13 @@ impl GlassParams {
     }
 }
 
-/// 玻璃厚度：在玻璃轮廓内侧叠几层高光描边，让面板看起来有厚度。
+/// 玻璃厚度：沿玻璃轮廓内侧画一圈倒角高光，让面板看起来有厚度；开启玻璃样式时边缘还会折射背景。
 ///
 /// 由桌面亚克力（3）、液态玻璃（6）、持久亚克力（8）画在背后的伴生玻璃里；其他材质不画。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassEdge {
     /// 整条立体边的宽度（0–16 DIP），0 = 不画。
     pub thickness_dip: f32,
-    /// 叠几层描边（1–8），第 3 层起向内逐层变淡。
-    pub layers: u32,
     /// 光从哪边来：0 上、90 右、180 下、270 左，315 = 左上。
     pub light_angle_deg: f32,
     /// 高光强度（0–200%），100 = 标准。
@@ -415,7 +422,6 @@ impl Default for GlassEdge {
     fn default() -> Self {
         Self {
             thickness_dip: 4.0,
-            layers: 4,
             light_angle_deg: 315.0,
             intensity: 100.0,
         }
@@ -428,7 +434,8 @@ impl GlassEdge {
             struct_size: size_of::<DkmGlassEdgeV1>() as u32,
             abi_version: DKM_ABI_VERSION_1,
             thickness_dip: self.thickness_dip.clamp(0.0, 16.0),
-            layers: self.layers.clamp(1, 8),
+            // DKMaterial 1.3 起立体边逐像素绘制，不再使用层数；仍需给出合法值。
+            layers: 2,
             light_angle_deg: self.light_angle_deg.rem_euclid(360.0),
             intensity: self.intensity.clamp(0.0, 200.0),
         }
@@ -491,6 +498,22 @@ impl GlassTone {
             exponent,
         }
     }
+}
+
+/// 玻璃样式（DKMaterial 1.3 预览）：由厚度统一决定模糊、饱和度与明暗，颜色取自背景。
+///
+/// 只有桌面亚克力（3）和持久亚克力（8）会画；设置后这两种材质不再使用 [`GlassParams`] 的
+/// 颜色、模糊、染色、叠层、饱和度、亮度、系统亮度，也不再使用 [`GlassTone`]。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassStyle {
+    /// 0 = 超薄，1/3 = 薄，2/3 = 标准，1 = 厚。
+    pub thickness: f32,
+    /// 强调色 `0x00RRGGBB`。
+    pub accent_rgb: u32,
+    /// 强调色浓度 0..=1，0 = 不着色。
+    pub accent: f32,
+    /// 整块玻璃上叠的卡片底色 0..=1。
+    pub fill: f32,
 }
 
 /// 系统材质能力快照。
@@ -581,6 +604,52 @@ pub fn material_last_error() -> i32 {
     }
 }
 
+/// 尚未解除的材质会话：`(挂载线程, HWND)`。
+static LIVE_SESSIONS: LiveSessions = LiveSessions(Mutex::new(Vec::new()));
+
+struct LiveSessions(Mutex<Vec<(u32, usize)>>);
+
+impl LiveSessions {
+    fn with<R>(&self, f: impl FnOnce(&mut Vec<(u32, usize)>) -> R) -> R {
+        f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn add(&self, thread: u32, hwnd: usize) {
+        self.with(|live| {
+            live.retain(|&(_, h)| h != hwnd);
+            live.push((thread, hwnd));
+        });
+    }
+
+    /// 返回会话此前是否仍挂载；已被统一解除时为 `false`。
+    fn remove(&self, hwnd: usize) -> bool {
+        self.with(|live| {
+            let before = live.len();
+            live.retain(|&(_, h)| h != hwnd);
+            live.len() != before
+        })
+    }
+
+    fn take_thread(&self, thread: u32) -> Vec<usize> {
+        self.with(|live| {
+            let taken = live.iter().filter(|s| s.0 == thread).map(|s| s.1).collect();
+            live.retain(|s| s.0 != thread);
+            taken
+        })
+    }
+}
+
+/// 解除当前线程的全部材质会话，必须在主线程退出 `main` 之前调用。
+///
+/// 窗口状态多存放在 `thread_local!` 中，主线程的线程局部变量要到 `ExitProcess` 才析构，
+/// 而 DKMaterial 的全局会话表那时已经释放，再 `dkm_detach` 就会访问失效内存。
+/// 这里提前解除后，之后的 [`MaterialSession`] 析构不再调用引擎。
+pub fn detach_thread_sessions() {
+    for hwnd in LIVE_SESSIONS.take_thread(unsafe { GetCurrentThreadId() }) {
+        unsafe { dkm_detach(hwnd) };
+    }
+}
+
 /// 绑定单个 `HWND` 的 RAII 材质会话，析构时自动 `dkm_detach`。
 #[derive(Debug, Default)]
 pub struct MaterialSession {
@@ -615,6 +684,7 @@ impl MaterialSession {
         let hr = unsafe { dkm_attach_v1(target, role as u32, kind.to_abi(), &abi) };
         if hr >= 0 {
             self.hwnd = target;
+            LIVE_SESSIONS.add(unsafe { GetCurrentThreadId() }, target);
             Ok(())
         } else {
             self.hwnd = 0;
@@ -656,6 +726,27 @@ impl MaterialSession {
         }
         let abi = tone.to_abi();
         let hr = unsafe { dkm_set_glass_tone_v1(self.hwnd, &abi) };
+        if hr >= 0 {
+            Ok(())
+        } else {
+            Err(hr)
+        }
+    }
+
+    /// 设置玻璃样式，直到会话解除前一直生效。当前后端不画时返回 `E_NOTIMPL`。
+    pub fn set_glass_style(&self, style: &GlassStyle) -> Result<(), i32> {
+        if self.hwnd == 0 {
+            return Err(-2147024890); // E_HANDLE
+        }
+        let hr = unsafe {
+            din_set_glass_style(
+                self.hwnd,
+                style.thickness,
+                style.accent_rgb,
+                style.accent,
+                style.fill,
+            )
+        };
         if hr >= 0 {
             Ok(())
         } else {
@@ -748,8 +839,8 @@ impl MaterialSession {
         if self.hwnd != 0 {
             let target = self.hwnd;
             self.hwnd = 0;
-            unsafe {
-                dkm_detach(target);
+            if LIVE_SESSIONS.remove(target) {
+                unsafe { dkm_detach(target) };
             }
         }
     }
@@ -839,6 +930,19 @@ mod tests {
     }
 
     #[test]
+    fn detached_sessions_are_not_detached_again() {
+        let live = LiveSessions(Mutex::new(Vec::new()));
+        live.add(1, 10);
+        live.add(1, 11);
+        live.add(2, 20);
+        live.add(1, 10); // 同一窗口重复挂载只算一个会话
+        assert_eq!(live.take_thread(1), vec![11, 10]);
+        assert!(!live.remove(10));
+        assert!(live.remove(20)); // 其他线程的会话不受影响
+        assert!(!live.remove(20));
+    }
+
+    #[test]
     fn material_kind_keys_and_abi_round_trip() {
         for kind in [
             MaterialKind::Solid,
@@ -863,13 +967,12 @@ mod tests {
     fn glass_edge_abi_clamps() {
         let edge = GlassEdge {
             thickness_dip: 40.0,
-            layers: 0,
             light_angle_deg: -45.0,
             intensity: 900.0,
         }
         .to_abi();
         assert_eq!(edge.thickness_dip, 16.0);
-        assert_eq!(edge.layers, 1);
+        assert_eq!(edge.layers, 2);
         assert_eq!(edge.light_angle_deg, 315.0);
         assert_eq!(edge.intensity, 200.0);
     }

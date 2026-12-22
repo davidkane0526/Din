@@ -8,10 +8,11 @@ members = [
     "crates/din-stitch",
     "crates/din-recorder",
     "crates/din-app",
+    "crates/g2p",
 ]
 
 [workspace.package]
-version = "0.6.22"
+version = "0.6.23"
 edition = "2021"
 license = "MIT"
 
@@ -27,6 +28,10 @@ rqrr = { version = "0.9", default-features = false }
 thiserror = "2"
 tracing = { version = "0.1", features = ["release_max_level_warn"] }
 windows = "0.58"
+
+# 去掉 rqrr 依赖链中 128 KB 的有限域乘法表，见 crates/g2p。
+[patch.crates-io]
+g2p = { path = "crates/g2p" }
 
 [profile.release]
 opt-level = "z"

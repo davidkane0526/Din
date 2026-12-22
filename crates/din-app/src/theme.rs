@@ -82,6 +82,19 @@ impl MaterialTint {
         }
     }
 
+    /// 新材质样式的强调色（`0x00RRGGBB`）；`Auto` 不着色。
+    pub const fn accent_rgb(self) -> Option<u32> {
+        match self {
+            Self::Auto => None,
+            Self::Slate => Some(0x0064_748B),
+            Self::Graphite => Some(0x006B_7280),
+            Self::Indigo => Some(0x0063_66F1),
+            Self::Teal => Some(0x0014_B8A6),
+            Self::Amber => Some(0x00F5_9E0B),
+            Self::Rose => Some(0x00F4_3F5E),
+        }
+    }
+
     /// 面板背景要混入的色调；`Auto` 不混色。
     pub fn panel_tint(self, dark: bool) -> Option<Rgba> {
         if self == Self::Auto {
@@ -459,6 +472,8 @@ pub const DANGER: Rgba = Rgba::new(0xE0, 0x3A, 0x3A, 0xFF);
 pub const DANGER_SOFT: Rgba = Rgba::new(0xFD, 0xEC, 0xEC, 0xFF);
 pub const DANGER_BTN_BG: Rgba = Rgba::new(0xF0, 0x5B, 0x5B, 0xFF);
 pub const DANGER_BTN_HOVER: Rgba = Rgba::new(0xE0, 0x3A, 0x3A, 0xFF);
+/// 进行中按钮的底色：比强调色深，白字在底色与填充上都清晰。
+pub const ACCENT_TRACK: Rgba = Rgba::new(0x1B, 0x4F, 0x93, 0xFF);
 pub const ACCENT_HOVER: Rgba = Rgba::new(0x19, 0x76, 0xEB, 0xFF);
 pub const SUCCESS_GREEN: Rgba = Rgba::new(0x63, 0xD4, 0x4A, 0xFF);
 pub const SUCCESS_SOFT: Rgba = Rgba::new(0xE8, 0xF8, 0xEC, 0xFF);
