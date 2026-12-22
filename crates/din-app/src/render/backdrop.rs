@@ -200,46 +200,47 @@ impl Surface<'_> {
         let hy = r.height as f32 * 0.5 - radius;
         let ta = tint_a as f32 / 255.0;
         let tint_rgb = [tint.b as f32, tint.g as f32, tint.r as f32];
+        let target_luma = 0.0722 * tint_rgb[0] + 0.7152 * tint_rgb[1] + 0.2126 * tint_rgb[2];
+        let adjust_brightness = (brightness - 1.0).abs() >= f32::EPSILON;
 
-        for row in 0..clip.height as usize {
+        let src_rows = backdrop.as_chunks::<4>().0.chunks_exact(cw);
+        for (row, src) in src_rows.take(clip.height as usize).enumerate() {
             let py = clip.y + row as i32;
             let dy = (py as f32 + 0.5 - cy).abs() - hy;
-            for col in 0..cw {
+            let start = (py as usize * self.width + clip.x as usize) * 4;
+            let dst = self.bgra[start..start + cw * 4].as_chunks_mut::<4>().0;
+            for (col, (s, d)) in src.iter().zip(dst).enumerate() {
                 let px = clip.x + col as i32;
                 let dx = (px as f32 + 0.5 - cx).abs() - hx;
-                let cov = (0.5 - sd_rounded_box(dx, dy, radius)).clamp(0.0, 1.0);
+                // 面板内部（圆角圆心连线以内）必然全覆盖，省去逐像素开方。
+                let cov = if radius >= 0.5 && dx.max(dy) <= 0.0 {
+                    1.0
+                } else {
+                    (0.5 - sd_rounded_box(dx, dy, radius)).clamp(0.0, 1.0)
+                };
                 if cov <= 0.0 {
                     continue;
                 }
-                let si = (row * cw + col) * 4;
-                let mut m = [
-                    backdrop[si] as f32,
-                    backdrop[si + 1] as f32,
-                    backdrop[si + 2] as f32,
-                ];
+                let mut m = [s[0] as f32, s[1] as f32, s[2] as f32];
                 saturate(&mut m, saturation);
-                if (brightness - 1.0).abs() >= f32::EPSILON {
+                if adjust_brightness {
                     for c in &mut m {
                         *c = (*c * brightness).clamp(0.0, 255.0);
                     }
                 }
                 if luminosity_mix > 0.0 {
                     let luma = 0.0722 * m[0] + 0.7152 * m[1] + 0.2126 * m[2];
-                    let target_luma =
-                        0.0722 * tint_rgb[0] + 0.7152 * tint_rgb[1] + 0.2126 * tint_rgb[2];
                     let lift = (target_luma - luma) * luminosity_mix;
                     for c in &mut m {
                         *c = (*c + lift).clamp(0.0, 255.0);
                     }
                 }
-                let di = (py as usize * self.width + px as usize) * 4;
                 for c in 0..3 {
                     let mat = m[c] * (1.0 - ta) + tint_rgb[c] * ta;
-                    let old = self.bgra[di + c] as f32;
-                    self.bgra[di + c] =
-                        (old * (1.0 - cov) + mat * cov).round().clamp(0.0, 255.0) as u8;
+                    // 加 0.5 截断即四舍五入，`as u8` 自带饱和，不必再调用较慢的 `round`。
+                    d[c] = (d[c] as f32 * (1.0 - cov) + mat * cov + 0.5) as u8;
                 }
-                self.bgra[di + 3] = 255;
+                d[3] = 255;
             }
         }
     }
@@ -319,45 +320,72 @@ pub(crate) fn box_blur_3pass(buf: &mut [u8], w: usize, h: usize, radius: usize) 
 }
 
 fn box_blur_h(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
-    let win = (2 * r + 1) as u32;
-    for y in 0..h {
-        let row = y * w * 4;
-        for c in 0..3 {
-            let at = |x: isize| -> u32 {
-                let xi = x.clamp(0, w as isize - 1) as usize;
-                src[row + xi * 4 + c] as u32
-            };
-            let mut sum: u32 = (-(r as isize)..=r as isize).map(at).sum();
-            for x in 0..w {
-                dst[row + x * 4 + c] = ((sum + win / 2) / win) as u8;
-                sum += at(x as isize + r as isize + 1);
-                sum -= at(x as isize - r as isize);
-            }
+    let avg = BoxAverage::new(r);
+    let rows = src.as_chunks::<4>().0.chunks_exact(w);
+    let out = dst.as_chunks_mut::<4>().0.chunks_exact_mut(w);
+    for (row, out) in rows.zip(out).take(h) {
+        let mut sum = [0u32; 3];
+        for i in 0..=2 * r {
+            slide(&mut sum, &row[i.saturating_sub(r).min(w - 1)], &[0; 4]);
         }
-        for x in 0..w {
-            dst[row + x * 4 + 3] = 255;
+        for (x, px) in out.iter_mut().enumerate() {
+            *px = avg.pixel(&sum);
+            slide(
+                &mut sum,
+                &row[(x + r + 1).min(w - 1)],
+                &row[x.saturating_sub(r)],
+            );
         }
     }
 }
 
+/// 按行推进、每列各记一个窗口和，避免逐列跨行读取造成的缓存失效。
 fn box_blur_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
-    let win = (2 * r + 1) as u32;
-    for x in 0..w {
-        for c in 0..3 {
-            let at = |y: isize| -> u32 {
-                let yi = y.clamp(0, h as isize - 1) as usize;
-                src[(yi * w + x) * 4 + c] as u32
-            };
-            let mut sum: u32 = (-(r as isize)..=r as isize).map(at).sum();
-            for y in 0..h {
-                dst[(y * w + x) * 4 + c] = ((sum + win / 2) / win) as u8;
-                sum += at(y as isize + r as isize + 1);
-                sum -= at(y as isize - r as isize);
-            }
+    let avg = BoxAverage::new(r);
+    let src = src.as_chunks::<4>().0;
+    let row = |y: usize| &src[y.min(h - 1) * w..][..w];
+    let mut sums = vec![[0u32; 3]; w];
+    for i in 0..=2 * r {
+        for (sum, px) in sums.iter_mut().zip(row(i.saturating_sub(r))) {
+            slide(sum, px, &[0; 4]);
         }
-        for y in 0..h {
-            dst[(y * w + x) * 4 + 3] = 255;
+    }
+    let out = dst.as_chunks_mut::<4>().0.chunks_exact_mut(w);
+    for (y, out) in out.enumerate().take(h) {
+        let edges = row(y + r + 1).iter().zip(row(y.saturating_sub(r)));
+        for ((px, sum), (add, sub)) in out.iter_mut().zip(&mut sums).zip(edges) {
+            *px = avg.pixel(sum);
+            slide(sum, add, sub);
         }
+    }
+}
+
+#[inline(always)]
+fn slide(sum: &mut [u32; 3], add: &[u8; 4], sub: &[u8; 4]) {
+    for c in 0..3 {
+        sum[c] = sum[c] + add[c] as u32 - sub[c] as u32;
+    }
+}
+
+/// 窗口均值（四舍五入）。用乘倒数代替除法；窗口和不超过 `255 * 129`，结果与整除一致。
+struct BoxAverage {
+    half: u32,
+    inv: u64,
+}
+
+impl BoxAverage {
+    fn new(r: usize) -> Self {
+        let win = 2 * r as u32 + 1;
+        Self {
+            half: win / 2,
+            inv: (1 << 32) / win as u64 + 1,
+        }
+    }
+
+    #[inline(always)]
+    fn pixel(&self, sum: &[u32; 3]) -> [u8; 4] {
+        let [b, g, r] = sum.map(|s| (((s + self.half) as u64 * self.inv) >> 32) as u8);
+        [b, g, r, 255]
     }
 }
 
@@ -415,6 +443,41 @@ mod tests {
         assert!(px(w / 2 - 1) > 0 && px(w / 2 - 1) < 200);
         assert!(px(w / 2) > 0 && px(w / 2) < 200);
         assert!(buf.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    }
+
+    /// 滑动窗口实现必须与逐像素取窗口均值的定义完全一致，包括小于半径的窄图。
+    #[test]
+    fn blur_matches_definition() {
+        fn naive(src: &[u8], w: usize, h: usize, r: isize, dx: usize, dy: usize) -> Vec<u8> {
+            let win = 2 * r as u32 + 1;
+            let mut out = src.to_vec();
+            for y in 0..h {
+                for x in 0..w {
+                    for c in 0..3 {
+                        let sum: u32 = (-r..=r)
+                            .map(|k| {
+                                let sx = (x as isize + k * dx as isize).clamp(0, w as isize - 1);
+                                let sy = (y as isize + k * dy as isize).clamp(0, h as isize - 1);
+                                src[(sy as usize * w + sx as usize) * 4 + c] as u32
+                            })
+                            .sum();
+                        out[(y * w + x) * 4 + c] = ((sum + win / 2) / win) as u8;
+                    }
+                    out[(y * w + x) * 4 + 3] = 255;
+                }
+            }
+            out
+        }
+        for (w, h, r) in [(1, 1, 3), (5, 3, 9), (23, 17, 4), (40, 2, 64)] {
+            let mut buf: Vec<u8> = (0..w * h * 4).map(|i| (i * 97 % 251) as u8).collect();
+            let mut want = buf.clone();
+            for _ in 0..3 {
+                want = naive(&want, w, h, r as isize, 1, 0);
+                want = naive(&want, w, h, r as isize, 0, 1);
+            }
+            box_blur_3pass(&mut buf, w, h, r);
+            assert_eq!(buf, want, "{w}x{h} r={r}");
+        }
     }
 
     #[test]

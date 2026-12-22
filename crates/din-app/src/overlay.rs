@@ -13,8 +13,8 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint,
-    GetUpdateRect, InvalidateRect, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
+    GetUpdateRect, InvalidateRect, SelectObject, UpdateWindow, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::Ime::{
@@ -390,6 +390,19 @@ impl ActiveOverlay {
         );
         session.quick_copy_mode = options.quick_copy_mode;
         session.apply_annotation_prefs(&options.annotation_prefs);
+        if let Some(viewport) = &options.pin_viewport {
+            viewport.copy_visible_pixels(&mut session.snapshot, viewport.screen_rect);
+        }
+        // 压暗底图、后备缓冲和字体与元素无关，先备好再等元素采集：两段时间重叠，不累加到首帧。
+        let mut prepared = Vec::with_capacity(monitors.len());
+        for monitor in &monitors {
+            let b = monitor.bounds;
+            prepared.push((
+                MonitorCache::build(&session.snapshot, monitor),
+                BackBuffer::new(b.width as i32, b.height as i32)?,
+                FontSet::new(monitor.scale_factor().clamp(1.0, 3.0)),
+            ));
+        }
         // 首帧渲染前合入已就绪的结果，光标下的元素一出现就是正确的高亮。
         snap_tracker.wait_initial();
         session.apply_snap_updates(snap_tracker.drain());
@@ -400,7 +413,6 @@ impl ActiveOverlay {
         if let Some(viewport) = &options.pin_viewport {
             session.pin_image_bounds = Some(viewport.frame.bounds);
             session.selection = Some(viewport.screen_rect);
-            viewport.copy_visible_pixels(&mut session.snapshot, viewport.screen_rect);
         }
 
         let external_dkm_panels = !crate::ui_snapshot::enabled();
@@ -422,11 +434,10 @@ impl ActiveOverlay {
         }));
 
         let mut ctx_vec = Vec::with_capacity(monitors.len());
-        for (idx, monitor) in monitors.iter().enumerate() {
+        for ((idx, monitor), (cache, mut backbuffer, fonts)) in
+            monitors.iter().enumerate().zip(prepared)
+        {
             let b = monitor.bounds;
-            let mut backbuffer = BackBuffer::new(b.width as i32, b.height as i32)?;
-            let cache = MonitorCache::build(&shared.borrow().session.snapshot, monitor);
-            let fonts = FontSet::new(monitor.scale_factor().clamp(1.0, 3.0));
             let mut render_state = MonitorRenderState::default();
             let output = render_monitor_incremental_with_external_panels(
                 &shared.borrow().session,
@@ -489,6 +500,15 @@ impl ActiveOverlay {
             shared.borrow_mut().windows.push(hwnd);
         }
 
+        // 立即把已渲染好的首帧画上屏。WM_PAINT 要等本函数返回、消息循环空闲后才会派发，
+        // 若留到那时，下面抢前台和挂载材质浮窗（建窗口、建合成层）的耗时都会算进首帧。
+        let hwnds = shared.borrow().windows.clone();
+        for &hwnd in &hwnds {
+            unsafe {
+                let _ = UpdateWindow(hwnd);
+            }
+        }
+
         if !focus_hwnd.0.is_null() {
             unsafe {
                 let _ = RegisterHotKey(
@@ -502,9 +522,9 @@ impl ActiveOverlay {
                 // 注意任务管理器开启「始终置顶」时位于更高的系统窗口带
                 // （ZBID_SYSTEM_TOOLS），普通 topmost 遮罩按 Windows 设计
                 // 无法盖住它，管理员权限也不改变窗口带，见 README 说明。
-                for hwnd in &shared.borrow().windows {
+                for &hwnd in &hwnds {
                     let _ = SetWindowPos(
-                        *hwnd,
+                        hwnd,
                         HWND_TOPMOST,
                         0,
                         0,
