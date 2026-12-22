@@ -1,7 +1,8 @@
 use std::mem::size_of;
 
 use din_core::PhysicalRect;
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows::core::w;
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
@@ -10,9 +11,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetLayeredWindowAttributes, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    EnumWindows, FindWindowExW, GetAncestor, GetClassNameW, GetLayeredWindowAttributes,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    WindowFromPoint, GA_ROOT, GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 /// 窗口内单个可吸附元素；父节点下标总小于自身下标（广度优先写入）。
@@ -54,7 +56,47 @@ pub fn enumerate_visible_windows(virtual_bounds: PhysicalRect) -> Vec<SnapWindow
         );
     }
 
-    state.windows
+    let mut windows = shell_panels(&state);
+    windows.append(&mut state.windows);
+    windows
+}
+
+/// 补齐 `EnumWindows` 不返回的系统面板：开始菜单、通知中心等位于更高的窗口带，
+/// 打开时连任务栏也会一并移入该带，只能按类名查找。
+fn shell_panels(listed: &EnumState) -> Vec<SnapWindow> {
+    let mut found = EnumState {
+        current_pid: listed.current_pid,
+        bounds: listed.bounds,
+        windows: Vec::new(),
+    };
+    for class in [w!("Windows.UI.Core.CoreWindow"), w!("Shell_TrayWnd")] {
+        let mut prev = HWND::default();
+        while let Ok(hwnd) = unsafe { FindWindowExW(None, prev, class, None) } {
+            if hwnd.0.is_null() {
+                break;
+            }
+            prev = hwnd;
+            if !listed.windows.iter().any(|w| w.hwnd == hwnd.0 as isize) {
+                let _ = unsafe {
+                    enum_window_proc(hwnd, LPARAM(&mut found as *mut EnumState as isize))
+                };
+            }
+        }
+    }
+    // 按类名查找拿不到可靠的前后顺序，且搜索面板会以透明窗口叠在开始菜单上，
+    // 因此只保留中心点确实由自己接收鼠标的面板。
+    found.windows.retain(|w| {
+        let center = POINT {
+            x: w.bounds.x + w.bounds.width as i32 / 2,
+            y: w.bounds.y + w.bounds.height as i32 / 2,
+        };
+        let hit = unsafe { GetAncestor(WindowFromPoint(center), GA_ROOT) };
+        hit.0 as isize == w.hwnd
+    });
+    for w in &mut found.windows {
+        w.is_popup = true;
+    }
+    found.windows
 }
 
 unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
