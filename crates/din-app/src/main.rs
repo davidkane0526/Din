@@ -707,6 +707,10 @@ fn main() {
     if let Err(err) = run_app() {
         error!("fatal error: {err}");
     }
+    // 主线程的线程局部变量要到进程关闭阶段才析构，此时再释放材质会话或 Direct2D 工厂
+    // 会让进程崩溃（0xc0000005 / 0x87a），所以必须在这里提前释放。
+    din_platform::detach_thread_sessions();
+    text::release_dwrite_cache();
 }
 
 /// 换版本后让资源管理器重新读一次图标：任务栏和固定的快捷方式会缓存旧的 exe 图标，

@@ -30,9 +30,9 @@ pub use hotkey::{
 };
 pub use instance::SingleInstance;
 pub use material::{
-    find_backdrop_host_hwnd, is_system_dark_mode, material_abi_version, material_last_error,
-    query_material_capabilities, BlendPolicy, DkmControlShapeV1, GlassEdge, GlassFlags,
-    GlassParams, GlassStyle, GlassTone, MaterialBackend, MaterialCapabilities,
+    detach_thread_sessions, find_backdrop_host_hwnd, is_system_dark_mode, material_abi_version,
+    material_last_error, query_material_capabilities, BlendPolicy, DkmControlShapeV1, GlassEdge,
+    GlassFlags, GlassParams, GlassStyle, GlassTone, MaterialBackend, MaterialCapabilities,
     MaterialFallbackReason, MaterialKind, MaterialResult, MaterialSession, SurfaceRole,
 };
 pub use memory::{process_memory_usage, trim_working_set};

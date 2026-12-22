@@ -6,11 +6,12 @@
 //! - 系统深浅色偏好探测（`AppsUseLightTheme`）与伴生毛玻璃宿主 HWND 探测。
 
 use std::mem::size_of;
+use std::sync::{Mutex, PoisonError};
 
 use windows::core::w;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindow, GetWindowThreadProcessId, GW_HWNDNEXT,
 };
@@ -603,6 +604,52 @@ pub fn material_last_error() -> i32 {
     }
 }
 
+/// 尚未解除的材质会话：`(挂载线程, HWND)`。
+static LIVE_SESSIONS: LiveSessions = LiveSessions(Mutex::new(Vec::new()));
+
+struct LiveSessions(Mutex<Vec<(u32, usize)>>);
+
+impl LiveSessions {
+    fn with<R>(&self, f: impl FnOnce(&mut Vec<(u32, usize)>) -> R) -> R {
+        f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn add(&self, thread: u32, hwnd: usize) {
+        self.with(|live| {
+            live.retain(|&(_, h)| h != hwnd);
+            live.push((thread, hwnd));
+        });
+    }
+
+    /// 返回会话此前是否仍挂载；已被统一解除时为 `false`。
+    fn remove(&self, hwnd: usize) -> bool {
+        self.with(|live| {
+            let before = live.len();
+            live.retain(|&(_, h)| h != hwnd);
+            live.len() != before
+        })
+    }
+
+    fn take_thread(&self, thread: u32) -> Vec<usize> {
+        self.with(|live| {
+            let taken = live.iter().filter(|s| s.0 == thread).map(|s| s.1).collect();
+            live.retain(|s| s.0 != thread);
+            taken
+        })
+    }
+}
+
+/// 解除当前线程的全部材质会话，必须在主线程退出 `main` 之前调用。
+///
+/// 窗口状态多存放在 `thread_local!` 中，主线程的线程局部变量要到 `ExitProcess` 才析构，
+/// 而 DKMaterial 的全局会话表那时已经释放，再 `dkm_detach` 就会访问失效内存。
+/// 这里提前解除后，之后的 [`MaterialSession`] 析构不再调用引擎。
+pub fn detach_thread_sessions() {
+    for hwnd in LIVE_SESSIONS.take_thread(unsafe { GetCurrentThreadId() }) {
+        unsafe { dkm_detach(hwnd) };
+    }
+}
+
 /// 绑定单个 `HWND` 的 RAII 材质会话，析构时自动 `dkm_detach`。
 #[derive(Debug, Default)]
 pub struct MaterialSession {
@@ -637,6 +684,7 @@ impl MaterialSession {
         let hr = unsafe { dkm_attach_v1(target, role as u32, kind.to_abi(), &abi) };
         if hr >= 0 {
             self.hwnd = target;
+            LIVE_SESSIONS.add(unsafe { GetCurrentThreadId() }, target);
             Ok(())
         } else {
             self.hwnd = 0;
@@ -791,8 +839,8 @@ impl MaterialSession {
         if self.hwnd != 0 {
             let target = self.hwnd;
             self.hwnd = 0;
-            unsafe {
-                dkm_detach(target);
+            if LIVE_SESSIONS.remove(target) {
+                unsafe { dkm_detach(target) };
             }
         }
     }
@@ -879,6 +927,19 @@ mod tests {
         let base = std::ptr::addr_of!(sample) as usize;
         let policy_off = std::ptr::addr_of!(sample.blend_policy) as usize - base;
         assert_eq!(policy_off, 48);
+    }
+
+    #[test]
+    fn detached_sessions_are_not_detached_again() {
+        let live = LiveSessions(Mutex::new(Vec::new()));
+        live.add(1, 10);
+        live.add(1, 11);
+        live.add(2, 20);
+        live.add(1, 10); // 同一窗口重复挂载只算一个会话
+        assert_eq!(live.take_thread(1), vec![11, 10]);
+        assert!(!live.remove(10));
+        assert!(live.remove(20)); // 其他线程的会话不受影响
+        assert!(!live.remove(20));
     }
 
     #[test]
