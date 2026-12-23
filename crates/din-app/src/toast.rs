@@ -9,31 +9,26 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 
-use din_core::PhysicalRect;
+use crate::host::Screen;
+use din_core::ScreenCapture;
 use din_platform::SurfaceRole;
+use din_ui_core::toast::{close_button_rect, rasterize_pill, rasterize_toast, ToastView};
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, KillTimer, PostMessageW,
-    RegisterClassW, SetTimer, ShowWindow, SystemParametersInfoW, CS_HREDRAW, CS_VREDRAW,
-    SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SW_SHOWNOACTIVATE,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEMOVE,
-    WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, PostMessageW, RegisterClassW,
+    SetTimer, ShowWindow, CS_HREDRAW, CS_VREDRAW, SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::floating_ui::{
-    apply_cursor, mouse_point, present_layered_premultiplied, track_mouse_leave,
-    window_scale_factor, CursorKind, WM_MOUSELEAVE,
-};
-use crate::icons::{draw_checkmark_icon, draw_toolbar_icon_sized};
+use crate::floating_ui::Win32Window;
+use crate::floating_ui::{apply_cursor, mouse_point, track_mouse_leave, CursorKind, WM_MOUSELEAVE};
 use crate::material_host::{active_palette, WindowMaterial};
-use crate::render::Surface;
-use crate::session::ToolbarAction;
-use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::{ACCENT, SUCCESS_GREEN};
+use crate::text::{measure_text_width, FontSet, TextStyle};
+use din_ui_core::window::FloatingWindow;
 
 const TOAST_CLASS: windows::core::PCWSTR = w!("Din.FloatingToastWindow");
 const TIMER_DISMISS: usize = 1;
@@ -67,13 +62,6 @@ struct ToastState {
     hovered: bool,
     close_hovered: bool,
     tracking: bool,
-}
-
-/// 计算通知卡片右上角关闭按钮区域（位于标题行右侧、副标题行上方，互不遮挡）。
-fn close_button_rect(width: i32, scale: f32) -> PhysicalRect {
-    let sz = (22.0 * scale).round() as i32;
-    let margin = (8.0 * scale).round() as i32;
-    PhysicalRect::new((width - sz - margin).max(0), margin, sz as u32, sz as u32)
 }
 
 thread_local! {
@@ -163,18 +151,21 @@ fn show_toast_positioned(
         }
     });
 
-    let work = primary_work_area();
-    let scale = window_scale_factor(HWND::default());
+    let work = Screen.primary_work_area();
+    let scale = Win32Window(HWND::default()).scale_factor();
     let width = (340.0 * scale).round() as i32;
     let height = (68.0 * scale).round() as i32;
     let margin = (18.0 * scale).round() as i32;
     let (x, y) = if centered {
         (
-            work.left + ((work.right - work.left) - width) / 2,
-            work.top + ((work.bottom - work.top) - height) / 2,
+            work.x + (work.width as i32 - width) / 2,
+            work.y + (work.height as i32 - height) / 2,
         )
     } else {
-        (work.right - width - margin, work.bottom - height - margin)
+        (
+            work.right() - width - margin,
+            work.bottom() - height - margin,
+        )
     };
 
     let Ok(hwnd) = (unsafe {
@@ -225,29 +216,6 @@ fn show_toast_positioned(
     ACTIVE_TOAST.with(|slot| *slot.borrow_mut() = Some(state));
 }
 
-fn primary_work_area() -> RECT {
-    let mut rc = RECT::default();
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some((&mut rc as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok()
-    };
-    if ok && rc.right > rc.left && rc.bottom > rc.top {
-        rc
-    } else {
-        RECT {
-            left: 0,
-            top: 0,
-            right: unsafe { GetSystemMetrics(SM_CXSCREEN) },
-            bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) },
-        }
-    }
-}
-
 fn reveal_in_explorer(path: &Path) {
     let mut arg = String::from("/select,");
     arg.push_str(&path.to_string_lossy());
@@ -255,124 +223,21 @@ fn reveal_in_explorer(path: &Path) {
 }
 
 fn present_toast(st: &mut ToastState, pos: Option<(i32, i32)>) {
-    let w = st.width;
-    let h = st.height;
-    let s = st.scale;
-    let radius = 11.0 * s;
+    let view = ToastView {
+        width: st.width,
+        height: st.height,
+        scale: st.scale,
+        title: &st.title,
+        subtitle: &st.subtitle,
+        is_update: matches!(st.action, ToastAction::PostMessage { .. }),
+        clickable: st.action.is_clickable(),
+        hovered: st.hovered,
+        close_hovered: st.close_hovered,
+    };
     let palette = active_palette(st.material.is_translucent());
-    let full = PhysicalRect::new(0, 0, w as u32, h as u32);
-    let clickable = st.action.is_clickable();
-    let action_hovered = st.hovered && !st.close_hovered && clickable;
-    let border_color = if action_hovered {
-        ACCENT
-    } else {
-        palette.border
-    };
-    let close_rect = close_button_rect(w, s);
-
-    {
-        let mut surface = Surface::new_premultiplied(w as usize, h as usize, &mut st.bgra);
-        surface.clear_transparent();
-        surface.fill_rounded_rect(full, radius, palette.toolbar_bg);
-        surface.stroke_rounded_rect(full, radius, (1.2 * s).max(1.0), border_color);
-
-        let badge_d = 32.0 * s;
-        let bx = 14.0 * s + badge_d * 0.5;
-        let by = h as f32 * 0.5;
-        match st.action {
-            ToastAction::PostMessage { .. } => {
-                // 新版本提醒：浅蓝底圆 + 向上升级箭头 + 右上小红点
-                surface.fill_circle(
-                    bx,
-                    by,
-                    badge_d * 0.5,
-                    if palette.is_dark {
-                        din_core::Rgba::new(0x1D, 0x35, 0x57, 0xFF)
-                    } else {
-                        din_core::Rgba::new(0xE8, 0xF3, 0xFF, 0xFF)
-                    },
-                );
-                let aw = 1.8 * s;
-                let top_y = by - 6.0 * s;
-                let bot_y = by + 6.0 * s;
-                surface.draw_line_aa(bx, bot_y, bx, top_y, aw, ACCENT);
-                surface.draw_line_aa(bx, top_y, bx - 4.8 * s, top_y + 4.8 * s, aw, ACCENT);
-                surface.draw_line_aa(bx, top_y, bx + 4.8 * s, top_y + 4.8 * s, aw, ACCENT);
-                surface.fill_circle(
-                    bx + badge_d * 0.34,
-                    by - badge_d * 0.34,
-                    4.2 * s,
-                    din_core::Rgba::new(0xEF, 0x44, 0x44, 0xFF),
-                );
-            }
-            _ => {
-                surface.fill_circle(bx, by, badge_d * 0.5, palette.success_soft);
-                draw_checkmark_icon(&mut surface, bx, by, 14.0 * s, SUCCESS_GREEN);
-            }
-        }
-
-        if st.close_hovered {
-            surface.fill_rounded_rect(close_rect, 6.0 * s, palette.hover);
-        }
-        let close_cx = close_rect.x as f32 + close_rect.width as f32 * 0.5;
-        let close_cy = close_rect.y as f32 + close_rect.height as f32 * 0.5;
-        let close_fg = if st.close_hovered {
-            palette.text_primary
-        } else {
-            palette.text_hint
-        };
-        draw_toolbar_icon_sized(
-            &mut surface,
-            ToolbarAction::Cancel,
-            close_cx,
-            close_cy,
-            13.5 * s,
-            close_fg,
-        );
-    }
-
-    let text_x = (56.0 * s).round() as i32;
-    let title_w = (close_rect.x - text_x - (6.0 * s).round() as i32).max(40);
-    let sub_w = (w - text_x - (14.0 * s).round() as i32).max(40);
-    let has_subtitle = !st.subtitle.is_empty();
-    let title_y = if has_subtitle {
-        (11.0 * s).round() as i32
-    } else {
-        ((h as f32 - 22.0 * s) * 0.5).round() as i32
-    };
-    let title_h = (22.0 * s).round() as i32;
-    let sub_y = (35.0 * s).round() as i32;
-    let sub_h = (20.0 * s).round() as i32;
-
-    let sub_color = if action_hovered {
-        ACCENT
-    } else {
-        palette.text_muted
-    };
-
-    let mut texts = vec![TextRun {
-        x: text_x,
-        y: title_y,
-        width: title_w,
-        height: title_h,
-        text: st.title.clone(),
-        style: TextStyle::UiBodySemibold,
-        align: TextAlign::LeftEllipsis,
-        color: palette.text_primary,
-    }];
-    if has_subtitle {
-        texts.push(TextRun {
-            x: text_x,
-            y: sub_y,
-            width: sub_w,
-            height: sub_h,
-            text: st.subtitle.clone(),
-            style: TextStyle::UiCaption,
-            align: TextAlign::LeftEllipsis,
-            color: sub_color,
-        });
-    }
-    present_layered_premultiplied(st.hwnd, pos, w, h, &st.bgra, &st.fonts, &texts);
+    let texts = rasterize_toast(&mut st.bgra, &view, &palette);
+    let (w, h) = (st.width, st.height);
+    Win32Window(st.hwnd).present(pos, (w, h), &st.bgra, &st.fonts, &texts);
 }
 
 unsafe extern "system" fn toast_wnd_proc(
@@ -541,8 +406,8 @@ pub fn show_pill_toast_ms(text: String, ms: u32) {
         }
     });
 
-    let work = primary_work_area();
-    let scale = window_scale_factor(HWND::default());
+    let work = Screen.primary_work_area();
+    let scale = Win32Window(HWND::default()).scale_factor();
     // 中文按字数估宽；英文字母窄，按实测宽度留同样的边距。
     let text_w = if din_core::is_english() {
         measure_text_width(&text, TextStyle::UiBodySemibold, scale)
@@ -551,8 +416,8 @@ pub fn show_pill_toast_ms(text: String, ms: u32) {
     };
     let width = (text_w + 44.0 * scale).round() as i32;
     let height = (42.0 * scale).round() as i32;
-    let x = work.left + (work.right - work.left - width) / 2;
-    let y = work.top + (work.bottom - work.top - height) / 2;
+    let x = work.x + (work.width as i32 - width) / 2;
+    let y = work.y + (work.height as i32 - height) / 2;
 
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
@@ -602,32 +467,14 @@ pub fn hide_pill() {
 }
 
 fn present_pill(st: &mut PillState, pos: Option<(i32, i32)>) {
-    let w = st.width;
-    let h = st.height;
-    let s = st.scale;
-    if st.bgra.len() < (w as usize) * (h as usize) * 4 {
-        st.bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+    let (w, h) = (st.width, st.height);
+    let need = (w as usize) * (h as usize) * 4;
+    if st.bgra.len() < need {
+        st.bgra = vec![0u8; need];
     }
     let palette = active_palette(st.material.is_translucent());
-    {
-        let mut surface = Surface::new_premultiplied(w as usize, h as usize, &mut st.bgra);
-        surface.clear_transparent();
-        let rect = PhysicalRect::new(0, 0, w as u32, h as u32);
-        let r = h as f32 * 0.5;
-        surface.fill_rounded_rect(rect, r, palette.pill_bg);
-        surface.stroke_rounded_rect(rect, r, (1.0 * s).max(1.0), palette.pill_border);
-    }
-    let texts = vec![TextRun {
-        x: 0,
-        y: ((h as f32 - 21.0 * s) * 0.5).round() as i32,
-        width: w,
-        height: (21.0 * s).round() as i32,
-        text: st.text.clone(),
-        style: TextStyle::UiBodySemibold,
-        align: TextAlign::Center,
-        color: palette.pill_text,
-    }];
-    present_layered_premultiplied(st.hwnd, pos, w, h, &st.bgra, &st.fonts, &texts);
+    let texts = rasterize_pill(&mut st.bgra, (w, h), st.scale, &st.text, &palette);
+    Win32Window(st.hwnd).present(pos, (w, h), &st.bgra, &st.fonts, &texts);
 }
 
 unsafe extern "system" fn pill_wnd_proc(
@@ -650,28 +497,5 @@ unsafe extern "system" fn pill_wnd_proc(
         }
         WM_DESTROY => LRESULT(0),
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn close_button_fits_top_right_without_overlapping_subtitle() {
-        for scale in [1.0f32, 1.5, 2.0] {
-            let w = (340.0 * scale).round() as i32;
-            let h = (68.0 * scale).round() as i32;
-            let rc = close_button_rect(w, scale);
-            assert!(rc.x > 0 && rc.right() < w);
-            assert!(rc.y > 0 && rc.bottom() < h);
-            let sub_y = (35.0 * scale).round() as i32;
-            assert!(
-                rc.bottom() <= sub_y,
-                "close button bottom {} overlaps subtitle y {}",
-                rc.bottom(),
-                sub_y
-            );
-        }
     }
 }

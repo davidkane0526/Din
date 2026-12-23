@@ -5,9 +5,6 @@ pub enum PlatformError {
     #[error("another instance of Din is already running")]
     AlreadyRunning,
 
-    #[error("failed to register any global hotkey")]
-    HotkeyRegistrationFailed,
-
     #[error("clipboard operation failed: {0}")]
     Clipboard(String),
 

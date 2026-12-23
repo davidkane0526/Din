@@ -21,11 +21,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::floating_ui::{present_layered_premultiplied, window_scale_factor};
+use crate::floating_ui::Win32Window;
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
 use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::ACCENT;
+use din_ui_core::window::FloatingWindow;
 
 const CLASS: PCWSTR = w!("Din.CountdownWindow");
 /// 圆的直径（DIP）。
@@ -80,7 +81,7 @@ pub fn show(remaining: u32, center: PhysicalPoint) {
         }
     });
 
-    let scale = window_scale_factor(HWND::default());
+    let scale = Win32Window(HWND::default()).scale_factor();
     let size = (SIZE * scale).round() as i32;
     let x = center.x - size / 2;
     let y = center.y - size / 2;
@@ -219,7 +220,7 @@ fn present_at(st: &mut State, pos: Option<(i32, i32)>) {
             color: mix(palette.pill_text, palette.pill_bg, 0.35),
         },
     ];
-    present_layered_premultiplied(st.hwnd, pos, n, n, &st.bgra, &st.fonts, &texts);
+    Win32Window(st.hwnd).present(pos, (n, n), &st.bgra, &st.fonts, &texts);
 }
 
 unsafe extern "system" fn wnd_proc(

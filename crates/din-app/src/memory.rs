@@ -62,7 +62,7 @@ pub fn reclaim_after_transient_close() {
 pub fn reclaim_with_overlay_state(has_active_overlay: bool) {
     let _ = din_ocr::mmmojo_ocr::shutdown_idle_session(OCR_IDLE_TTL);
     if is_fully_idle(has_active_overlay) {
-        crate::text::release_dwrite_cache();
+        din_ui_core::release_caches();
     }
     din_platform::trim_working_set();
     log_private_bytes_if_changed();
@@ -72,7 +72,7 @@ pub fn reclaim_with_overlay_state(has_active_overlay: bool) {
 pub fn periodic_idle_maintenance(has_active_overlay: bool) {
     let ocr_closed = din_ocr::mmmojo_ocr::shutdown_idle_session(OCR_IDLE_TTL);
     if is_fully_idle(has_active_overlay) {
-        crate::text::release_dwrite_cache();
+        din_ui_core::release_caches();
         din_platform::trim_working_set();
         log_private_bytes_if_changed();
     } else if ocr_closed {

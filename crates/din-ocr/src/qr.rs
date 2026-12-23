@@ -3,35 +3,10 @@
 //! 职责：
 //! - 直接从 BGRA 像素缓冲转换为灰度图并检测、解码二维码（支持正常与暗底反色二维码）；
 //! - 对超大选区先做 2× 快速下采样检测以压低后台线程耗时，未命中再按需回退全分辨率；
-//! - 提供严格的 HTTP/HTTPS 链接白名单校验，防止恶意二维码诱导打开危险协议。
+//!
+//! 结果类型与链接白名单校验在 `din-core`，界面层不必依赖识别引擎。
 
-/// 单个二维码识别结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QrDetection {
-    pub text: String,
-    pub is_url: bool,
-}
-
-/// 严格校验文本是否为可安全交给浏览器打开的 `http://` 或 `https://` 链接。
-pub fn is_safe_http_url(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.len() > 2048 {
-        return false;
-    }
-    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    let rest = if let Some(r) = lower.strip_prefix("https://") {
-        r
-    } else if let Some(r) = lower.strip_prefix("http://") {
-        r
-    } else {
-        return false;
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !host.is_empty() && !host.starts_with('.') && host.contains('.')
-}
+use din_core::{is_safe_http_url, QrDetection};
 
 /// 从 32 位 BGRA 像素缓冲中检测并解码全部二维码（按发现顺序去重）。
 pub fn decode_qr_bgra(bgra: &[u8], width: u32, height: u32) -> Vec<QrDetection> {
@@ -364,17 +339,5 @@ mod tests {
         // 空白画面快速返回空
         let blank = vec![240u8; 160 * 160 * 4];
         assert!(decode_qr_bgra(&blank, 160, 160).is_empty());
-    }
-
-    #[test]
-    fn url_whitelist_rejects_dangerous_schemes() {
-        assert!(is_safe_http_url("https://github.com/davidkane0526/Din"));
-        assert!(is_safe_http_url("http://example.com/a?b=1"));
-        assert!(!is_safe_http_url("file:///C:/Windows/System32/cmd.exe"));
-        assert!(!is_safe_http_url("javascript:alert(1)"));
-        assert!(!is_safe_http_url("ms-msdt:/id"));
-        assert!(!is_safe_http_url("https://bad host/a"));
-        assert!(!is_safe_http_url("https://localhost"));
-        assert!(!is_safe_http_url("纯文本内容"));
     }
 }

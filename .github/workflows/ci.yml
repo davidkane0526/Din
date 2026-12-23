@@ -16,6 +16,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # 界面核心等 crate 不得依赖 Windows：在 Linux 上编译一遍，混进系统接口就会失败。
+  portable-check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check platform-neutral crates
+        run: cargo clippy -p din-core -p din-stitch -p din-ui-core -- -D warnings
+
   windows-build:
     runs-on: windows-latest
     permissions:

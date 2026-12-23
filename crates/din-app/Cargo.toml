@@ -15,6 +15,7 @@ din-capture.workspace = true
 din-ocr.workspace = true
 din-stitch.workspace = true
 din-recorder.workspace = true
+din-ui-core.workspace = true
 png.workspace = true
 tracing.workspace = true
 

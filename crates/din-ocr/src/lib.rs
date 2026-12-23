@@ -6,7 +6,7 @@ pub mod qr;
 pub mod translate;
 pub mod windows_native;
 
-use din_core::{tr, trf, CapturedFrame, PhysicalRect};
+use din_core::{tr, trf, CapturedFrame};
 use thiserror::Error;
 
 pub use ai_ocr::{AiApiProtocol, AiVisionOcrConfig, AiVisionOcrEngine};
@@ -15,12 +15,14 @@ pub use local_ocr::{
     LocalOcrEngine,
 };
 pub use pp_ocr::{PpOcrConfig, PpOcrEngine};
-pub use qr::{decode_qr_bgra, is_safe_http_url, QrDetection};
+pub use qr::decode_qr_bgra;
 pub use translate::{
     auto_target_lang, ocr_and_translate, AiTranslator, AiTranslatorConfig, FreeWebTranslator,
     TranslateError, TranslateLine, TranslateRequest, TranslateResult, Translator, TranslatorKind,
 };
 pub use windows_native::{WindowsOcrConfig, WindowsOcrEngine};
+
+pub use din_core::{OcrLine, OcrResult, OcrWord};
 
 #[derive(Debug, Error)]
 pub enum OcrError {
@@ -32,39 +34,6 @@ pub enum OcrError {
     Failed(String),
     #[error("{}", trf!("该引擎尚未完成本地组件配置：{}", "This engine isn't set up yet: {}", .0))]
     NotConfigured(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OcrWord {
-    pub text: String,
-    pub bounds: PhysicalRect,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OcrLine {
-    pub text: String,
-    pub bounds: PhysicalRect,
-    pub words: Vec<OcrWord>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OcrResult {
-    pub lines: Vec<OcrLine>,
-}
-
-impl OcrResult {
-    /// 按行拼接全部识别文本，便于一键复制。
-    pub fn full_text(&self) -> String {
-        self.lines
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +192,7 @@ impl OcrManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use din_core::PhysicalRect;
 
     #[test]
     fn manager_defaults_to_local_ocr_and_switches_all_providers() {

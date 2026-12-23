@@ -6,15 +6,14 @@
 //! - 同步 DWM 深浅标题栏属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`）、透明客户区扩展（`DwmExtendFrameIntoClientArea`）
 //!   以及屏蔽截屏属性（`WDA_EXCLUDEFROMCAPTURE` 透传至 `DKMaterial.BackdropHost`）。
 
-use din_core::{tr, trf};
+use din_core::{tr, trf, BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::sync::Once;
 
 use din_platform::{
-    find_backdrop_host_hwnd, material_ready, BlendPolicy, GlassEdge, GlassFlags, GlassParams,
-    GlassStyle, MaterialBackend, MaterialFallbackReason, MaterialKind, MaterialResult,
-    MaterialSession, SurfaceRole,
+    find_backdrop_host_hwnd, material_ready, GlassFlags, GlassParams, MaterialBackend,
+    MaterialFallbackReason, MaterialResult, MaterialSession, SurfaceRole,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -28,161 +27,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
-use crate::config::AppConfig;
 use crate::first_frame::hide_until_ready;
-use crate::floating_ui::exclude_window_from_capture;
+use crate::floating_ui::Win32Window;
 use crate::glass_host::{set_panel_frame, PANEL_CORNER_DIP};
-use crate::theme::{MaterialTint, ThemeMode, UiPalette};
+use din_ui_core::window::FloatingWindow;
+
+pub use din_ui_core::appearance::{
+    active_config, active_palette, set_active_config, MaterialConfig,
+};
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
-
-/// 全局激活的材质与外观参数快照。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MaterialConfig {
-    pub kind: MaterialKind,
-    pub theme_mode: ThemeMode,
-    pub blur: u32,
-    pub opacity: u32,
-    pub tint: MaterialTint,
-    pub tint_strength: u32,
-    pub overlay: u32,
-    pub saturation: u32,
-    pub brightness: u32,
-    pub luminosity: u32,
-    pub shadow: u32,
-    pub blend_policy: BlendPolicy,
-    /// 玻璃厚度（立体边宽度，DIP）；0 = 不画。
-    pub edge_thickness: u32,
-    /// 光照方向（度，0 上、顺时针）。
-    pub edge_light: u32,
-    pub edge_intensity: u32,
-    /// 材质厚度、强调色浓度与底色浓度；液态玻璃等不支持这套参数的材质为 `None`。
-    pub style: Option<GlassStyle>,
-}
-
-impl Default for MaterialConfig {
-    fn default() -> Self {
-        Self {
-            kind: MaterialKind::DesktopAcrylic,
-            theme_mode: ThemeMode::Light,
-            blur: 28,
-            opacity: 68,
-            tint: MaterialTint::Auto,
-            tint_strength: 14,
-            overlay: 24,
-            saturation: 115,
-            brightness: 100,
-            luminosity: 80,
-            shadow: 0,
-            blend_policy: BlendPolicy::MultiLayerHost,
-            edge_thickness: crate::config::DEFAULT_EDGE_THICKNESS,
-            edge_light: crate::config::DEFAULT_EDGE_LIGHT,
-            edge_intensity: crate::config::DEFAULT_EDGE_INTENSITY,
-            style: None,
-        }
-    }
-}
-
-impl MaterialConfig {
-    /// 按当前（解析后的）深浅主题，从配置里取对应那一套材质参数。
-    ///
-    /// 当前材质用不到的参数（设置页也不显示）取默认值，不受旧配置里留下的数值影响。
-    pub fn from_app_config(cfg: &AppConfig) -> Self {
-        let theme_mode = ThemeMode::from_key(&cfg.theme_mode);
-        let set = cfg.material_set(theme_mode.resolve_dark());
-        let kind = MaterialKind::from_key(set.kind);
-        let tint = MaterialTint::from_key(set.tint);
-        let mut out = Self {
-            kind,
-            theme_mode,
-            opacity: set.opacity.clamp(15, 95),
-            tint,
-            shadow: set.shadow.clamp(0, 100),
-            blend_policy: BlendPolicy::from_key(set.blend_policy),
-            edge_thickness: set.edge_thickness.clamp(0, 16),
-            edge_light: set.edge_light % 360,
-            edge_intensity: set.edge_intensity.clamp(0, 200),
-            style: uses_style(kind).then(|| {
-                let accent_rgb = tint.accent_rgb();
-                GlassStyle {
-                    thickness: set.style_thickness as f32 / 100.0,
-                    accent_rgb: accent_rgb.unwrap_or(0),
-                    accent: accent_rgb.map_or(0.0, |_| set.style_accent as f32 / 100.0),
-                    fill: set.style_fill as f32 / 100.0,
-                }
-            }),
-            ..Self::default()
-        };
-        if out.style.is_none() || kind == MaterialKind::Aero {
-            out.tint_strength = set.tint_strength.clamp(0, 100);
-            out.overlay = set.overlay.clamp(0, 100);
-        }
-        if out.style.is_none() {
-            out.blur = set.blur.clamp(0, 100);
-            out.saturation = set.saturation.clamp(0, 200);
-            out.brightness = set.brightness.clamp(0, 200);
-            out.luminosity = set.luminosity.clamp(0, 100);
-        }
-        out
-    }
-
-    /// DKMaterial 的玻璃厚度（立体边）参数。
-    pub fn glass_edge(&self) -> GlassEdge {
-        GlassEdge {
-            thickness_dip: self.edge_thickness as f32,
-            light_angle_deg: self.edge_light as f32,
-            intensity: self.edge_intensity as f32,
-        }
-    }
-
-    pub fn is_dark(&self) -> bool {
-        self.theme_mode.resolve_dark()
-    }
-}
-
-/// 进程级材质配置。
-///
-/// 之前用 `thread_local!` 存放，截图遮罩、翻译窗口等在其他线程创建的窗口读到的永远是默认值，
-/// 用户在设置里选的模式/主题/透明度对它们不生效，这里改为全进程共享。
-#[cfg(not(test))]
-static ACTIVE_MATERIAL_CONFIG: std::sync::Mutex<Option<MaterialConfig>> =
-    std::sync::Mutex::new(None);
-
-// 单元测试并行运行在多个线程里，测试内临时改配置不能串到别的测试，因此测试下仍按线程隔离。
-#[cfg(test)]
-thread_local! {
-    static TEST_MATERIAL_CONFIG: std::cell::Cell<MaterialConfig> =
-        std::cell::Cell::new(MaterialConfig::default());
-}
-
-/// 更新全局生效的材质配置（通常在启动加载配置或用户修改设置后调用）。
-pub fn set_active_config(cfg: MaterialConfig) {
-    #[cfg(not(test))]
-    {
-        let mut slot = ACTIVE_MATERIAL_CONFIG
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        *slot = Some(cfg);
-        crate::theme::set_overlay_dark(cfg.is_dark());
-    }
-    #[cfg(test)]
-    TEST_MATERIAL_CONFIG.with(|slot| slot.set(cfg));
-}
-
-/// 读取当前全局生效的材质配置。
-pub fn active_config() -> MaterialConfig {
-    #[cfg(not(test))]
-    {
-        ACTIVE_MATERIAL_CONFIG
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .unwrap_or_default()
-    }
-    #[cfg(test)]
-    {
-        TEST_MATERIAL_CONFIG.with(|slot| slot.get())
-    }
-}
 
 thread_local! {
     /// 预热用的离屏材质会话：进程内常驻隐藏，避免首次打开菜单/设置时
@@ -285,34 +139,6 @@ pub fn prewarm() {
         *slot.borrow_mut() = Some((hwnd, material));
         tracing::info!("material pipeline prewarmed");
     });
-}
-
-/// 根据当前全局主题设置与窗口透明激活状态计算运行时调色板。
-pub fn active_palette(translucent: bool) -> UiPalette {
-    let cfg = active_config();
-    let dark = cfg.is_dark();
-    let mut palette = UiPalette::resolve(dark, translucent, cfg.opacity);
-    // "纯透明"背后没有材质，底色全靠这里，保持原值。
-    if translucent && cfg.kind != MaterialKind::AlphaTransparency {
-        palette = palette.on_material();
-    }
-    match cfg.tint.panel_tint(dark) {
-        Some(tint) if translucent => palette.with_tint(tint),
-        _ => palette,
-    }
-}
-
-/// 材质本身或它的悬浮窗口（见 [`WindowMaterial::effective_kind`]）是否用材质厚度、
-/// 强调色浓度和底色浓度这套参数。DKMaterial 只有两种亚克力画它。
-pub fn uses_style(kind: MaterialKind) -> bool {
-    matches!(
-        kind,
-        MaterialKind::DesktopAcrylic
-            | MaterialKind::PersistentAcrylic
-            | MaterialKind::Mica
-            | MaterialKind::MicaAlt
-            | MaterialKind::Aero
-    )
 }
 
 /// 宿主窗口材质接入形态。
@@ -523,7 +349,7 @@ impl WindowMaterial {
             WindowSurfaceKind::FloatingPopup => {
                 if active && self.exclude_capture {
                     if let Some(host) = find_backdrop_host_hwnd(self.hwnd) {
-                        let _ = exclude_window_from_capture(host);
+                        let _ = Win32Window(host).exclude_from_capture();
                     }
                 }
             }
@@ -552,7 +378,7 @@ impl WindowMaterial {
                 self.session.sync();
                 if self.surface_kind == WindowSurfaceKind::FloatingPopup && self.exclude_capture {
                     if let Some(host) = find_backdrop_host_hwnd(self.hwnd) {
-                        let _ = exclude_window_from_capture(host);
+                        let _ = Win32Window(host).exclude_from_capture();
                     }
                 }
             }
@@ -660,7 +486,7 @@ impl WindowMaterial {
     ) -> GlassParams {
         let rgb = cfg.tint.glass_rgb(is_dark);
         // 选了色调时稍微加重染色，否则在高模糊下几乎看不出来。
-        let tint_boost = if cfg.tint == MaterialTint::Auto {
+        let tint_boost = if cfg.tint == crate::theme::MaterialTint::Auto {
             0.0
         } else {
             6.0
@@ -741,6 +567,8 @@ fn extend_dwm_frame(hwnd: HWND, bottom: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::AppConfig;
+    use crate::theme::{MaterialTint, ThemeMode};
 
     #[test]
     fn material_config_reads_app_config_and_clamps() {
@@ -754,7 +582,7 @@ mod tests {
             ..AppConfig::default()
         };
 
-        let mc = MaterialConfig::from_app_config(&app);
+        let mc = app.material_config();
         assert_eq!(mc.kind, MaterialKind::LiquidGlass);
         assert_eq!(mc.theme_mode, ThemeMode::Dark);
         assert_eq!(mc.blur, 100);
@@ -762,10 +590,11 @@ mod tests {
         assert_eq!(mc.tint, MaterialTint::Teal);
         assert!(mc.is_dark());
 
-        let light = MaterialConfig::from_app_config(&AppConfig {
+        let light = AppConfig {
             theme_mode: "light".into(),
             ..app
-        });
+        }
+        .material_config();
         assert_eq!(light.kind, MaterialKind::Mica);
         assert_eq!(light.tint, MaterialTint::Auto);
     }
@@ -773,7 +602,7 @@ mod tests {
     #[test]
     fn style_params_reach_acrylic_and_popups_of_system_materials() {
         let with = |kind: &str| {
-            MaterialConfig::from_app_config(&AppConfig {
+            AppConfig {
                 theme_mode: "light".into(),
                 material_kind: kind.into(),
                 material_tint: "teal".into(),
@@ -782,7 +611,8 @@ mod tests {
                 material_blur: 90,
                 material_tint_strength: 60,
                 ..AppConfig::default()
-            })
+            }
+            .material_config()
         };
         let defaults = MaterialConfig::default();
         for kind in ["desktop_acrylic", "persistent_acrylic", "mica", "mica_alt"] {

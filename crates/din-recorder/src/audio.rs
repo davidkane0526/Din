@@ -1,4 +1,4 @@
-use din_core::tr;
+use din_core::AudioSource;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,28 +19,6 @@ use windows::Win32::System::Com::{
 pub const AUDIO_SAMPLE_RATE: u32 = 48_000;
 pub const AUDIO_CHANNELS: u16 = 2;
 pub const AUDIO_BITS_PER_SAMPLE: u16 = 16;
-
-/// 录屏音频采集模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AudioSource {
-    None,
-    System,
-    Microphone,
-    Both,
-}
-
-impl AudioSource {
-    pub const ALL: [Self; 4] = [Self::None, Self::System, Self::Microphone, Self::Both];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::None => tr!("不录制声音", "No sound"),
-            Self::System => tr!("系统声音", "System sound"),
-            Self::Microphone => tr!("麦克风", "Microphone"),
-            Self::Both => tr!("系统 + 麦克风", "System + microphone"),
-        }
-    }
-}
 
 /// 16-bit 立体声 PCM 饱和混音（写入 `dst`）。
 pub fn mix_pcm16_into(dst: &mut [i16], src: &[i16]) {

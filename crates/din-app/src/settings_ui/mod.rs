@@ -6,22 +6,18 @@
 //! - [`controls`]：复选框/下拉/输入框/只读路径预览公共表单控件、吸顶标题栏、现代半透明滚动条与下拉浮层绘制；
 //! - [`pages`]：8 个侧边栏分页（系统、截图与贴图、标注、保存、文字识别、快捷键、配置迁移、关于）的内容布局与绘制。
 
-mod controls;
-mod pages;
-
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 
-use din_core::{tr, trf, PhysicalPoint, PhysicalRect, Rgba, Tr};
-use din_ocr::{detect_local_ocr_paths, AiVisionOcrEngine};
+use din_core::{format_hotkey, tr, trf, PhysicalRect, MAX_EXTRA_CAPTURE_HOTKEYS};
+use din_ocr::{create_engine, detect_local_ocr_paths, AiVisionOcrEngine};
 use din_platform::{
-    format_hotkey, parse_hotkey, pick_file_dialog, pick_folder_dialog, save_file_dialog,
-    PlatformError, SurfaceRole, DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY,
-    DEFAULT_QUICK_COPY_HOTKEY, DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY,
-    MAX_EXTRA_CAPTURE_HOTKEYS,
+    pick_file_dialog, pick_folder_dialog, save_file_dialog, PlatformError, SurfaceRole,
 };
+pub use din_ui_core::settings::ActiveHotkeys;
+use din_ui_core::settings::*;
 use tracing::{error, info};
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -52,24 +48,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::canvas::COLOR_PALETTE;
-use crate::config::{apply_auto_start, AnnotationPrefs, AppConfig, DataDirSwitchOutcome};
+use crate::config::{AnnotationPrefs, AppConfig, DataDirSwitchOutcome};
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_cursor, apply_window_app_icon, blit_surface_with_overlay_mode, mouse_point,
-    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
+    track_mouse_leave, CursorKind, WM_MOUSELEAVE,
 };
-use crate::icons::{draw_settings_icon, SettingsIconKind};
-use crate::material_host::{active_palette, set_active_config, MaterialConfig, WindowMaterial};
-use crate::render::Surface;
+use crate::material_host::{active_palette, set_active_config, WindowMaterial};
 use crate::text::FontSet;
-use crate::theme::PanelTheme;
 use crate::updater::{
     cached_available_update, check_latest_release, download_and_install,
     set_cached_available_update, sync_cached_from_check_result, DownloadProgress,
     UpdateCheckResult,
 };
-
-use self::controls::{draw_overlay_layer, OverlaySnapshot, PageCtx};
-use self::pages::{render_active_tab, TabView};
+use din_ui_core::window::FloatingWindow;
 
 const SETTINGS_CLASS: windows::core::PCWSTR = w!("Din.SettingsWindow");
 const WM_AI_TEST_DONE: u32 = WM_USER + 61;
@@ -87,621 +79,11 @@ const TIMER_RESET_CONFIRM: usize = 102;
 const NOTICE_DURATION_MS: u32 = 3500;
 const RESET_CONFIRM_DURATION_MS: u32 = 3500;
 
-/// 更新按钮内的进度动画；位置均为占按钮宽度的比例。
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(super) struct UpdateAnim {
-    /// 已知总大小时，平滑追赶真实下载进度的填充量。
-    fill: f32,
-    /// 总大小未知（检查中、刚开始下载）时流光的循环位置。
-    phase: f32,
-    determinate: bool,
-}
-
-impl UpdateAnim {
-    const BAND: f32 = 0.7;
-
-    fn tick(&mut self, target: Option<f32>) {
-        self.determinate = target.is_some();
-        match target {
-            Some(t) => self.fill += (t.clamp(0.0, 1.0) - self.fill) * 0.25,
-            None => self.phase = (self.phase + 0.025) % 1.0,
-        }
-    }
-
-    pub(super) fn flowing(&self) -> bool {
-        !self.determinate
-    }
-
-    /// 当前高亮区间的左右端，可能超出 0..1，由绘制端裁切。
-    pub(super) fn span(&self) -> (f32, f32) {
-        if self.determinate {
-            (0.0, self.fill)
-        } else {
-            let start = self.phase * (1.0 + Self::BAND) - Self::BAND;
-            (start, start + Self::BAND)
-        }
-    }
-}
-
 enum UpdateEvent {
     Checked(UpdateCheckResult),
     AutoInstalling { latest: String, url: String },
     Progress(DownloadProgress),
     Installed(Result<(), String>),
-}
-
-pub(super) const AI_PROTOCOL_OPTIONS: [(&str, Tr); 3] = [
-    ("openai", Tr("OpenAI 兼容协议", "OpenAI-compatible")),
-    ("ollama", Tr("Ollama 原生协议", "Ollama native")),
-    ("anthropic", Tr("Anthropic 协议", "Anthropic")),
-];
-
-pub(super) const HISTORY_LIMIT_OPTIONS: [(usize, Tr); 4] = [
-    (20, Tr("保留 20 条", "Keep 20")),
-    (50, Tr("保留 50 条", "Keep 50")),
-    (100, Tr("保留 100 条", "Keep 100")),
-    (200, Tr("保留 200 条", "Keep 200")),
-];
-
-pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, Tr); 2] = [
-    ("vertical", Tr("竖向工具坞", "Vertical dock")),
-    ("horizontal", Tr("横向工具栏", "Horizontal toolbar")),
-];
-
-pub(super) const MATERIAL_KIND_OPTIONS: [(&str, Tr); 9] = [
-    ("desktop_acrylic", Tr("桌面亚克力", "Desktop acrylic")),
-    ("mica", Tr("云母", "Mica")),
-    ("mica_alt", Tr("云母 Alt", "Mica Alt")),
-    ("persistent_acrylic", Tr("常驻亚克力", "Persistent acrylic")),
-    ("gaussian_blur", Tr("高斯模糊", "Gaussian blur")),
-    ("liquid_glass", Tr("液态玻璃", "Liquid glass")),
-    ("aero", Tr("Aero 玻璃", "Aero glass")),
-    ("alpha", Tr("纯透明", "Transparent")),
-    ("solid", Tr("纯色", "Solid color")),
-];
-
-pub(super) const MATERIAL_TINT_OPTIONS: [(&str, Tr); 7] = [
-    ("auto", Tr("中性", "Neutral")),
-    ("slate", Tr("冷灰", "Slate")),
-    ("graphite", Tr("石墨", "Graphite")),
-    ("indigo", Tr("靛蓝", "Indigo")),
-    ("teal", Tr("青绿", "Teal")),
-    ("amber", Tr("琥珀", "Amber")),
-    ("rose", Tr("玫瑰", "Rose")),
-];
-
-pub(super) fn language_index(cfg: &AppConfig) -> usize {
-    LANGUAGE_OPTIONS
-        .iter()
-        .position(|(k, _)| *k == cfg.language)
-        .unwrap_or(0)
-}
-
-/// 语言名各用自己的文字写，切到看不懂的语言也能认出来换回去。
-pub(super) const LANGUAGE_OPTIONS: [(&str, Tr); 3] = [
-    ("system", Tr("跟随系统", "System")),
-    ("zh", Tr::same("中文")),
-    ("en", Tr::same("English")),
-];
-
-pub(super) const THEME_MODE_OPTIONS: [(&str, Tr); 3] = [
-    ("light", Tr("浅色", "Light")),
-    ("dark", Tr("深色", "Dark")),
-    ("system", Tr("跟随系统", "System")),
-];
-
-pub(super) const MATERIAL_BLUR_OPTIONS: [(u32, &str); 8] = [
-    (6, "6"),
-    (12, "12"),
-    (20, "20"),
-    (28, "28"),
-    (40, "40"),
-    (56, "56"),
-    (72, "72"),
-    (96, "96"),
-];
-
-pub(super) const MATERIAL_OPACITY_OPTIONS: [(u32, &str); 8] = [
-    (25, "25%"),
-    (35, "35%"),
-    (45, "45%"),
-    (55, "55%"),
-    (68, "68%"),
-    (75, "75%"),
-    (82, "82%"),
-    (90, "90%"),
-];
-
-pub(super) const MATERIAL_TINT_STRENGTH_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%"),
-    (8, "8%"),
-    (14, "14%"),
-    (24, "24%"),
-    (40, "40%"),
-    (65, "65%"),
-    (85, "85%"),
-];
-
-pub(super) const MATERIAL_OVERLAY_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%"),
-    (12, "12%"),
-    (24, "24%"),
-    (36, "36%"),
-    (50, "50%"),
-    (70, "70%"),
-    (90, "90%"),
-];
-
-pub(super) const MATERIAL_SATURATION_OPTIONS: [(u32, &str); 7] = [
-    (0, "0%"),
-    (60, "60%"),
-    (100, "100%"),
-    (115, "115%"),
-    (135, "135%"),
-    (165, "165%"),
-    (200, "200%"),
-];
-
-pub(super) const MATERIAL_BRIGHTNESS_OPTIONS: [(u32, &str); 7] = [
-    (60, "60%"),
-    (80, "80%"),
-    (100, "100%"),
-    (115, "115%"),
-    (135, "135%"),
-    (165, "165%"),
-    (200, "200%"),
-];
-
-/// 80 是浅色主题默认值（v0.6.20 起），必须是一个档位，否则滑杆会停在最左。
-pub(super) const MATERIAL_LUMINOSITY_OPTIONS: [(u32, &str); 7] = [
-    (20, "20%"),
-    (40, "40%"),
-    (65, "65%"),
-    (72, "72%"),
-    (80, "80%"),
-    (85, "85%"),
-    (100, "100%"),
-];
-
-pub(super) const MATERIAL_SHADOW_OPTIONS: [(u32, &str); 6] = [
-    (0, "0%"),
-    (15, "15%"),
-    (30, "30%"),
-    (50, "50%"),
-    (75, "75%"),
-    (100, "100%"),
-];
-
-pub(super) const MATERIAL_EDGE_THICKNESS_OPTIONS: [(u32, Tr); 8] = [
-    (0, Tr("关", "Off")),
-    (2, Tr::same("2 DIP")),
-    (3, Tr::same("3 DIP")),
-    (4, Tr::same("4 DIP")),
-    (6, Tr::same("6 DIP")),
-    (8, Tr::same("8 DIP")),
-    (12, Tr::same("12 DIP")),
-    (16, Tr::same("16 DIP")),
-];
-
-/// 材质厚度：四个名称对应 DKMaterial 的预设档位。
-pub(super) const MATERIAL_STYLE_THICKNESS_OPTIONS: [(u32, Tr); 7] = [
-    (0, Tr("超薄", "Thinnest")),
-    (17, Tr::same("17%")),
-    (33, Tr("薄", "Thin")),
-    (50, Tr::same("50%")),
-    (67, Tr("标准", "Normal")),
-    (83, Tr::same("83%")),
-    (100, Tr("厚", "Thick")),
-];
-
-/// 强调色浓度与底色浓度共用的档位。
-pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, Tr); 9] = [
-    (0, Tr("关", "Off")),
-    (10, Tr::same("10%")),
-    (20, Tr::same("20%")),
-    (30, Tr::same("30%")),
-    (40, Tr::same("40%")),
-    (50, Tr::same("50%")),
-    (60, Tr::same("60%")),
-    (80, Tr::same("80%")),
-    (100, Tr::same("100%")),
-];
-
-/// 当前材质下真正起作用的参数；其余参数不在设置页显示（取值仍保留在配置里）。
-///
-/// 依据 DKMaterial 的 `backendParamSpec`。Mica、Aero 的悬浮窗口实际使用桌面亚克力
-/// （见 `WindowMaterial::effective_kind`），所以亚克力参数对它们仍然有效。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct MaterialRows {
-    /// 色调与材质不透明度。
-    pub base: bool,
-    /// 材质厚度与底色浓度：桌面亚克力、常驻亚克力的参数。
-    pub style: bool,
-    /// 强调色浓度，强调色为「自动」时不着色。
-    pub style_accent: bool,
-    /// 模糊、饱和度、亮度：液态玻璃与高斯模糊没有材质厚度，仍单独调节。
-    pub optics: bool,
-    /// 染色与叠层，Aero 主窗口也用。
-    pub tinting: bool,
-    pub luminosity: bool,
-    /// 阴影、玻璃厚度。
-    pub shape: bool,
-    /// 光照方向与边缘高光，厚度为 0 时没有边可照。
-    pub edge_light: bool,
-    pub blend: bool,
-}
-
-impl MaterialRows {
-    pub fn of(set: &crate::config::MaterialSet<'_>) -> Self {
-        let kind = set.kind;
-        let style = crate::material_host::uses_style(din_platform::MaterialKind::from_key(kind));
-        let optics = matches!(kind, "liquid_glass" | "gaussian_blur");
-        let shape = !matches!(kind, "alpha" | "solid" | "gaussian_blur");
-        Self {
-            base: kind != "solid",
-            style,
-            style_accent: style && set.tint != "auto",
-            optics,
-            tinting: optics || kind == "aero",
-            // DKMaterial 不支持高斯模糊，由截图浮层的软件模糊绘制，会用到系统亮度。
-            luminosity: kind == "gaussian_blur",
-            shape,
-            edge_light: shape && set.edge_thickness > 0,
-            // 悬浮窗口固定单层直出，其余材质的主窗口不读混合策略。
-            blend: matches!(kind, "liquid_glass" | "aero"),
-        }
-    }
-
-    pub fn count(&self) -> i32 {
-        1 + 2 * i32::from(self.base)
-            + 2 * i32::from(self.style)
-            + i32::from(self.style_accent)
-            + 3 * i32::from(self.optics)
-            + 2 * i32::from(self.tinting)
-            + i32::from(self.luminosity)
-            + 2 * i32::from(self.shape)
-            + 2 * i32::from(self.edge_light)
-            + i32::from(self.blend)
-    }
-}
-
-/// 光照方向：滑杆从正上方顺时针转一圈。
-pub(super) const MATERIAL_EDGE_LIGHT_OPTIONS: [(u32, Tr); 8] = [
-    (0, Tr("上方", "Top")),
-    (45, Tr("右上", "Top right")),
-    (90, Tr("右侧", "Right")),
-    (135, Tr("右下", "Bottom right")),
-    (180, Tr("下方", "Bottom")),
-    (225, Tr("左下", "Bottom left")),
-    (270, Tr("左侧", "Left")),
-    (315, Tr("左上", "Top left")),
-];
-
-pub(super) const MATERIAL_EDGE_INTENSITY_OPTIONS: [(u32, &str); 7] = [
-    (25, "25%"),
-    (50, "50%"),
-    (75, "75%"),
-    (100, "100%"),
-    (125, "125%"),
-    (150, "150%"),
-    (200, "200%"),
-];
-
-pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, Tr); 3] = [
-    ("multi_layer", Tr("多层合成", "Layered")),
-    ("single_layer", Tr("单层直出", "Single layer")),
-    ("calibrated_acrylic", Tr("校准亚克力", "Calibrated")),
-];
-
-pub(super) const SNAP_MODE_OPTIONS: [(bool, Tr); 2] = [
-    (false, Tr("智能最小元素", "Smallest element")),
-    (true, Tr("仅检测顶层窗口", "Windows only")),
-];
-
-pub(super) const PIN_CARD_STYLE_OPTIONS: [(&str, Tr); 2] = [
-    ("elevated", Tr("蓝光晕", "Blue glow")),
-    ("minimal", Tr("极简灰影", "Subtle gray")),
-];
-
-pub(super) const PIN_GLOW_COLOR_OPTIONS: [(&str, Tr); 7] = [
-    ("blue", Tr("蓝色", "Blue")),
-    ("cyan", Tr("青色", "Cyan")),
-    ("purple", Tr("紫色", "Purple")),
-    ("pink", Tr("粉色", "Pink")),
-    ("orange", Tr("橙色", "Orange")),
-    ("green", Tr("绿色", "Green")),
-    ("white", Tr("白色", "White")),
-];
-
-pub(super) const PIN_GLOW_THICKNESS_OPTIONS: [(u32, Tr); 4] = [
-    (60, Tr("细", "Thin")),
-    (100, Tr("标准", "Normal")),
-    (150, Tr("粗", "Thick")),
-    (200, Tr("特粗", "Extra thick")),
-];
-
-pub(super) const PIN_GLOW_BRIGHTNESS_OPTIONS: [(u32, Tr); 5] = [
-    (50, Tr("柔和", "Soft")),
-    (75, Tr("偏柔和", "Softer")),
-    (100, Tr("标准", "Normal")),
-    (125, Tr("明亮", "Bright")),
-    (150, Tr("醒目", "Vivid")),
-];
-
-pub(super) const PIN_GLOW_DISPLAY_OPTIONS: [(&str, Tr); 2] = [
-    ("always", Tr("始终显示", "Always")),
-    ("hover", Tr("悬停时", "On hover")),
-];
-
-pub(super) const PIN_DBLCLK_OPTIONS: [(&str, Tr); 3] = [
-    ("close", Tr("关闭贴图", "Close the pin")),
-    ("reset", Tr("还原原始尺寸", "Restore original size")),
-    ("none", Tr("无动作", "Do nothing")),
-];
-
-pub(super) const SAVE_NAME_FORMAT_OPTIONS: [(&str, Tr); 2] = [
-    ("datetime", Tr("日期时间", "Date and time")),
-    ("timestamp", Tr("Unix 时间戳", "Unix timestamp")),
-];
-
-pub(super) const ANNO_THICKNESS_OPTIONS: [(u32, &str); 5] = [
-    (2, "2 px"),
-    (4, "4 px"),
-    (6, "6 px"),
-    (10, "10 px"),
-    (16, "16 px"),
-];
-
-pub(super) const ANNO_TEXT_SIZE_OPTIONS: [(u32, &str); 5] = [
-    (16, "16 px"),
-    (22, "22 px"),
-    (36, "36 px"),
-    (50, "50 px"),
-    (64, "64 px"),
-];
-
-pub(super) const ANNO_CORNER_RADIUS_OPTIONS: [(u32, &str); 4] =
-    [(0, "0 px"), (6, "6 px"), (12, "12 px"), (24, "24 px")];
-
-pub(super) const WATERMARK_ANGLE_OPTIONS: [(i32, &str); 4] =
-    [(-30, "-30°"), (-45, "-45°"), (0, "0°"), (30, "30°")];
-
-pub(super) const WATERMARK_OPACITY_OPTIONS: [(u8, &str); 4] =
-    [(15, "15%"), (28, "28%"), (45, "45%"), (65, "65%")];
-
-pub(super) const OCR_OPTIONS: [(&str, Tr); 4] = [
-    ("local", Tr("本地 OCR", "Local OCR")),
-    ("windows", Tr("Windows 原生 OCR", "Windows OCR")),
-    ("pp_ocr", Tr("PP-OCR 离线引擎", "PP-OCR offline engine")),
-    ("ai", Tr("AI 多模态 OCR", "AI vision OCR")),
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum NoticeKind {
-    Success,
-    Warning,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SettingsTab {
-    System,
-    Capture,
-    Annotation,
-    Save,
-    Ocr,
-    Shortcuts,
-    ConfigMigration,
-    About,
-}
-
-impl SettingsTab {
-    const ALL: [Self; 8] = [
-        Self::System,
-        Self::Capture,
-        Self::Annotation,
-        Self::Save,
-        Self::Ocr,
-        Self::Shortcuts,
-        Self::ConfigMigration,
-        Self::About,
-    ];
-
-    /// 页标题下的一行描述（设计稿：页标题 + 描述 + 分组卡片）。
-    pub(super) fn description(self) -> &'static str {
-        match self {
-            Self::System => tr!(
-                "启动方式、权限与桌面悬浮画笔",
-                "Startup, permissions and the floating pen"
-            ),
-            Self::Capture => tr!(
-                "选区行为与桌面贴图外观",
-                "Selection behavior and how pins look"
-            ),
-            Self::Annotation => tr!(
-                "画笔、形状与文字的默认样式",
-                "Default styles for pen, shapes and text"
-            ),
-            Self::Save => tr!(
-                "截图的保存位置与命名",
-                "Where screenshots are saved and how they're named"
-            ),
-            Self::Ocr => tr!("OCR 引擎与 AI 接口", "OCR engine and AI connection"),
-            Self::Shortcuts => tr!(
-                "点击右侧按键重新录制",
-                "Click a shortcut on the right to record a new one"
-            ),
-            Self::ConfigMigration => tr!(
-                "导出、导入配置与恢复默认",
-                "Export or import your config, or restore defaults"
-            ),
-            Self::About => tr!("版本、更新与诊断", "Version, updates and diagnostics"),
-        }
-    }
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::System => tr!("系统", "System"),
-            Self::Capture => tr!("截图与贴图", "Capture and pins"),
-            Self::Annotation => tr!("标注", "Annotation"),
-            Self::Save => tr!("保存", "Save"),
-            Self::Ocr => tr!("文字识别", "Text recognition"),
-            Self::Shortcuts => tr!("快捷键", "Shortcuts"),
-            Self::ConfigMigration => tr!("备份与重置", "Backup and reset"),
-            Self::About => tr!("关于", "About"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DropdownId {
-    Language,
-    ThemeMode,
-    /// 背景材质；`true` 为深色主题那一套。
-    MaterialKind(bool),
-    MaterialTint(bool),
-    MaterialBlur(bool),
-    MaterialOpacity(bool),
-    MaterialTintStrength(bool),
-    MaterialOverlay(bool),
-    MaterialSaturation(bool),
-    MaterialBrightness(bool),
-    MaterialLuminosity(bool),
-    MaterialShadow(bool),
-    MaterialEdgeThickness(bool),
-    MaterialStyleThickness(bool),
-    MaterialStyleAccent(bool),
-    MaterialStyleFill(bool),
-    MaterialEdgeLight(bool),
-    MaterialEdgeIntensity(bool),
-    MaterialBlendPolicy(bool),
-    FloatingDockLayout,
-    HistoryLimit,
-    SnapMode,
-    PinCardStyle,
-    PinGlowColor,
-    PinGlowThickness,
-    PinGlowBrightness,
-    PinGlowDisplay,
-    PinDoubleClick,
-    SaveNameFormat,
-    AnnoThickness,
-    AnnoTextSize,
-    AnnoCornerRadius,
-    WatermarkAngle,
-    WatermarkOpacity,
-    OcrEngine,
-    AiProtocol,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum InputId {
-    FilePrefix,
-    WatermarkText,
-    AiOcrEndpoint,
-    AiOcrModel,
-    AiOcrApiKey,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PathField {
-    SaveDir,
-    LocalOcrBridge,
-    LocalOcrExe,
-    LocalOcrDir,
-    PpOcrWorker,
-    PpOcrModels,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ActiveHotkeys {
-    pub capture: String,
-    pub capture_extra: Vec<Option<String>>,
-    pub quick_copy: Option<String>,
-    pub pin: Option<String>,
-    pub toggle_pins: Option<String>,
-    pub screen_draw: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum HotkeyTarget {
-    Capture,
-    CaptureExtra(usize),
-    NewCaptureExtra,
-    QuickCopy,
-    Pin,
-    TogglePins,
-    ScreenDraw,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ControlId {
-    Tab(SettingsTab),
-    ResetDefaults,
-    CheckAutoStart,
-    CheckRunAsAdmin,
-    CheckAdminAutoStart,
-    CheckShowFloatingDock,
-    CheckAutoSave,
-    CheckShowGuide,
-    CheckPinTopmost,
-    CheckTextOutline,
-    CheckOcrFallback,
-    CheckAutoCheckUpdate,
-    Dropdown(DropdownId),
-    DropdownOption(DropdownId, usize),
-    /// 分段控件/色板圆点：与下拉选项共用 apply_dropdown_choice 落盘逻辑。
-    Segment(DropdownId, usize),
-    /// 滑杆轨道：点击/拖动按位置吸附到离散选项档位。
-    Slider(DropdownId),
-    /// 侧边栏搜索框：点击后键盘输入过滤设置项。
-    SearchBox,
-    /// 搜索结果行：点击跳到对应分页。
-    SearchResult(SettingsTab),
-    Input(InputId),
-    BrowseFolder(PathField),
-    BrowseFile(PathField),
-    ClearPath(PathField),
-    BrowseDataDir,
-    ResetDataDir,
-    ToggleAiKeyVisibility,
-    RecordHotkey(HotkeyTarget),
-    ResetHotkey(HotkeyTarget),
-    AddCaptureHotkey,
-    RemoveCaptureHotkey(usize),
-    ResetPalette,
-    ResetAnnotationPrefs,
-    ExportConfig,
-    ImportConfig,
-    ExportLog,
-    OpenConfigDir,
-    OpenSaveDir,
-    OpenRepository,
-    AutoDetectLocalOcr,
-    TestAiOcr,
-    CheckUpdate,
-    ScrollbarTrack,
-    ScrollbarThumb,
-}
-
-fn input_field_mut(cfg: &mut AppConfig, id: InputId) -> &mut String {
-    match id {
-        InputId::FilePrefix => &mut cfg.file_prefix,
-        InputId::WatermarkText => &mut cfg.annotation.watermark_text,
-        InputId::AiOcrEndpoint => &mut cfg.ai_ocr_endpoint,
-        InputId::AiOcrModel => &mut cfg.ai_ocr_model,
-        InputId::AiOcrApiKey => &mut cfg.ai_ocr_api_key,
-    }
-}
-
-fn path_field_mut(cfg: &mut AppConfig, field: PathField) -> &mut String {
-    match field {
-        PathField::SaveDir => &mut cfg.save_dir,
-        PathField::LocalOcrBridge => &mut cfg.local_ocr_bridge,
-        PathField::LocalOcrExe => &mut cfg.local_ocr_exe,
-        PathField::LocalOcrDir => &mut cfg.local_ocr_dir,
-        PathField::PpOcrWorker => &mut cfg.pp_ocr_worker,
-        PathField::PpOcrModels => &mut cfg.pp_ocr_models,
-    }
 }
 
 enum ModalDialogAction {
@@ -729,59 +111,18 @@ enum ModalDialogAction {
     },
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct HitItem {
-    pub id: ControlId,
-    pub rect: PhysicalRect,
-}
-
 struct SettingsState {
     hwnd: HWND,
+    ui: SettingsModel,
     inline_edit: HWND,
     inline_edit_font: HFONT,
     edit_bg_brush: HBRUSH,
     material: WindowMaterial,
     /// 伴生材质首帧未合成上屏前先不透明呈现，避免透明到磨砂的可见过渡。
     syncing_edit: bool,
-    scale: f32,
-    width: i32,
-    height: i32,
     fonts: FontSet,
     bgra: Vec<u8>,
-    config: AppConfig,
-    active_hotkeys: ActiveHotkeys,
-    recording_hotkey: Option<HotkeyTarget>,
-    tab: SettingsTab,
-    scroll_y: i32,
-    max_scroll: i32,
-    scrollbar_track: Option<PhysicalRect>,
-    scrollbar_thumb: Option<PhysicalRect>,
-    dragging_scrollbar: Option<(i32, i32)>,
-    hovered: Option<ControlId>,
-    open_dropdown: Option<(DropdownId, PhysicalRect)>,
-    focused_input: Option<InputId>,
-    tracking: bool,
-    confirm_reset: bool,
-    show_ai_api_key: bool,
-    saved_notice: Option<(NoticeKind, String)>,
-    ai_testing: bool,
-    ai_test_status: Option<(bool, String)>,
-    /// 管理员开机自启动切换进行中（后台线程提权创建/删除计划任务），防重复点击。
-    admin_autostart_busy: bool,
-    update_checking: bool,
-    update_status: Option<(bool, String, Option<String>)>,
-    update_available: Option<String>,
-    update_installing: bool,
-    download_progress: Option<DownloadProgress>,
-    update_anim: UpdateAnim,
     update_events: Option<Receiver<UpdateEvent>>,
-    /// 侧边栏搜索关键词；非空时内容区显示跨页搜索结果。
-    search_query: String,
-    search_focused: bool,
-    /// 滑杆拖动中的下拉 id 与上次已落盘档位，避免拖动时重复保存。
-    dragging_slider: Option<DropdownId>,
-    slider_last_idx: Option<usize>,
-    hits: Vec<HitItem>,
     on_saved: Box<dyn Fn(AppConfig) -> (ActiveHotkeys, Option<String>)>,
 }
 
@@ -810,12 +151,12 @@ pub fn refresh_update_badge() {
     let hwnd_opt = SETTINGS_WIN.with(|slot| {
         let mut guard = slot.borrow_mut();
         let st = guard.as_mut()?;
-        if !st.update_checking && !st.update_installing {
-            if st.config.auto_check_update {
+        if !st.ui.update_checking && !st.ui.update_installing {
+            if st.ui.config.auto_check_update {
                 if let Some(info) = cached {
-                    st.update_available = Some(info.latest.clone());
-                    if st.update_status.is_none() {
-                        st.update_status = Some((
+                    st.ui.update_available = Some(info.latest.clone());
+                    if st.ui.update_status.is_none() {
+                        st.ui.update_status = Some((
                             true,
                             trf!(
                                 "发现新版本 {}，点击右侧按钮一键更新",
@@ -826,10 +167,10 @@ pub fn refresh_update_badge() {
                         ));
                     }
                 } else {
-                    st.update_available = None;
+                    st.ui.update_available = None;
                 }
             } else {
-                st.update_available = None;
+                st.ui.update_available = None;
             }
         }
         Some(st.hwnd)
@@ -846,11 +187,11 @@ pub fn sync_external_update_prefs(auto_check_update: bool, ignored_version: &str
     let hwnd_opt = SETTINGS_WIN.with(|slot| {
         let mut guard = slot.borrow_mut();
         let st = guard.as_mut()?;
-        st.config.auto_check_update = auto_check_update;
-        st.config.ignored_update_version = ignored_version.to_string();
-        if !st.update_checking && !st.update_installing {
-            st.update_available = None;
-            st.update_status = None;
+        st.ui.config.auto_check_update = auto_check_update;
+        st.ui.config.ignored_update_version = ignored_version.to_string();
+        if !st.ui.update_checking && !st.ui.update_installing {
+            st.ui.update_available = None;
+            st.ui.update_status = None;
         }
         Some(st.hwnd)
     });
@@ -867,7 +208,7 @@ fn create_edit_bg_brush(translucent: bool) -> HBRUSH {
 }
 
 fn sync_settings_material(st: &mut SettingsState) {
-    set_active_config(MaterialConfig::from_app_config(&st.config));
+    set_active_config(st.ui.config.material_config());
     st.material.refresh();
     let new_brush = create_edit_bg_brush(st.material.is_translucent());
     let old = std::mem::replace(&mut st.edit_bg_brush, new_brush);
@@ -909,9 +250,9 @@ pub fn refresh_language_if_open() {
             return None;
         };
         let st = guard.as_mut()?;
-        st.ai_test_status = None;
-        st.update_status = match &st.update_available {
-            Some(tag) if st.update_installing => {
+        st.ui.ai_test_status = None;
+        st.ui.update_status = match &st.ui.update_available {
+            Some(tag) if st.ui.update_installing => {
                 Some((true, trf!("正在更新至 {tag}", "Updating to {tag}"), None))
             }
             _ => None,
@@ -936,7 +277,7 @@ pub fn is_recording_hotkey() -> bool {
     SETTINGS_WIN.with(|slot| {
         slot.borrow()
             .as_ref()
-            .is_some_and(|st| st.recording_hotkey.is_some())
+            .is_some_and(|st| st.ui.recording_hotkey.is_some())
     })
 }
 
@@ -976,15 +317,15 @@ fn open_settings_window_inner(
     if let Some(hwnd) = existing {
         SETTINGS_WIN.with(|s| {
             if let Some(st) = s.borrow_mut().as_mut() {
-                st.config = current.clone();
-                st.active_hotkeys = active_hotkeys;
-                st.recording_hotkey = None;
-                st.confirm_reset = false;
-                st.saved_notice = None;
+                st.ui.config = current.clone();
+                st.ui.active_hotkeys = active_hotkeys;
+                st.ui.recording_hotkey = None;
+                st.ui.confirm_reset = false;
+                st.ui.saved_notice = None;
                 if let Some(tab) = initial_tab {
-                    st.tab = tab;
-                    st.scroll_y = 0;
-                    st.open_dropdown = None;
+                    st.ui.tab = tab;
+                    st.ui.scroll_y = 0;
+                    st.ui.open_dropdown = None;
                 }
                 sync_settings_material(st);
                 sync_cached_update_into_state(st);
@@ -1011,7 +352,7 @@ fn open_settings_window_inner(
 
     let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let scale = window_scale_factor(HWND::default());
+    let scale = Win32Window(HWND::default()).scale_factor();
     let win_w = ((920.0 * scale).round() as i32).min(sx - 64).max(760);
     let win_h = ((640.0 * scale).round() as i32).min(sy - 80).max(520);
     let x = ((sx - win_w) / 2).max(16);
@@ -1037,7 +378,7 @@ fn open_settings_window_inner(
     };
     apply_window_app_icon(hwnd);
 
-    let scale = window_scale_factor(hwnd);
+    let scale = Win32Window(hwnd).scale_factor();
     let mut rc = RECT::default();
     unsafe {
         let _ = GetClientRect(hwnd, &mut rc);
@@ -1098,48 +439,21 @@ fn open_settings_window_inner(
 
     SETTINGS_WIN.with(|slot| {
         *slot.borrow_mut() = Some(SettingsState {
+            ui: SettingsModel {
+                width: cw,
+                height: ch,
+                tab: initial_tab.unwrap_or(SettingsTab::System),
+                ..SettingsModel::new(current.clone(), active_hotkeys, scale)
+            },
             hwnd,
             inline_edit,
             inline_edit_font,
             edit_bg_brush,
             material,
             syncing_edit: false,
-            scale,
-            width: cw,
-            height: ch,
             fonts: FontSet::new(scale),
             bgra: vec![0u8; (cw as usize) * (ch as usize) * 4],
-            config: current.clone(),
-            active_hotkeys,
-            recording_hotkey: None,
-            tab: initial_tab.unwrap_or(SettingsTab::System),
-            scroll_y: 0,
-            max_scroll: 0,
-            scrollbar_track: None,
-            scrollbar_thumb: None,
-            dragging_scrollbar: None,
-            hovered: None,
-            open_dropdown: None,
-            focused_input: None,
-            tracking: false,
-            confirm_reset: false,
-            show_ai_api_key: false,
-            saved_notice: None,
-            ai_testing: false,
-            ai_test_status: None,
-            admin_autostart_busy: false,
-            update_checking: false,
-            update_status: None,
-            update_available: None,
-            update_installing: false,
-            download_progress: None,
-            update_anim: UpdateAnim::default(),
             update_events: None,
-            search_query: String::new(),
-            search_focused: false,
-            dragging_slider: None,
-            slider_last_idx: None,
-            hits: Vec::with_capacity(48),
             on_saved: Box::new(on_saved),
         });
         if let Some(st) = slot.borrow_mut().as_mut() {
@@ -1231,9 +545,12 @@ fn bring_settings_to_front(hwnd: HWND) {
     SETTINGS_WIN.with(|slot| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
-                if st.width > 0 && st.height > 0 {
-                    st.material
-                        .on_resize(st.width as u32, st.height as u32, 96.0 * st.scale);
+                if st.ui.width > 0 && st.ui.height > 0 {
+                    st.material.on_resize(
+                        st.ui.width as u32,
+                        st.ui.height as u32,
+                        96.0 * st.ui.scale,
+                    );
                 }
                 st.material.sync();
             }
@@ -1242,21 +559,21 @@ fn bring_settings_to_front(hwnd: HWND) {
 }
 
 fn sync_cached_update_into_state(st: &mut SettingsState) {
-    if st.update_checking || st.update_installing {
+    if st.ui.update_checking || st.ui.update_installing {
         return;
     }
-    if !st.config.auto_check_update {
-        st.update_available = None;
+    if !st.ui.config.auto_check_update {
+        st.ui.update_available = None;
         return;
     }
     if let Some(info) = cached_available_update() {
-        if info.latest == st.config.ignored_update_version {
-            st.update_available = None;
+        if info.latest == st.ui.config.ignored_update_version {
+            st.ui.update_available = None;
             return;
         }
-        st.update_available = Some(info.latest.clone());
-        if st.update_status.is_none() {
-            st.update_status = Some((
+        st.ui.update_available = Some(info.latest.clone());
+        if st.ui.update_status.is_none() {
+            st.ui.update_status = Some((
                 true,
                 trf!(
                     "发现新版本 {}，点击右侧按钮一键更新",
@@ -1273,28 +590,28 @@ fn sync_cached_update_into_state(st: &mut SettingsState) {
 /// - 若已缓存新版本，直接开始下载校验并重启替换；
 /// - 否则先检测最新版本，若发现新版本则在同一后台线程紧接着自动下载并安装，无需二次点击。
 fn start_check_or_install_update(hwnd: HWND, st: &mut SettingsState) {
-    if st.update_checking || st.update_installing {
+    if st.ui.update_checking || st.ui.update_installing {
         return;
     }
-    st.download_progress = None;
-    st.update_anim = UpdateAnim::default();
+    st.ui.download_progress = None;
+    st.ui.update_anim = UpdateAnim::default();
     let (tx, rx) = mpsc::channel();
     st.update_events = Some(rx);
     unsafe {
         let _ = SetTimer(hwnd, TIMER_UPDATE, UPDATE_TICK_MS, None);
     }
 
-    if let Some(tag) = st.update_available.clone() {
-        st.update_installing = true;
-        st.update_status = Some((true, trf!("正在更新至 {tag}", "Updating to {tag}"), None));
+    if let Some(tag) = st.ui.update_available.clone() {
+        st.ui.update_installing = true;
+        st.ui.update_status = Some((true, trf!("正在更新至 {tag}", "Updating to {tag}"), None));
         std::thread::spawn(move || install_in_background(&tag, &tx));
         return;
     }
 
-    st.update_checking = true;
-    st.update_installing = false;
+    st.ui.update_checking = true;
+    st.ui.update_installing = false;
     // 检查状态由按钮自身呈现，清掉上一次的结果文字。
-    st.update_status = None;
+    st.ui.update_status = None;
     std::thread::spawn(move || {
         let res = check_latest_release();
         sync_cached_from_check_result(&res);
@@ -1321,7 +638,7 @@ fn install_in_background(tag: &str, tx: &mpsc::Sender<UpdateEvent>) {
 }
 
 fn set_notice(st: &mut SettingsState, kind: NoticeKind, msg: impl Into<String>, auto_hide: bool) {
-    st.saved_notice = Some((kind, msg.into()));
+    st.ui.saved_notice = Some((kind, msg.into()));
     unsafe {
         if auto_hide {
             let _ = SetTimer(st.hwnd, TIMER_NOTICE_HIDE, NOTICE_DURATION_MS, None);
@@ -1332,8 +649,8 @@ fn set_notice(st: &mut SettingsState, kind: NoticeKind, msg: impl Into<String>, 
 }
 
 fn clear_reset_confirm(st: &mut SettingsState) {
-    if st.confirm_reset {
-        st.confirm_reset = false;
+    if st.ui.confirm_reset {
+        st.ui.confirm_reset = false;
         unsafe {
             let _ = KillTimer(st.hwnd, TIMER_RESET_CONFIRM);
         }
@@ -1348,11 +665,11 @@ fn clear_reset_confirm(st: &mut SettingsState) {
 /// 重入消息再次借用同一 RefCell 而 panic，release 版 panic=abort 直接闪退
 /// （v0.6.16 实测 0xc0000409）。结果经 WM_ADMIN_AUTOSTART_DONE 回到 UI 线程落盘。
 fn toggle_admin_auto_start(st: &mut SettingsState) {
-    if st.admin_autostart_busy {
+    if st.ui.admin_autostart_busy {
         return;
     }
-    st.admin_autostart_busy = true;
-    let desired = !st.config.admin_auto_start;
+    st.ui.admin_autostart_busy = true;
+    let desired = !st.ui.config.admin_auto_start;
     let hwnd_raw = st.hwnd.0 as isize;
     set_notice(
         st,
@@ -1425,7 +742,7 @@ fn apply_admin_auto_start(desired: bool) -> Result<(), String> {
 }
 
 fn persist_config(st: &mut SettingsState, notice: &str, sync_autostart: bool) {
-    if let Err(err) = st.config.save() {
+    if let Err(err) = st.ui.config.save() {
         error!("failed to save config: {err}");
         set_notice(
             st,
@@ -1438,334 +755,19 @@ fn persist_config(st: &mut SettingsState, notice: &str, sync_autostart: bool) {
     if sync_autostart {
         // 管理员开机自启动由计划任务拉起时，普通 Run 注册表项必须移除，
         // 否则普通权限实例可能先抢到单实例锁，管理员实例反而退出。
-        let registry_autostart = st.config.auto_start && !st.config.admin_auto_start;
-        if let Err(err) = apply_auto_start(registry_autostart) {
+        let registry_autostart = st.ui.config.auto_start && !st.ui.config.admin_auto_start;
+        if let Err(err) = din_platform::apply_auto_start(registry_autostart) {
             error!("failed to sync auto-start registry: {err}");
         }
     }
-    let (active, warning) = (st.on_saved)(st.config.clone());
-    st.active_hotkeys = active;
+    let (active, warning) = (st.on_saved)(st.ui.config.clone());
+    st.ui.active_hotkeys = active;
     if let Some(warn_msg) = warning {
         set_notice(st, NoticeKind::Warning, warn_msg, true);
     } else {
         set_notice(st, NoticeKind::Success, notice, true);
     }
     info!(notice, "settings persisted");
-}
-
-pub(super) fn draw_tab_icon(
-    surface: &mut Surface<'_>,
-    tab: SettingsTab,
-    cx: f32,
-    cy: f32,
-    s: f32,
-    c: Rgba,
-) {
-    let kind = match tab {
-        SettingsTab::System => SettingsIconKind::System,
-        SettingsTab::Capture => SettingsIconKind::Capture,
-        SettingsTab::Annotation => SettingsIconKind::Annotation,
-        SettingsTab::Save => SettingsIconKind::Save,
-        SettingsTab::Ocr => SettingsIconKind::Ocr,
-        SettingsTab::Shortcuts => SettingsIconKind::Shortcuts,
-        SettingsTab::ConfigMigration => SettingsIconKind::ConfigMigration,
-        SettingsTab::About => SettingsIconKind::About,
-    };
-    draw_settings_icon(surface, kind, cx, cy, s, c);
-}
-
-/// 设置中心专用的尺寸：比通用面板更紧凑的列表行、更小的圆角与控件。
-pub(super) fn settings_theme(scale: f32) -> PanelTheme {
-    let mut pt = PanelTheme::for_scale(scale);
-    let s = pt.scale;
-    pt.sidebar_w = settings_sidebar_w(s);
-    pt.content_pad = (32.0 * s).round() as i32;
-    pt.card_radius = 13.0 * s;
-    pt.card_pad_x = (18.0 * s).round() as i32;
-    pt.card_pad_y = (4.0 * s).round() as i32;
-    // 行高容纳「标题 + 灰色说明行」两行文字（设计稿行内边距约 15 DIP）。
-    pt.row_h = (60.0 * s).round() as i32;
-    pt.ctrl_radius = 9.0 * s;
-    pt.btn_h = (34.0 * s).round() as i32;
-    pt.dropdown_w = (224.0 * s).round() as i32;
-    pt.dropdown_h = (34.0 * s).round() as i32;
-    pt
-}
-
-/// 左侧边栏宽度（设计稿 204 DIP，含内边距）。
-pub(super) fn settings_sidebar_w(scale: f32) -> i32 {
-    (204.0 * scale).round() as i32
-}
-
-/// 内容列：侧边栏右侧，左右各留 content_pad，最宽 680 DIP。
-fn settings_column(w: i32, pt: PanelTheme) -> (i32, i32) {
-    let s = pt.scale;
-    let sidebar_w = settings_sidebar_w(s);
-    let max_w = (680.0 * s).round() as i32;
-    let avail = (w - sidebar_w - pt.content_pad * 2 - (12.0 * s).round() as i32).max(320);
-    let cw = avail.min(max_w);
-    (sidebar_w + pt.content_pad, cw)
-}
-
-/// 滑杆档位总数：滑杆按轨道位置吸附到离散选项，配置值语义与下拉完全一致。
-pub(super) fn dropdown_option_count(dd_id: DropdownId) -> usize {
-    match dd_id {
-        DropdownId::MaterialBlur(_) => MATERIAL_BLUR_OPTIONS.len(),
-        DropdownId::MaterialOpacity(_) => MATERIAL_OPACITY_OPTIONS.len(),
-        DropdownId::MaterialTintStrength(_) => MATERIAL_TINT_STRENGTH_OPTIONS.len(),
-        DropdownId::MaterialOverlay(_) => MATERIAL_OVERLAY_OPTIONS.len(),
-        DropdownId::MaterialSaturation(_) => MATERIAL_SATURATION_OPTIONS.len(),
-        DropdownId::MaterialBrightness(_) => MATERIAL_BRIGHTNESS_OPTIONS.len(),
-        DropdownId::MaterialLuminosity(_) => MATERIAL_LUMINOSITY_OPTIONS.len(),
-        DropdownId::MaterialShadow(_) => MATERIAL_SHADOW_OPTIONS.len(),
-        DropdownId::MaterialEdgeThickness(_) => MATERIAL_EDGE_THICKNESS_OPTIONS.len(),
-        DropdownId::MaterialStyleThickness(_) => MATERIAL_STYLE_THICKNESS_OPTIONS.len(),
-        DropdownId::MaterialStyleAccent(_) | DropdownId::MaterialStyleFill(_) => {
-            MATERIAL_STYLE_PERCENT_OPTIONS.len()
-        }
-        DropdownId::MaterialEdgeLight(_) => MATERIAL_EDGE_LIGHT_OPTIONS.len(),
-        DropdownId::MaterialEdgeIntensity(_) => MATERIAL_EDGE_INTENSITY_OPTIONS.len(),
-        DropdownId::PinGlowBrightness => PIN_GLOW_BRIGHTNESS_OPTIONS.len(),
-        DropdownId::AnnoThickness => ANNO_THICKNESS_OPTIONS.len(),
-        DropdownId::AnnoTextSize => ANNO_TEXT_SIZE_OPTIONS.len(),
-        DropdownId::AnnoCornerRadius => ANNO_CORNER_RADIUS_OPTIONS.len(),
-        DropdownId::WatermarkAngle => WATERMARK_ANGLE_OPTIONS.len(),
-        DropdownId::WatermarkOpacity => WATERMARK_OPACITY_OPTIONS.len(),
-        _ => 0,
-    }
-}
-
-/// 轨道横坐标 → 最近档位下标（纯函数，便于单测）。
-pub(super) fn slider_idx_at(x: i32, track: PhysicalRect, count: usize) -> usize {
-    if count <= 1 || track.width == 0 {
-        return 0;
-    }
-    let frac = ((x - track.x) as f32 / track.width as f32).clamp(0.0, 1.0);
-    (frac * (count - 1) as f32).round() as usize
-}
-
-fn render_settings(st: &mut SettingsState, hdc: HDC) {
-    let w = st.width;
-    let h = st.height;
-    if w <= 0 || h <= 0 {
-        return;
-    }
-    let need_bytes = (w as usize) * (h as usize) * 4;
-    if st.bgra.len() != need_bytes {
-        st.bgra.resize(need_bytes, 0);
-    }
-
-    let pt = settings_theme(st.scale);
-    let s = pt.scale;
-    let translucent = st.material.is_translucent();
-    let palette = active_palette(translucent);
-    let (material_status, material_ok) = st.material.status_brief();
-    let sidebar_w = settings_sidebar_w(s);
-    let (content_x, content_w) = settings_column(w, pt);
-
-    st.hits.clear();
-    let mut texts = Vec::with_capacity(56);
-
-    {
-        let mut surface = if translucent {
-            let mut s = Surface::new_premultiplied(w as usize, h as usize, &mut st.bgra);
-            s.clear_transparent();
-            s
-        } else {
-            Surface::new(w as usize, h as usize, &mut st.bgra)
-        };
-
-        let content_hit_start = st.hits.len();
-        let tab = st.tab;
-        // 窗口变大或换页后滚动位置可能超出新的内容高度：先按当前位置画一遍，
-        // 超出就夹紧后重画一次，避免整页空白。
-        let mut pass = 0;
-        loop {
-            pass += 1;
-            st.hits.truncate(content_hit_start);
-            texts.clear();
-            // 1. 整窗一层底色；侧边栏在第二阶段顶层绘制，盖住滚动到其下方的命中与文字。
-            //    用覆写而不是混合：第二遍重画时要彻底盖掉第一遍的内容。
-            surface.replace_rect(0, 0, w, h, palette.canvas_bg);
-
-            // 2. 侧边栏右侧的可滚动内容：页标题 + 描述 + 分组卡片。
-            let start_y = (26.0 * s).round() as i32 - st.scroll_y;
-            let view = TabView {
-                config: &st.config,
-                active_hotkeys: &st.active_hotkeys,
-                recording_hotkey: st.recording_hotkey,
-                show_ai_api_key: st.show_ai_api_key,
-                ai_testing: st.ai_testing,
-                ai_test_status: st.ai_test_status.as_ref(),
-                update_checking: st.update_checking,
-                update_installing: st.update_installing,
-                update_available: st.update_available.as_deref(),
-                download_progress: st.download_progress,
-                update_anim: st.update_anim,
-                update_status: st.update_status.as_ref(),
-                material_status: (&material_status, material_ok),
-                confirm_reset: st.confirm_reset,
-            };
-            let cy = {
-                let mut ctx = PageCtx {
-                    surface: &mut surface,
-                    texts: &mut texts,
-                    hits: &mut st.hits,
-                    pt,
-                    palette,
-                    content_x,
-                    content_w,
-                    hovered: st.hovered,
-                    open_dropdown: st.open_dropdown,
-                    focused_input: st.focused_input,
-                };
-                let title_h = (30.0 * s).round() as i32;
-                let desc_h = (22.0 * s).round() as i32;
-                let searching = !st.search_query.trim().is_empty();
-                ctx.texts.push(crate::text::TextRun {
-                    x: content_x,
-                    y: start_y,
-                    width: content_w,
-                    height: title_h,
-                    text: if searching {
-                        tr!("搜索结果", "Search results").into()
-                    } else {
-                        tab.label().into()
-                    },
-                    style: crate::text::TextStyle::UiTitle,
-                    align: crate::text::TextAlign::Left,
-                    color: palette.text_primary,
-                });
-                ctx.texts.push(crate::text::TextRun {
-                    x: content_x,
-                    y: start_y + title_h,
-                    width: content_w,
-                    height: desc_h,
-                    text: if searching {
-                        trf!(
-                            "与「{}」相关的设置项，点击跳到对应分页",
-                            "Settings that match \"{}\". Click one to go to its page.",
-                            st.search_query.trim()
-                        )
-                    } else {
-                        tab.description().into()
-                    },
-                    style: crate::text::TextStyle::UiRegular,
-                    align: crate::text::TextAlign::LeftEllipsis,
-                    color: palette.text_muted,
-                });
-                let body_y = start_y + title_h + desc_h + (18.0 * s).round() as i32;
-                if searching {
-                    crate::settings_ui::pages::render_search_results(
-                        &mut ctx,
-                        st.search_query.trim(),
-                        body_y,
-                    )
-                } else {
-                    render_active_tab(tab, &mut ctx, &view, body_y)
-                }
-            };
-
-            let total_content_h = cy + st.scroll_y + (28.0 * s).round() as i32;
-            st.max_scroll = (total_content_h - h).max(0);
-            if st.scroll_y > st.max_scroll && pass < 2 {
-                st.scroll_y = st.max_scroll;
-                continue;
-            }
-            break;
-        }
-
-        // 内容区命中矩形裁切到侧边栏右侧，滚出可视区的控件不能被点到。
-        let clip_vp =
-            PhysicalRect::new(sidebar_w, 0, (w - sidebar_w).max(0) as u32, h.max(0) as u32);
-        let mut idx = content_hit_start;
-        while idx < st.hits.len() {
-            if let Some(inter) = st.hits[idx].rect.intersect(&clip_vp) {
-                st.hits[idx].rect = inter;
-                idx += 1;
-            } else {
-                st.hits.remove(idx);
-            }
-        }
-
-        // 右侧细滚动条（内容超出时才显示）。
-        if st.max_scroll > 0 {
-            let sb_w = (6.0 * s).round().max(5.0) as i32;
-            let sb_x = w - sb_w - (5.0 * s).round() as i32;
-            let sb_y = (8.0 * s).round() as i32;
-            let sb_h = (h - sb_y - (10.0 * s).round() as i32).max(32);
-            let viewport_h = h.max(1) as f32;
-            let total_h = (viewport_h + st.max_scroll as f32).max(viewport_h);
-            let thumb_h = ((viewport_h / total_h) * sb_h as f32)
-                .round()
-                .clamp(32.0 * s, sb_h as f32) as i32;
-            let travel = (sb_h - thumb_h).max(1);
-            let frac = (st.scroll_y as f32 / st.max_scroll.max(1) as f32).clamp(0.0, 1.0);
-            let thumb_y = sb_y + (frac * travel as f32).round() as i32;
-            st.scrollbar_track = Some(PhysicalRect::new(
-                sb_x - 3,
-                sb_y,
-                (sb_w + 6) as u32,
-                sb_h as u32,
-            ));
-            st.scrollbar_thumb = Some(PhysicalRect::new(
-                sb_x,
-                thumb_y,
-                sb_w as u32,
-                thumb_h as u32,
-            ));
-        } else {
-            st.scrollbar_track = None;
-            st.scrollbar_thumb = None;
-            st.dragging_scrollbar = None;
-        }
-    }
-
-    // 3. 第二阶段顶层：吸顶分页条 + 提示胶囊 + 滚动条 + 下拉菜单
-    let has_update_badge = st.config.auto_check_update
-        && (st.update_available.is_some() || cached_available_update().is_some());
-    let snap = OverlaySnapshot {
-        width: w,
-        height: h,
-        sidebar_w,
-        scale: s,
-        palette,
-        tab: st.tab,
-        has_update_badge,
-        search_query: st.search_query.clone(),
-        search_focused: st.search_focused,
-        update_available: st.update_available.clone(),
-        saved_notice: st.saved_notice.clone(),
-        scrollbar_track: st.scrollbar_track,
-        scrollbar_thumb: st.scrollbar_thumb,
-        dragging_sb: st.dragging_scrollbar.is_some(),
-        open_dropdown: st.open_dropdown,
-        hovered: st.hovered,
-        config: &st.config,
-    };
-    let mut overlay_hits: Vec<HitItem> = Vec::new();
-
-    blit_surface_with_overlay_mode(
-        hdc,
-        w,
-        h,
-        &st.bgra,
-        &st.fonts,
-        &texts,
-        translucent,
-        |overlay_surface, overlay_texts| {
-            draw_overlay_layer(&snap, overlay_surface, overlay_texts, &mut overlay_hits);
-        },
-    );
-
-    st.hits.extend(overlay_hits);
-}
-
-fn hit_control(hits: &[HitItem], pt: PhysicalPoint) -> Option<ControlId> {
-    hits.iter()
-        .rev()
-        .find(|h| h.rect.contains(pt))
-        .map(|h| h.id)
 }
 
 unsafe extern "system" fn settings_wnd_proc(
@@ -1806,12 +808,12 @@ unsafe extern "system" fn settings_wnd_proc(
                 if let Some(st) = guard.as_mut() {
                     if ctrl == st.inline_edit {
                         if code == EN_CHANGE && !st.syncing_edit {
-                            if let Some(inp) = st.focused_input {
+                            if let Some(inp) = st.ui.focused_input {
                                 apply_edit_text(st, inp);
                                 let _ = InvalidateRect(hwnd, None, false);
                             }
                         } else if code == EN_KILLFOCUS && !st.syncing_edit {
-                            if let Some(inp) = st.focused_input.take() {
+                            if let Some(inp) = st.ui.focused_input.take() {
                                 apply_edit_text(st, inp);
                                 hide_edit = Some(st.inline_edit);
                                 let _ = InvalidateRect(hwnd, None, false);
@@ -1828,7 +830,7 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_GETMINMAXINFO => {
             let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
             let s = SETTINGS_WIN
-                .with(|slot| slot.borrow().as_ref().map(|st| st.scale))
+                .with(|slot| slot.borrow().as_ref().map(|st| st.ui.scale))
                 .unwrap_or(1.0);
             mmi.ptMinTrackSize.x = (780.0 * s).round() as i32;
             mmi.ptMinTrackSize.y = (520.0 * s).round() as i32;
@@ -1841,11 +843,12 @@ unsafe extern "system" fn settings_wnd_proc(
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     if nw > 0 && nh > 0 {
-                        st.width = nw;
-                        st.height = nh;
-                        st.open_dropdown = None;
-                        st.material.on_resize(nw as u32, nh as u32, 96.0 * st.scale);
-                        if let Some(inp) = st.focused_input.take() {
+                        st.ui.width = nw;
+                        st.ui.height = nh;
+                        st.ui.open_dropdown = None;
+                        st.material
+                            .on_resize(nw as u32, nh as u32, 96.0 * st.ui.scale);
+                        if let Some(inp) = st.ui.focused_input.take() {
                             apply_edit_text(st, inp);
                             hide_edit = Some(st.inline_edit);
                         }
@@ -1888,45 +891,47 @@ unsafe extern "system" fn settings_wnd_proc(
             let pt = mouse_point(lparam);
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    if !st.tracking {
+                    if !st.ui.tracking {
                         track_mouse_leave(hwnd);
-                        st.tracking = true;
+                        st.ui.tracking = true;
                     }
-                    if let Some(dd_id) = st.dragging_slider {
+                    if let Some(dd_id) = st.ui.dragging_slider {
                         // 拖动滑杆：按当前指针位置吸附档位，档位变化才落盘，避免刷爆保存提示。
                         if let Some(hit) = st
+                            .ui
                             .hits
                             .iter()
                             .find(|h| h.id == ControlId::Slider(dd_id))
                             .copied()
                         {
                             let idx = slider_idx_at(pt.x, hit.rect, dropdown_option_count(dd_id));
-                            if st.slider_last_idx != Some(idx) {
-                                st.slider_last_idx = Some(idx);
+                            if st.ui.slider_last_idx != Some(idx) {
+                                st.ui.slider_last_idx = Some(idx);
                                 apply_dropdown_choice(st, dd_id, idx);
                                 let _ = InvalidateRect(hwnd, None, false);
                             }
                         }
                         return;
                     }
-                    if let Some((grab_y, start_scroll)) = st.dragging_scrollbar {
-                        if let (Some(track), Some(thumb)) = (st.scrollbar_track, st.scrollbar_thumb)
+                    if let Some((grab_y, start_scroll)) = st.ui.dragging_scrollbar {
+                        if let (Some(track), Some(thumb)) =
+                            (st.ui.scrollbar_track, st.ui.scrollbar_thumb)
                         {
                             let travel = (track.height as i32 - thumb.height as i32).max(1);
                             let delta_scroll = ((pt.y - grab_y) as f32 / travel as f32
-                                * st.max_scroll as f32)
+                                * st.ui.max_scroll as f32)
                                 .round() as i32;
-                            let next = (start_scroll + delta_scroll).clamp(0, st.max_scroll);
-                            if next != st.scroll_y {
-                                st.scroll_y = next;
+                            let next = (start_scroll + delta_scroll).clamp(0, st.ui.max_scroll);
+                            if next != st.ui.scroll_y {
+                                st.ui.scroll_y = next;
                                 let _ = InvalidateRect(hwnd, None, false);
                             }
                         }
                         return;
                     }
-                    let next = hit_control(&st.hits, pt);
-                    if next != st.hovered {
-                        st.hovered = next;
+                    let next = hit_control(&st.ui.hits, pt);
+                    if next != st.ui.hovered {
+                        st.ui.hovered = next;
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
@@ -1937,12 +942,12 @@ unsafe extern "system" fn settings_wnd_proc(
             let mut released = false;
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    if st.dragging_scrollbar.take().is_some() {
+                    if st.ui.dragging_scrollbar.take().is_some() {
                         released = true;
                         let _ = InvalidateRect(hwnd, None, false);
                     }
-                    if st.dragging_slider.take().is_some() {
-                        st.slider_last_idx = None;
+                    if st.ui.dragging_slider.take().is_some() {
+                        st.ui.slider_last_idx = None;
                         released = true;
                         let _ = InvalidateRect(hwnd, None, false);
                     }
@@ -1994,11 +999,11 @@ unsafe extern "system" fn settings_wnd_proc(
                 SETTINGS_WIN.with(|slot| {
                     if let Ok(mut guard) = slot.try_borrow_mut() {
                         if let Some(st) = guard.as_mut() {
-                            if st.width > 0 && st.height > 0 {
+                            if st.ui.width > 0 && st.ui.height > 0 {
                                 st.material.on_resize(
-                                    st.width as u32,
-                                    st.height as u32,
-                                    96.0 * st.scale,
+                                    st.ui.width as u32,
+                                    st.ui.height as u32,
+                                    96.0 * st.ui.scale,
                                 );
                             }
                             st.material.sync();
@@ -2011,13 +1016,13 @@ unsafe extern "system" fn settings_wnd_proc(
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     if timer_id == TIMER_NOTICE_HIDE {
                         let _ = KillTimer(hwnd, TIMER_NOTICE_HIDE);
-                        if st.recording_hotkey.is_none() && st.saved_notice.take().is_some() {
+                        if st.ui.recording_hotkey.is_none() && st.ui.saved_notice.take().is_some() {
                             let _ = InvalidateRect(hwnd, None, false);
                         }
                     } else if timer_id == TIMER_RESET_CONFIRM {
                         let _ = KillTimer(hwnd, TIMER_RESET_CONFIRM);
-                        if st.confirm_reset {
-                            st.confirm_reset = false;
+                        if st.ui.confirm_reset {
+                            st.ui.confirm_reset = false;
                             let _ = InvalidateRect(hwnd, None, false);
                         }
                     }
@@ -2028,8 +1033,8 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_MOUSELEAVE => {
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    st.tracking = false;
-                    if st.hovered.take().is_some() {
+                    st.ui.tracking = false;
+                    if st.ui.hovered.take().is_some() {
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
@@ -2041,8 +1046,8 @@ unsafe extern "system" fn settings_wnd_proc(
                 let res = Box::from_raw(lparam.0 as *mut Result<String, String>);
                 SETTINGS_WIN.with(|slot| {
                     if let Some(st) = slot.borrow_mut().as_mut() {
-                        st.ai_testing = false;
-                        st.ai_test_status = Some(match *res {
+                        st.ui.ai_testing = false;
+                        st.ui.ai_test_status = Some(match *res {
                             Ok(reply) => {
                                 let preview: String = reply.chars().take(24).collect();
                                 (
@@ -2067,10 +1072,10 @@ unsafe extern "system" fn settings_wnd_proc(
                 let (desired, result) = *payload;
                 SETTINGS_WIN.with(|slot| {
                     if let Some(st) = slot.borrow_mut().as_mut() {
-                        st.admin_autostart_busy = false;
+                        st.ui.admin_autostart_busy = false;
                         match result {
                             Ok(()) => {
-                                st.config.admin_auto_start = desired;
+                                st.ui.config.admin_auto_start = desired;
                                 let notice = if desired {
                                     tr!(
                                         "已开启管理员开机自启动（登录时免 UAC）",
@@ -2095,7 +1100,7 @@ unsafe extern "system" fn settings_wnd_proc(
             if SETTINGS_WIN.with(|slot| {
                 slot.borrow()
                     .as_ref()
-                    .is_some_and(|st| st.update_installing)
+                    .is_some_and(|st| st.ui.update_installing)
             }) =>
         {
             LRESULT(0)
@@ -2104,7 +1109,7 @@ unsafe extern "system" fn settings_wnd_proc(
             let hit_test = (lparam.0 & 0xFFFF) as u32;
             if wparam.0 == hwnd.0 as usize && hit_test == HTCLIENT {
                 let kind = SETTINGS_WIN.with(|slot| {
-                    slot.borrow().as_ref().map(|st| match st.hovered {
+                    slot.borrow().as_ref().map(|st| match st.ui.hovered {
                         Some(ControlId::Input(_) | ControlId::SearchBox) => CursorKind::IBeam,
                         Some(_) => CursorKind::Hand,
                         None => CursorKind::Arrow,
@@ -2123,17 +1128,17 @@ unsafe extern "system" fn settings_wnd_proc(
             let mut hide_edit: Option<HWND> = None;
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    if st.open_dropdown.is_some() {
-                        st.open_dropdown = None;
+                    if st.ui.open_dropdown.is_some() {
+                        st.ui.open_dropdown = None;
                     }
-                    let step = (44.0 * st.scale).round() as i32;
-                    let next = (st.scroll_y - delta.signum() * step).clamp(0, st.max_scroll);
-                    if next != st.scroll_y {
-                        if let Some(inp) = st.focused_input.take() {
+                    let step = (44.0 * st.ui.scale).round() as i32;
+                    let next = (st.ui.scroll_y - delta.signum() * step).clamp(0, st.ui.max_scroll);
+                    if next != st.ui.scroll_y {
+                        if let Some(inp) = st.ui.focused_input.take() {
                             apply_edit_text(st, inp);
                             hide_edit = Some(st.inline_edit);
                         }
-                        st.scroll_y = next;
+                        st.ui.scroll_y = next;
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
@@ -2151,8 +1156,8 @@ unsafe extern "system" fn settings_wnd_proc(
             let mut start_sb_capture = false;
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    let hit = st.hits.iter().rev().find(|h| h.rect.contains(pt)).copied();
-                    if let Some(prev_inp) = st.focused_input.take() {
+                    let hit = st.ui.hits.iter().rev().find(|h| h.rect.contains(pt)).copied();
+                    if let Some(prev_inp) = st.ui.focused_input.take() {
                         apply_edit_text(st, prev_inp);
                         hide_edit = Some(st.inline_edit);
                     }
@@ -2160,7 +1165,7 @@ unsafe extern "system" fn settings_wnd_proc(
                         hit.map(|h| h.id),
                         Some(ControlId::RecordHotkey(_) | ControlId::AddCaptureHotkey)
                     ) {
-                        st.recording_hotkey = None;
+                        st.ui.recording_hotkey = None;
                     }
                     if !matches!(hit.map(|h| h.id), Some(ControlId::ResetDefaults)) {
                         clear_reset_confirm(st);
@@ -2168,76 +1173,76 @@ unsafe extern "system" fn settings_wnd_proc(
 
                     match hit.map(|h| (h.id, h.rect)) {
                         Some((ControlId::ScrollbarThumb, _)) => {
-                            st.open_dropdown = None;
-                            st.dragging_scrollbar = Some((pt.y, st.scroll_y));
+                            st.ui.open_dropdown = None;
+                            st.ui.dragging_scrollbar = Some((pt.y, st.ui.scroll_y));
                             start_sb_capture = true;
                         }
                         Some((ControlId::ScrollbarTrack, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             if let (Some(track), Some(thumb)) =
-                                (st.scrollbar_track, st.scrollbar_thumb)
+                                (st.ui.scrollbar_track, st.ui.scrollbar_thumb)
                             {
                                 let travel = (track.height as i32 - thumb.height as i32).max(1);
                                 let rel =
                                     (pt.y - track.y - thumb.height as i32 / 2).clamp(0, travel);
-                                st.scroll_y = ((rel as f32 / travel as f32) * st.max_scroll as f32)
+                                st.ui.scroll_y = ((rel as f32 / travel as f32) * st.ui.max_scroll as f32)
                                     .round() as i32;
-                                st.dragging_scrollbar = Some((pt.y, st.scroll_y));
+                                st.ui.dragging_scrollbar = Some((pt.y, st.ui.scroll_y));
                                 start_sb_capture = true;
                             }
                         }
                         Some((ControlId::DropdownOption(dd_id, idx), _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             apply_dropdown_choice(st, dd_id, idx);
                         }
                         Some((ControlId::Dropdown(dd_id), rect)) => {
-                            if st.open_dropdown.is_some_and(|(cur, _)| cur == dd_id) {
-                                st.open_dropdown = None;
+                            if st.ui.open_dropdown.is_some_and(|(cur, _)| cur == dd_id) {
+                                st.ui.open_dropdown = None;
                             } else {
-                                st.open_dropdown = Some((dd_id, rect));
+                                st.ui.open_dropdown = Some((dd_id, rect));
                             }
                         }
                         Some((ControlId::Tab(tab), _)) => {
-                            st.open_dropdown = None;
-                            st.search_query.clear();
-                            st.search_focused = false;
-                            if st.tab != tab {
-                                st.tab = tab;
-                                st.scroll_y = 0;
+                            st.ui.open_dropdown = None;
+                            st.ui.search_query.clear();
+                            st.ui.search_focused = false;
+                            if st.ui.tab != tab {
+                                st.ui.tab = tab;
+                                st.ui.scroll_y = 0;
                             }
                         }
                         Some((ControlId::SearchBox, _)) => {
-                            st.open_dropdown = None;
-                            st.search_focused = true;
+                            st.ui.open_dropdown = None;
+                            st.ui.search_focused = true;
                         }
                         Some((ControlId::SearchResult(tab), _)) => {
-                            st.open_dropdown = None;
-                            st.search_query.clear();
-                            st.search_focused = false;
-                            st.tab = tab;
-                            st.scroll_y = 0;
+                            st.ui.open_dropdown = None;
+                            st.ui.search_query.clear();
+                            st.ui.search_focused = false;
+                            st.ui.tab = tab;
+                            st.ui.scroll_y = 0;
                         }
                         Some((ControlId::Segment(dd_id, idx), _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             apply_dropdown_choice(st, dd_id, idx);
                         }
                         Some((ControlId::Slider(dd_id), rect)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             let idx = slider_idx_at(pt.x, rect, dropdown_option_count(dd_id));
-                            st.dragging_slider = Some(dd_id);
-                            st.slider_last_idx = Some(idx);
+                            st.ui.dragging_slider = Some(dd_id);
+                            st.ui.slider_last_idx = Some(idx);
                             start_sb_capture = true;
                             apply_dropdown_choice(st, dd_id, idx);
                         }
                         Some((ControlId::CheckAutoStart, _)) => {
-                            st.open_dropdown = None;
-                            st.config.auto_start = !st.config.auto_start;
+                            st.ui.open_dropdown = None;
+                            st.ui.config.auto_start = !st.ui.config.auto_start;
                             persist_config(st, tr!("设置已自动保存", "Settings saved"), true);
                         }
                         Some((ControlId::CheckRunAsAdmin, _)) => {
-                            st.open_dropdown = None;
-                            st.config.run_as_admin = !st.config.run_as_admin;
-                            let notice = if st.config.run_as_admin {
+                            st.ui.open_dropdown = None;
+                            st.ui.config.run_as_admin = !st.ui.config.run_as_admin;
+                            let notice = if st.ui.config.run_as_admin {
                                 tr!("已开启：下次启动时将请求管理员授权", "On: Din will ask for administrator approval at next start")
                             } else {
                                 tr!("已关闭启动时管理员授权", "Din will no longer ask for administrator approval")
@@ -2245,50 +1250,50 @@ unsafe extern "system" fn settings_wnd_proc(
                             persist_config(st, notice, false);
                         }
                         Some((ControlId::CheckAdminAutoStart, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             toggle_admin_auto_start(st);
                         }
                         Some((ControlId::CheckShowFloatingDock, _)) => {
-                            st.open_dropdown = None;
-                            st.config.show_floating_dock = !st.config.show_floating_dock;
+                            st.ui.open_dropdown = None;
+                            st.ui.config.show_floating_dock = !st.ui.config.show_floating_dock;
                             persist_config(st, tr!("桌面悬浮画笔设置已保存", "Floating pen setting saved"), false);
                         }
                         Some((ControlId::CheckAutoSave, _)) => {
-                            st.open_dropdown = None;
-                            st.config.auto_save = !st.config.auto_save;
+                            st.ui.open_dropdown = None;
+                            st.ui.config.auto_save = !st.ui.config.auto_save;
                             persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
                         }
                         Some((ControlId::CheckShowGuide, _)) => {
-                            st.open_dropdown = None;
-                            st.config.show_shortcut_guide = !st.config.show_shortcut_guide;
+                            st.ui.open_dropdown = None;
+                            st.ui.config.show_shortcut_guide = !st.ui.config.show_shortcut_guide;
                             persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
                         }
                         Some((ControlId::CheckPinTopmost, _)) => {
-                            st.open_dropdown = None;
-                            st.config.pin_default_topmost = !st.config.pin_default_topmost;
+                            st.ui.open_dropdown = None;
+                            st.ui.config.pin_default_topmost = !st.ui.config.pin_default_topmost;
                             persist_config(st, tr!("贴图默认置顶设置已保存", "Default for new pins saved"), false);
                         }
                         Some((ControlId::CheckTextOutline, _)) => {
-                            st.open_dropdown = None;
-                            st.config.annotation.text_outline = !st.config.annotation.text_outline;
+                            st.ui.open_dropdown = None;
+                            st.ui.config.annotation.text_outline = !st.ui.config.annotation.text_outline;
                             persist_config(st, tr!("文本描边默认设置已保存", "Text outline default saved"), false);
                         }
                         Some((ControlId::CheckOcrFallback, _)) => {
-                            st.open_dropdown = None;
-                            st.config.ocr_fallback_windows = !st.config.ocr_fallback_windows;
+                            st.ui.open_dropdown = None;
+                            st.ui.config.ocr_fallback_windows = !st.ui.config.ocr_fallback_windows;
                             persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
                         }
                         Some((ControlId::CheckAutoCheckUpdate, _)) => {
-                            st.open_dropdown = None;
-                            st.config.auto_check_update = !st.config.auto_check_update;
-                            if st.config.auto_check_update {
-                                st.config.ignored_update_version.clear();
+                            st.ui.open_dropdown = None;
+                            st.ui.config.auto_check_update = !st.ui.config.auto_check_update;
+                            if st.ui.config.auto_check_update {
+                                st.ui.config.ignored_update_version.clear();
                                 persist_config(st, tr!("已开启自动更新提醒", "Update reminders are on"), false);
                             } else {
                                 set_cached_available_update(None);
-                                if !st.update_checking && !st.update_installing {
-                                    st.update_available = None;
-                                    st.update_status = None;
+                                if !st.ui.update_checking && !st.ui.update_installing {
+                                    st.ui.update_available = None;
+                                    st.ui.update_status = None;
                                 }
                                 crate::toast::close_toast();
                                 persist_config(
@@ -2300,26 +1305,26 @@ unsafe extern "system" fn settings_wnd_proc(
                             notify_controller_update_state();
                         }
                         Some((ControlId::ToggleAiKeyVisibility, _)) => {
-                            st.open_dropdown = None;
-                            st.show_ai_api_key = !st.show_ai_api_key;
+                            st.ui.open_dropdown = None;
+                            st.ui.show_ai_api_key = !st.ui.show_ai_api_key;
                         }
                         Some((ControlId::ResetPalette, _)) => {
-                            st.open_dropdown = None;
-                            if st.config.annotation.palette != COLOR_PALETTE {
-                                st.config.annotation.palette = COLOR_PALETTE;
+                            st.ui.open_dropdown = None;
+                            if st.ui.config.annotation.palette != COLOR_PALETTE {
+                                st.ui.config.annotation.palette = COLOR_PALETTE;
                                 persist_config(st, tr!("已恢复默认 6 格色板", "Default colors restored"), false);
                             }
                         }
                         Some((ControlId::ResetAnnotationPrefs, _)) => {
-                            st.open_dropdown = None;
-                            if st.config.annotation != AnnotationPrefs::default() {
-                                st.config.annotation = AnnotationPrefs::default();
+                            st.ui.open_dropdown = None;
+                            if st.ui.config.annotation != AnnotationPrefs::default() {
+                                st.ui.config.annotation = AnnotationPrefs::default();
                                 persist_config(st, tr!("已重置标注偏好", "Annotation settings reset"), false);
                             }
                         }
                         Some((ControlId::BrowseFolder(field), _)) => {
-                            st.open_dropdown = None;
-                            let cur = path_field_mut(&mut st.config, field).trim().to_string();
+                            st.ui.open_dropdown = None;
+                            let cur = path_field_mut(&mut st.ui.config, field).trim().to_string();
                             let initial = (!cur.is_empty()).then(|| PathBuf::from(cur));
                             let title = match field {
                                 PathField::SaveDir => tr!("选择截图默认保存目录", "Choose the default screenshot folder"),
@@ -2334,8 +1339,8 @@ unsafe extern "system" fn settings_wnd_proc(
                             });
                         }
                         Some((ControlId::BrowseFile(field), _)) => {
-                            st.open_dropdown = None;
-                            let cur = path_field_mut(&mut st.config, field).trim().to_string();
+                            st.ui.open_dropdown = None;
+                            let cur = path_field_mut(&mut st.ui.config, field).trim().to_string();
                             let initial = (!cur.is_empty()).then(|| PathBuf::from(cur));
                             let (title, filter) = match field {
                                 PathField::LocalOcrBridge => (
@@ -2359,45 +1364,45 @@ unsafe extern "system" fn settings_wnd_proc(
                             });
                         }
                         Some((ControlId::ClearPath(field), _)) => {
-                            st.open_dropdown = None;
-                            let slot = path_field_mut(&mut st.config, field);
+                            st.ui.open_dropdown = None;
+                            let slot = path_field_mut(&mut st.ui.config, field);
                             if !slot.is_empty() {
                                 slot.clear();
                                 persist_config(st, tr!("路径已清除", "Path cleared"), false);
                             }
                         }
                         Some((ControlId::ExportConfig, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             modal_action = Some(ModalDialogAction::ExportConfig {
-                                toml: st.config.to_toml_string(),
+                                toml: st.ui.config.to_toml_string(),
                             });
                         }
                         Some((ControlId::ImportConfig, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             modal_action = Some(ModalDialogAction::ImportConfig);
                         }
                         Some((ControlId::ExportLog, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             modal_action = Some(ModalDialogAction::ExportLog {
-                                config: Box::new(st.config.clone()),
+                                config: Box::new(st.ui.config.clone()),
                             });
                         }
                         Some((ControlId::Input(inp), rect)) => {
-                            st.open_dropdown = None;
-                            st.focused_input = Some(inp);
+                            st.ui.open_dropdown = None;
+                            st.ui.focused_input = Some(inp);
                             st.syncing_edit = true;
                             hide_edit = None;
-                            let val = input_field_mut(&mut st.config, inp).clone();
-                            let mask = inp == InputId::AiOcrApiKey && !st.show_ai_api_key;
-                            open_edit = Some((st.inline_edit, val, rect, st.scale, mask));
+                            let val = input_field_mut(&mut st.ui.config, inp).clone();
+                            let mask = inp == InputId::AiOcrApiKey && !st.ui.show_ai_api_key;
+                            open_edit = Some((st.inline_edit, val, rect, st.ui.scale, mask));
                         }
                         Some((ControlId::RecordHotkey(target), _)) => {
-                            st.open_dropdown = None;
-                            if st.recording_hotkey == Some(target) {
-                                st.recording_hotkey = None;
-                                st.saved_notice = None;
+                            st.ui.open_dropdown = None;
+                            if st.ui.recording_hotkey == Some(target) {
+                                st.ui.recording_hotkey = None;
+                                st.ui.saved_notice = None;
                             } else {
-                                st.recording_hotkey = Some(target);
+                                st.ui.recording_hotkey = Some(target);
                                 set_notice(
                                     st,
                                     NoticeKind::Success,
@@ -2407,14 +1412,14 @@ unsafe extern "system" fn settings_wnd_proc(
                             }
                         }
                         Some((ControlId::AddCaptureHotkey, _)) => {
-                            st.open_dropdown = None;
-                            if st.recording_hotkey == Some(HotkeyTarget::NewCaptureExtra) {
-                                st.recording_hotkey = None;
-                                st.saved_notice = None;
-                            } else if st.config.hotkey_capture_extra.len()
+                            st.ui.open_dropdown = None;
+                            if st.ui.recording_hotkey == Some(HotkeyTarget::NewCaptureExtra) {
+                                st.ui.recording_hotkey = None;
+                                st.ui.saved_notice = None;
+                            } else if st.ui.config.hotkey_capture_extra.len()
                                 < MAX_EXTRA_CAPTURE_HOTKEYS
                             {
-                                st.recording_hotkey = Some(HotkeyTarget::NewCaptureExtra);
+                                st.ui.recording_hotkey = Some(HotkeyTarget::NewCaptureExtra);
                                 set_notice(
                                     st,
                                     NoticeKind::Success,
@@ -2424,50 +1429,50 @@ unsafe extern "system" fn settings_wnd_proc(
                             }
                         }
                         Some((ControlId::RemoveCaptureHotkey(idx), _)) => {
-                            st.open_dropdown = None;
-                            st.recording_hotkey = None;
-                            if idx < st.config.hotkey_capture_extra.len() {
-                                st.config.hotkey_capture_extra.remove(idx);
+                            st.ui.open_dropdown = None;
+                            st.ui.recording_hotkey = None;
+                            if idx < st.ui.config.hotkey_capture_extra.len() {
+                                st.ui.config.hotkey_capture_extra.remove(idx);
                                 persist_config(st, tr!("已移除附加截图快捷键", "Extra capture shortcut removed"), false);
                             }
                         }
                         Some((ControlId::ResetHotkey(target), _)) => {
-                            st.open_dropdown = None;
-                            st.recording_hotkey = None;
+                            st.ui.open_dropdown = None;
+                            st.ui.recording_hotkey = None;
                             match target {
                                 HotkeyTarget::Capture => {
-                                    if !st.config.hotkey_capture.is_empty() {
-                                        st.config.hotkey_capture.clear();
+                                    if !st.ui.config.hotkey_capture.is_empty() {
+                                        st.ui.config.hotkey_capture.clear();
                                         persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::QuickCopy => {
-                                    if !st.config.hotkey_quick_copy.is_empty() {
-                                        st.config.hotkey_quick_copy.clear();
+                                    if !st.ui.config.hotkey_quick_copy.is_empty() {
+                                        st.ui.config.hotkey_quick_copy.clear();
                                         persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::Pin => {
-                                    if !st.config.hotkey_pin.is_empty() {
-                                        st.config.hotkey_pin.clear();
+                                    if !st.ui.config.hotkey_pin.is_empty() {
+                                        st.ui.config.hotkey_pin.clear();
                                         persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::TogglePins => {
-                                    if !st.config.hotkey_toggle_pins.is_empty() {
-                                        st.config.hotkey_toggle_pins.clear();
+                                    if !st.ui.config.hotkey_toggle_pins.is_empty() {
+                                        st.ui.config.hotkey_toggle_pins.clear();
                                         persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::ScreenDraw => {
-                                    if !st.config.hotkey_screen_draw.is_empty() {
-                                        st.config.hotkey_screen_draw.clear();
+                                    if !st.ui.config.hotkey_screen_draw.is_empty() {
+                                        st.ui.config.hotkey_screen_draw.clear();
                                         persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::CaptureExtra(idx) => {
-                                    if idx < st.config.hotkey_capture_extra.len() {
-                                        st.config.hotkey_capture_extra.remove(idx);
+                                    if idx < st.ui.config.hotkey_capture_extra.len() {
+                                        st.ui.config.hotkey_capture_extra.remove(idx);
                                         persist_config(st, tr!("已移除附加截图快捷键", "Extra capture shortcut removed"), false);
                                     }
                                 }
@@ -2475,53 +1480,53 @@ unsafe extern "system" fn settings_wnd_proc(
                             }
                         }
                         Some((ControlId::BrowseDataDir, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             modal_action = Some(ModalDialogAction::BrowseDataDir {
                                 initial: Some(AppConfig::app_data_dir()),
                             });
                         }
                         Some((ControlId::ResetDataDir, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             if AppConfig::is_custom_data_dir() {
                                 modal_action = Some(ModalDialogAction::ResetDataDir);
                             }
                         }
                         Some((ControlId::CheckUpdate, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             start_check_or_install_update(hwnd, st);
                         }
                         Some((ControlId::OpenConfigDir, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             let dir = AppConfig::app_data_dir();
                             let _ = std::fs::create_dir_all(&dir);
                             let _ = Command::new("explorer").arg(dir).spawn();
                         }
                         Some((ControlId::OpenSaveDir, _)) => {
-                            st.open_dropdown = None;
-                            let dir = PathBuf::from(&st.config.save_dir);
+                            st.ui.open_dropdown = None;
+                            let dir = PathBuf::from(&st.ui.config.save_dir);
                             let _ = std::fs::create_dir_all(&dir);
                             let _ = Command::new("explorer").arg(dir).spawn();
                         }
                         Some((ControlId::OpenRepository, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             let _ = Command::new("explorer")
                                 .arg("https://github.com/davidkane0526/Din")
                                 .spawn();
                         }
                         Some((ControlId::AutoDetectLocalOcr, _)) => {
-                            st.open_dropdown = None;
+                            st.ui.open_dropdown = None;
                             let detected = detect_local_ocr_paths();
                             let mut found_any = false;
                             if let Some(p) = detected.bridge_exe {
-                                st.config.local_ocr_bridge = p.to_string_lossy().into_owned();
+                                st.ui.config.local_ocr_bridge = p.to_string_lossy().into_owned();
                                 found_any = true;
                             }
                             if let Some(p) = detected.ocr_exe_path {
-                                st.config.local_ocr_exe = p.to_string_lossy().into_owned();
+                                st.ui.config.local_ocr_exe = p.to_string_lossy().into_owned();
                                 found_any = true;
                             }
                             if let Some(p) = detected.runtime_dir {
-                                st.config.local_ocr_dir = p.to_string_lossy().into_owned();
+                                st.ui.config.local_ocr_dir = p.to_string_lossy().into_owned();
                                 found_any = true;
                             }
                             if found_any {
@@ -2531,12 +1536,12 @@ unsafe extern "system" fn settings_wnd_proc(
                             }
                         }
                         Some((ControlId::TestAiOcr, _)) => {
-                            st.open_dropdown = None;
-                            let ocr_cfg = st.config.to_ocr_config();
+                            st.ui.open_dropdown = None;
+                            let ocr_cfg = crate::ocr_config::ocr_config(&st.ui.config);
                             let engine = AiVisionOcrEngine::new(ocr_cfg.ai_vision);
-                            if !st.ai_testing && din_ocr::OcrEngine::is_available(&engine) {
-                                st.ai_testing = true;
-                                st.ai_test_status = None;
+                            if !st.ui.ai_testing && din_ocr::OcrEngine::is_available(&engine) {
+                                st.ui.ai_testing = true;
+                                st.ui.ai_test_status = None;
                                 let hwnd_raw = hwnd.0 as isize;
                                 std::thread::spawn(move || {
                                     let res = engine.test_connection().map_err(|e| e.to_string());
@@ -2553,16 +1558,16 @@ unsafe extern "system" fn settings_wnd_proc(
                             }
                         }
                         Some((ControlId::ResetDefaults, _)) => {
-                            st.open_dropdown = None;
-                            if st.confirm_reset {
+                            st.ui.open_dropdown = None;
+                            if st.ui.confirm_reset {
                                 clear_reset_confirm(st);
-                                st.config = AppConfig::default();
-                                st.config.apply_language();
-                                st.ai_test_status = None;
+                                st.ui.config = AppConfig::default();
+                                st.ui.config.apply_language();
+                                st.ui.ai_test_status = None;
                                 sync_settings_material(st);
                                 persist_config(st, tr!("已恢复全部默认设置", "All settings restored to defaults"), true);
                             } else {
-                                st.confirm_reset = true;
+                                st.ui.confirm_reset = true;
                                 let _ = SetTimer(
                                     hwnd,
                                     TIMER_RESET_CONFIRM,
@@ -2578,8 +1583,8 @@ unsafe extern "system" fn settings_wnd_proc(
                             }
                         }
                         None => {
-                            st.open_dropdown = None;
-                            st.search_focused = false;
+                            st.ui.open_dropdown = None;
+                            st.ui.search_focused = false;
                         }
                     }
                     let _ = InvalidateRect(hwnd, None, false);
@@ -2629,21 +1634,23 @@ unsafe extern "system" fn settings_wnd_proc(
             let mut handled = false;
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    if st.search_focused && st.recording_hotkey.is_none() {
+                    if st.ui.search_focused && st.ui.recording_hotkey.is_none() {
                         handled = true;
                         match ch {
                             Some('\u{8}') => {
-                                st.search_query.pop();
-                                st.scroll_y = 0;
+                                st.ui.search_query.pop();
+                                st.ui.scroll_y = 0;
                             }
                             Some('\u{1b}') => {
-                                st.search_query.clear();
-                                st.search_focused = false;
-                                st.scroll_y = 0;
+                                st.ui.search_query.clear();
+                                st.ui.search_focused = false;
+                                st.ui.scroll_y = 0;
                             }
-                            Some(c) if !c.is_control() && st.search_query.chars().count() < 32 => {
-                                st.search_query.push(c);
-                                st.scroll_y = 0;
+                            Some(c)
+                                if !c.is_control() && st.ui.search_query.chars().count() < 32 =>
+                            {
+                                st.ui.search_query.push(c);
+                                st.ui.scroll_y = 0;
                             }
                             _ => {}
                         }
@@ -2694,7 +1701,7 @@ unsafe extern "system" fn settings_wnd_proc(
             let handled = SETTINGS_WIN.with(|slot| {
                 slot.borrow()
                     .as_ref()
-                    .is_some_and(|st| st.recording_hotkey.is_some())
+                    .is_some_and(|st| st.ui.recording_hotkey.is_some())
             }) && handle_settings_key(hwnd, VK_SNAPSHOT.0, ctrl, alt, shift);
             if handled {
                 LRESULT(0)
@@ -2729,13 +1736,13 @@ fn handle_settings_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool, shift: bool) 
     let mut handled = false;
     SETTINGS_WIN.with(|slot| {
         if let Some(st) = slot.borrow_mut().as_mut() {
-            if let Some(target) = st.recording_hotkey {
+            if let Some(target) = st.ui.recording_hotkey {
                 handled = true;
                 if vk == VK_ESCAPE.0 {
-                    st.recording_hotkey = None;
-                    st.saved_notice = None;
+                    st.ui.recording_hotkey = None;
+                    st.ui.saved_notice = None;
                 } else if let Some(formatted) = format_hotkey(ctrl, alt, shift, vk) {
-                    if is_hotkey_taken(&st.config, &formatted, target) {
+                    if is_hotkey_taken(&st.ui.config, &formatted, target) {
                         set_notice(
                             st,
                             NoticeKind::Warning,
@@ -2743,25 +1750,8 @@ fn handle_settings_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool, shift: bool) 
                             true,
                         );
                     } else {
-                        match target {
-                            HotkeyTarget::Capture => st.config.hotkey_capture = formatted,
-                            HotkeyTarget::CaptureExtra(idx) => {
-                                if let Some(slot) = st.config.hotkey_capture_extra.get_mut(idx) {
-                                    *slot = formatted;
-                                }
-                            }
-                            HotkeyTarget::NewCaptureExtra => {
-                                if st.config.hotkey_capture_extra.len() < MAX_EXTRA_CAPTURE_HOTKEYS
-                                {
-                                    st.config.hotkey_capture_extra.push(formatted);
-                                }
-                            }
-                            HotkeyTarget::QuickCopy => st.config.hotkey_quick_copy = formatted,
-                            HotkeyTarget::Pin => st.config.hotkey_pin = formatted,
-                            HotkeyTarget::TogglePins => st.config.hotkey_toggle_pins = formatted,
-                            HotkeyTarget::ScreenDraw => st.config.hotkey_screen_draw = formatted,
-                        }
-                        st.recording_hotkey = None;
+                        st.ui.assign_hotkey(target, formatted);
+                        st.ui.recording_hotkey = None;
                         persist_config(st, tr!("全局快捷键已生效", "Global shortcut is active"), false);
                     }
                 } else if !matches!(vk as u32, 0x10 | 0x11 | 0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) {
@@ -2777,11 +1767,11 @@ fn handle_settings_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool, shift: bool) 
                 }
             } else if vk == VK_ESCAPE.0 {
                 handled = true;
-                st.open_dropdown = None;
-                if st.search_focused || !st.search_query.is_empty() {
-                    st.search_query.clear();
-                    st.search_focused = false;
-                    st.scroll_y = 0;
+                st.ui.open_dropdown = None;
+                if st.ui.search_focused || !st.ui.search_query.is_empty() {
+                    st.ui.search_query.clear();
+                    st.ui.search_focused = false;
+                    st.ui.scroll_y = 0;
                 }
                 clear_reset_confirm(st);
                 unsafe {
@@ -2805,9 +1795,9 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                         UpdateEvent::Checked(res) => {
                             finished = true;
                             state_changed = true;
-                            st.update_checking = false;
-                            st.update_available = None;
-                            st.update_status = Some(match res {
+                            st.ui.update_checking = false;
+                            st.ui.update_available = None;
+                            st.ui.update_status = Some(match res {
                                 UpdateCheckResult::UpToDate { current } => (
                                     true,
                                     trf!(
@@ -2821,7 +1811,7 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                                     latest,
                                     url,
                                 } => {
-                                    st.update_available = Some(latest.clone());
+                                    st.ui.update_available = Some(latest.clone());
                                     (
                                         true,
                                         trf!(
@@ -2844,23 +1834,23 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                         }
                         UpdateEvent::AutoInstalling { latest, url } => {
                             state_changed = true;
-                            st.update_checking = false;
-                            st.update_installing = true;
-                            st.download_progress = None;
-                            st.update_status = Some((
+                            st.ui.update_checking = false;
+                            st.ui.update_installing = true;
+                            st.ui.download_progress = None;
+                            st.ui.update_status = Some((
                                 true,
                                 trf!("正在更新至 {latest}", "Updating to {latest}"),
                                 Some(url),
                             ));
-                            st.update_available = Some(latest);
+                            st.ui.update_available = Some(latest);
                         }
-                        UpdateEvent::Progress(p) => st.download_progress = Some(p),
+                        UpdateEvent::Progress(p) => st.ui.download_progress = Some(p),
                         UpdateEvent::Installed(Ok(())) => {
                             installed = true;
                             finished = true;
                         }
                         UpdateEvent::Installed(Err(err)) => {
-                            st.update_status = Some((
+                            st.ui.update_status = Some((
                                 false,
                                 trf!("更新失败：{err}", "Update failed: {err}"),
                                 None,
@@ -2870,11 +1860,12 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                     }
                 }
             }
-            st.update_anim
-                .tick(st.download_progress.and_then(|p| p.fraction()));
+            st.ui
+                .update_anim
+                .tick(st.ui.download_progress.and_then(|p| p.fraction()));
             if finished {
-                st.update_checking = false;
-                st.update_installing = false;
+                st.ui.update_checking = false;
+                st.ui.update_installing = false;
                 st.update_events = None;
                 let _ = KillTimer(hwnd, TIMER_UPDATE);
             }
@@ -2888,305 +1879,6 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
         PostQuitMessage(0);
     }
     LRESULT(0)
-}
-
-/// 改了当前没在用的那套主题材质时，提示什么时候生效。
-fn material_toast(dark: bool) -> &'static str {
-    let active_dark = crate::material_host::active_config().is_dark();
-    if dark == active_dark {
-        tr!("外观已实时更新", "Appearance updated")
-    } else if dark {
-        tr!(
-            "已保存，切换到深色主题时生效",
-            "Saved. Applies when you switch to the dark theme."
-        )
-    } else {
-        tr!(
-            "已保存，切换到浅色主题时生效",
-            "Saved. Applies when you switch to the light theme."
-        )
-    }
-}
-
-fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) {
-    match dd_id {
-        DropdownId::MaterialKind(dark) => {
-            if let Some(&(k, _)) = MATERIAL_KIND_OPTIONS.get(idx) {
-                st.config.set_material_kind(dark, k);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialTint(dark) => {
-            if let Some(&(k, _)) = MATERIAL_TINT_OPTIONS.get(idx) {
-                st.config.set_material_tint(dark, k);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::Language => {
-            if let Some((k, _)) = LANGUAGE_OPTIONS.get(idx) {
-                st.config.language = k.to_string();
-                st.config.apply_language();
-                persist_config(st, tr!("界面语言已切换", "Display language changed"), false);
-            }
-        }
-        DropdownId::ThemeMode => {
-            if let Some(&(k, _)) = THEME_MODE_OPTIONS.get(idx) {
-                st.config.theme_mode = k.to_string();
-                sync_settings_material(st);
-                persist_config(st, tr!("深浅外观已实时更新", "Theme updated"), false);
-            }
-        }
-        DropdownId::MaterialBlur(dark) => {
-            if let Some(&(v, _)) = MATERIAL_BLUR_OPTIONS.get(idx) {
-                st.config.set_material_blur(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialOpacity(dark) => {
-            if let Some(&(v, _)) = MATERIAL_OPACITY_OPTIONS.get(idx) {
-                st.config.set_material_opacity(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialTintStrength(dark) => {
-            if let Some(&(v, _)) = MATERIAL_TINT_STRENGTH_OPTIONS.get(idx) {
-                st.config.set_material_tint_strength(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialOverlay(dark) => {
-            if let Some(&(v, _)) = MATERIAL_OVERLAY_OPTIONS.get(idx) {
-                st.config.set_material_overlay(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialSaturation(dark) => {
-            if let Some(&(v, _)) = MATERIAL_SATURATION_OPTIONS.get(idx) {
-                st.config.set_material_saturation(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialBrightness(dark) => {
-            if let Some(&(v, _)) = MATERIAL_BRIGHTNESS_OPTIONS.get(idx) {
-                st.config.set_material_brightness(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialLuminosity(dark) => {
-            if let Some(&(v, _)) = MATERIAL_LUMINOSITY_OPTIONS.get(idx) {
-                st.config.set_material_luminosity(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialShadow(dark) => {
-            if let Some(&(v, _)) = MATERIAL_SHADOW_OPTIONS.get(idx) {
-                st.config.set_material_shadow(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialEdgeThickness(dark) => {
-            if let Some(&(v, _)) = MATERIAL_EDGE_THICKNESS_OPTIONS.get(idx) {
-                st.config.set_material_edge_thickness(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialStyleThickness(dark) => {
-            if let Some(&(v, _)) = MATERIAL_STYLE_THICKNESS_OPTIONS.get(idx) {
-                st.config.set_material_style_thickness(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialStyleAccent(dark) => {
-            if let Some(&(v, _)) = MATERIAL_STYLE_PERCENT_OPTIONS.get(idx) {
-                st.config.set_material_style_accent(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialStyleFill(dark) => {
-            if let Some(&(v, _)) = MATERIAL_STYLE_PERCENT_OPTIONS.get(idx) {
-                st.config.set_material_style_fill(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialEdgeLight(dark) => {
-            if let Some(&(v, _)) = MATERIAL_EDGE_LIGHT_OPTIONS.get(idx) {
-                st.config.set_material_edge_light(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialEdgeIntensity(dark) => {
-            if let Some(&(v, _)) = MATERIAL_EDGE_INTENSITY_OPTIONS.get(idx) {
-                st.config.set_material_edge_intensity(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialBlendPolicy(dark) => {
-            if let Some(&(k, _)) = MATERIAL_BLEND_POLICY_OPTIONS.get(idx) {
-                st.config.set_material_blend_policy(dark, k);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::FloatingDockLayout => {
-            if let Some(&(k, _)) = FLOATING_DOCK_LAYOUT_OPTIONS.get(idx) {
-                st.config.floating_dock_layout = k.to_string();
-                persist_config(
-                    st,
-                    tr!("悬浮画笔展开方向已更新", "Floating pen layout updated"),
-                    false,
-                );
-            }
-        }
-        DropdownId::HistoryLimit => {
-            if let Some(&(v, _)) = HISTORY_LIMIT_OPTIONS.get(idx) {
-                st.config.history_limit = v;
-                persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
-            }
-        }
-        DropdownId::SnapMode => {
-            if let Some(&(v, _)) = SNAP_MODE_OPTIONS.get(idx) {
-                st.config.default_window_snap = v;
-                persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
-            }
-        }
-        DropdownId::PinCardStyle => {
-            if let Some(&(k, _)) = PIN_CARD_STYLE_OPTIONS.get(idx) {
-                st.config.pin_card_style = k.to_string();
-                persist_config(
-                    st,
-                    tr!("贴图光晕外观已实时更新", "Pin border updated"),
-                    false,
-                );
-            }
-        }
-        DropdownId::PinGlowColor => {
-            if let Some(&(k, _)) = PIN_GLOW_COLOR_OPTIONS.get(idx) {
-                st.config.pin_glow_color = k.to_string();
-                persist_config(
-                    st,
-                    tr!("贴图光晕颜色已实时更新", "Pin glow color updated"),
-                    false,
-                );
-            }
-        }
-        DropdownId::PinGlowThickness => {
-            if let Some(&(v, _)) = PIN_GLOW_THICKNESS_OPTIONS.get(idx) {
-                st.config.pin_glow_thickness = v;
-                persist_config(
-                    st,
-                    tr!("贴图光晕粗细已实时更新", "Pin glow width updated"),
-                    false,
-                );
-            }
-        }
-        DropdownId::PinGlowBrightness => {
-            if let Some(&(v, _)) = PIN_GLOW_BRIGHTNESS_OPTIONS.get(idx) {
-                st.config.pin_glow_brightness = v;
-                persist_config(
-                    st,
-                    tr!("贴图光晕亮度已实时更新", "Pin glow brightness updated"),
-                    false,
-                );
-            }
-        }
-        DropdownId::PinGlowDisplay => {
-            if let Some(&(k, _)) = PIN_GLOW_DISPLAY_OPTIONS.get(idx) {
-                st.config.pin_glow_display = k.to_string();
-                persist_config(
-                    st,
-                    tr!("贴图光晕显示方式已实时更新", "Pin glow display updated"),
-                    false,
-                );
-            }
-        }
-        DropdownId::PinDoubleClick => {
-            if let Some(&(k, _)) = PIN_DBLCLK_OPTIONS.get(idx) {
-                st.config.pin_double_click = k.to_string();
-                persist_config(
-                    st,
-                    tr!("贴图双击操作已保存", "Pin double-click action saved"),
-                    false,
-                );
-            }
-        }
-        DropdownId::SaveNameFormat => {
-            if let Some(&(k, _)) = SAVE_NAME_FORMAT_OPTIONS.get(idx) {
-                st.config.save_name_format = k.to_string();
-                persist_config(
-                    st,
-                    tr!("文件命名格式已保存", "File name format saved"),
-                    false,
-                );
-            }
-        }
-        DropdownId::AnnoThickness => {
-            if let Some(&(v, _)) = ANNO_THICKNESS_OPTIONS.get(idx) {
-                st.config.annotation.thickness = v;
-                persist_config(st, tr!("默认线宽已保存", "Default line width saved"), false);
-            }
-        }
-        DropdownId::AnnoTextSize => {
-            if let Some(&(v, _)) = ANNO_TEXT_SIZE_OPTIONS.get(idx) {
-                st.config.annotation.text_size = v;
-                persist_config(st, tr!("默认字号已保存", "Default text size saved"), false);
-            }
-        }
-        DropdownId::AnnoCornerRadius => {
-            if let Some(&(v, _)) = ANNO_CORNER_RADIUS_OPTIONS.get(idx) {
-                st.config.annotation.shape_corner_radius = v;
-                persist_config(
-                    st,
-                    tr!("默认圆角已保存", "Default corner radius saved"),
-                    false,
-                );
-            }
-        }
-        DropdownId::WatermarkAngle => {
-            if let Some(&(v, _)) = WATERMARK_ANGLE_OPTIONS.get(idx) {
-                st.config.annotation.watermark_angle = v;
-                persist_config(st, tr!("水印角度已保存", "Watermark angle saved"), false);
-            }
-        }
-        DropdownId::WatermarkOpacity => {
-            if let Some(&(v, _)) = WATERMARK_OPACITY_OPTIONS.get(idx) {
-                st.config.annotation.watermark_opacity = v;
-                persist_config(
-                    st,
-                    tr!("水印不透明度已保存", "Watermark opacity saved"),
-                    false,
-                );
-            }
-        }
-        DropdownId::OcrEngine => {
-            if let Some(&(k, _)) = OCR_OPTIONS.get(idx) {
-                st.config.ocr_engine = k.to_string();
-                persist_config(st, tr!("OCR 引擎已保存", "OCR engine saved"), false);
-            }
-        }
-        DropdownId::AiProtocol => {
-            if let Some(&(k, _)) = AI_PROTOCOL_OPTIONS.get(idx) {
-                st.config.ai_ocr_protocol = k.to_string();
-                st.ai_test_status = None;
-                persist_config(st, tr!("接口协议已保存", "API protocol saved"), false);
-            }
-        }
-    }
 }
 
 /// 在释放 `SETTINGS_WIN` 借用后执行模态系统文件/目录对话框，彻底规避嵌套消息循环重入 panic。
@@ -3203,7 +1895,7 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
             let path_str = chosen.to_string_lossy().into_owned();
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    *path_field_mut(&mut st.config, field) = path_str;
+                    *path_field_mut(&mut st.ui.config, field) = path_str;
                     persist_config(st, tr!("目录路径已更新", "Folder updated"), false);
                     unsafe {
                         let _ = InvalidateRect(hwnd, None, false);
@@ -3223,7 +1915,7 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
             let path_str = chosen.to_string_lossy().into_owned();
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    *path_field_mut(&mut st.config, field) = path_str;
+                    *path_field_mut(&mut st.ui.config, field) = path_str;
                     persist_config(st, tr!("文件路径已更新", "File path updated"), false);
                     unsafe {
                         let _ = InvalidateRect(hwnd, None, false);
@@ -3306,12 +1998,12 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     match read_res {
                         Ok(content) => {
-                            st.config = AppConfig::from_toml_str_with_language(
+                            st.ui.config = AppConfig::from_toml_str_with_language(
                                 &content,
-                                &st.config.language,
+                                &st.ui.config.language,
                             );
-                            st.config.apply_language();
-                            st.ai_test_status = None;
+                            st.ui.config.apply_language();
+                            st.ui.ai_test_status = None;
                             sync_settings_material(st);
                             persist_config(
                                 st,
@@ -3379,59 +2071,8 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
     }
 }
 
-fn canonical_hotkey_label(spec: &str, default_spec: &str) -> String {
-    let trimmed = spec.trim();
-    let effective = if trimmed.is_empty() {
-        default_spec
-    } else {
-        trimmed
-    };
-    parse_hotkey(effective)
-        .map(|p| p.label)
-        .unwrap_or_else(|| effective.to_string())
-}
-
-fn is_hotkey_taken(cfg: &AppConfig, candidate: &str, exclude: HotkeyTarget) -> bool {
-    if exclude != HotkeyTarget::Capture
-        && canonical_hotkey_label(&cfg.hotkey_capture, DEFAULT_CAPTURE_HOTKEY)
-            .eq_ignore_ascii_case(candidate)
-    {
-        return true;
-    }
-    for (idx, extra) in cfg.hotkey_capture_extra.iter().enumerate() {
-        if exclude != HotkeyTarget::CaptureExtra(idx) && extra.eq_ignore_ascii_case(candidate) {
-            return true;
-        }
-    }
-    if exclude != HotkeyTarget::QuickCopy
-        && canonical_hotkey_label(&cfg.hotkey_quick_copy, DEFAULT_QUICK_COPY_HOTKEY)
-            .eq_ignore_ascii_case(candidate)
-    {
-        return true;
-    }
-    if exclude != HotkeyTarget::Pin
-        && canonical_hotkey_label(&cfg.hotkey_pin, DEFAULT_PIN_HOTKEY)
-            .eq_ignore_ascii_case(candidate)
-    {
-        return true;
-    }
-    if exclude != HotkeyTarget::TogglePins
-        && canonical_hotkey_label(&cfg.hotkey_toggle_pins, DEFAULT_TOGGLE_PINS_HOTKEY)
-            .eq_ignore_ascii_case(candidate)
-    {
-        return true;
-    }
-    if exclude != HotkeyTarget::ScreenDraw
-        && canonical_hotkey_label(&cfg.hotkey_screen_draw, DEFAULT_SCREEN_DRAW_HOTKEY)
-            .eq_ignore_ascii_case(candidate)
-    {
-        return true;
-    }
-    false
-}
-
 fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
-    let current = SETTINGS_WIN.with(|slot| slot.borrow().as_ref().map(|st| st.config.clone()));
+    let current = SETTINGS_WIN.with(|slot| slot.borrow().as_ref().map(|st| st.ui.config.clone()));
     let Some(current) = current else {
         return;
     };
@@ -3448,10 +2089,10 @@ fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
                     );
                 }
                 Ok(DataDirSwitchOutcome::Migrated(loaded)) => {
-                    st.config = loaded;
+                    st.ui.config = loaded;
                     sync_settings_material(st);
-                    let (active, warn_msg) = (st.on_saved)(st.config.clone());
-                    st.active_hotkeys = active;
+                    let (active, warn_msg) = (st.on_saved)(st.ui.config.clone());
+                    st.ui.active_hotkeys = active;
                     if let Some(w) = warn_msg {
                         set_notice(st, NoticeKind::Warning, w, true);
                     } else {
@@ -3467,11 +2108,11 @@ fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
                     }
                 }
                 Ok(DataDirSwitchOutcome::SwitchedExisting(loaded)) => {
-                    st.config = loaded;
-                    st.config.apply_language();
+                    st.ui.config = loaded;
+                    st.ui.config.apply_language();
                     sync_settings_material(st);
-                    let (active, warn_msg) = (st.on_saved)(st.config.clone());
-                    st.active_hotkeys = active;
+                    let (active, warn_msg) = (st.on_saved)(st.ui.config.clone());
+                    st.ui.active_hotkeys = active;
                     if let Some(w) = warn_msg {
                         set_notice(st, NoticeKind::Warning, w, true);
                     } else {
@@ -3497,6 +2138,67 @@ fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
     });
 }
 
+/// 应用一次选择并保存；材质要先同步到窗口，提示文字才对得上当前主题。
+fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) {
+    let Some(effect) = st.ui.apply_choice(dd_id, idx) else {
+        return;
+    };
+    if effect.sync_material {
+        sync_settings_material(st);
+    }
+    persist_config(st, effect.notice.text(), false);
+}
+
+/// 只在「文字识别」页探测，探测要访问磁盘。
+fn ocr_engine_status(ui: &SettingsModel) -> OcrEngineStatus {
+    if ui.tab != SettingsTab::Ocr {
+        return OcrEngineStatus::default();
+    }
+    let ocr_cfg = crate::ocr_config::ocr_config(&ui.config);
+    OcrEngineStatus {
+        ready: create_engine(&ocr_cfg).is_available(),
+        native_direct: ui.config.ocr_engine == "local"
+            && ui.config.local_ocr_bridge.trim().is_empty()
+            && din_ocr::LocalOcrEngine::new(ocr_cfg.local.clone())
+                .native_launch_spec()
+                .is_some(),
+    }
+}
+
+fn render_settings(st: &mut SettingsState, hdc: HDC) {
+    let (w, h) = (st.ui.width, st.ui.height);
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    st.bgra.resize((w as usize) * (h as usize) * 4, 0);
+    let translucent = st.material.is_translucent();
+    let (material_status, material_ok) = st.material.status_brief();
+    let env = RenderEnv {
+        translucent,
+        material_status: &material_status,
+        material_ok,
+        ocr: ocr_engine_status(&st.ui),
+    };
+    let texts = st.ui.render_content(&mut st.bgra, &env);
+    let has_cached_update = cached_available_update().is_some();
+    let mut overlay_hits = Vec::new();
+    blit_surface_with_overlay_mode(
+        hdc,
+        w,
+        h,
+        &st.bgra,
+        &st.fonts,
+        &texts,
+        translucent,
+        |surface, texts| {
+            overlay_hits = st
+                .ui
+                .render_overlay(translucent, has_cached_update, surface, texts);
+        },
+    );
+    st.ui.hits.extend(overlay_hits);
+}
+
 fn read_edit_text(hwnd: HWND) -> String {
     unsafe {
         let len = GetWindowTextLengthW(hwnd);
@@ -3515,14 +2217,14 @@ fn apply_edit_text(st: &mut SettingsState, inp: InputId) {
         text.retain(|ch| !matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
     }
     let trimmed = text.trim_matches('"').to_string();
-    let slot = input_field_mut(&mut st.config, inp);
+    let slot = input_field_mut(&mut st.ui.config, inp);
     if *slot != trimmed {
         *slot = trimmed;
         if matches!(
             inp,
             InputId::AiOcrEndpoint | InputId::AiOcrModel | InputId::AiOcrApiKey
         ) {
-            st.ai_test_status = None;
+            st.ui.ai_test_status = None;
         }
         persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
     }
@@ -3566,9 +2268,9 @@ pub fn debug_select_tab(index: usize, scroll_y: i32) -> bool {
     let hwnd = SETTINGS_WIN.with(|s| {
         let mut guard = s.try_borrow_mut().ok()?;
         let st = guard.as_mut()?;
-        st.tab = SettingsTab::ALL[index.min(SettingsTab::ALL.len() - 1)];
-        st.scroll_y = scroll_y.max(0);
-        st.open_dropdown = None;
+        st.ui.tab = SettingsTab::ALL[index.min(SettingsTab::ALL.len() - 1)];
+        st.ui.scroll_y = scroll_y.max(0);
+        st.ui.open_dropdown = None;
         Some(st.hwnd)
     });
     if let Some(hwnd) = hwnd {
@@ -3587,6 +2289,7 @@ pub fn debug_open_dropdown(nth: usize) {
         let mut guard = s.try_borrow_mut().ok()?;
         let st = guard.as_mut()?;
         let found = st
+            .ui
             .hits
             .iter()
             .filter_map(|h| match h.id {
@@ -3594,7 +2297,7 @@ pub fn debug_open_dropdown(nth: usize) {
                 _ => None,
             })
             .nth(nth)?;
-        st.open_dropdown = Some(found);
+        st.ui.open_dropdown = Some(found);
         Some(st.hwnd)
     });
     if let Some(hwnd) = hwnd {
@@ -3619,7 +2322,7 @@ pub fn debug_pick_language(key: &str) {
 pub fn debug_with_config(f: fn(&mut AppConfig)) {
     SETTINGS_WIN.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
-            f(&mut st.config);
+            f(&mut st.ui.config);
         }
     });
 }
@@ -3629,7 +2332,7 @@ pub fn debug_search(query: &str) {
     let hwnd = SETTINGS_WIN.with(|s| {
         let mut guard = s.try_borrow_mut().ok()?;
         let st = guard.as_mut()?;
-        st.search_query = query.into();
+        st.ui.search_query = query.into();
         Some(st.hwnd)
     });
     if let Some(hwnd) = hwnd {
@@ -3644,24 +2347,20 @@ pub fn debug_show_update(percent: Option<u64>) {
     SETTINGS_WIN.with(|s| {
         if let Ok(mut guard) = s.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
-                st.update_checking = percent.is_none();
-                st.update_installing = percent.is_some();
-                st.update_status = percent.map(|_| {
+                st.ui.update_checking = percent.is_none();
+                st.ui.update_installing = percent.is_some();
+                st.ui.update_status = percent.map(|_| {
                     (
                         true,
                         tr!("正在更新至 v9.9.9", "Updating to v9.9.9").into(),
                         None,
                     )
                 });
-                st.download_progress = percent.map(|received| DownloadProgress {
+                st.ui.download_progress = percent.map(|received| DownloadProgress {
                     received,
                     total: Some(100),
                 });
-                st.update_anim = UpdateAnim {
-                    fill: percent.unwrap_or(0) as f32 / 100.0,
-                    phase: 0.5,
-                    determinate: percent.is_some(),
-                };
+                st.ui.update_anim = UpdateAnim::fixed(percent.map(|p| p as f32 / 100.0));
             }
         }
     });
@@ -3679,103 +2378,6 @@ pub fn debug_close() {
     if let Some(hwnd) = hwnd {
         unsafe {
             let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn update_anim_fills_toward_progress_and_loops_when_unknown() {
-        let mut a = UpdateAnim::default();
-        let mut last = 0.0;
-        for _ in 0..60 {
-            a.tick(Some(0.6));
-            let (start, end) = a.span();
-            assert_eq!(start, 0.0);
-            assert!(end >= last && end <= 0.6);
-            last = end;
-        }
-        assert!(last > 0.599);
-
-        let mut b = UpdateAnim::default();
-        let starts: Vec<f32> = (0..100)
-            .map(|_| {
-                b.tick(None);
-                let (start, end) = b.span();
-                assert!(start < 1.0 && end > 0.0 && end > start);
-                start
-            })
-            .collect();
-        assert!(starts.windows(2).any(|w| w[1] < w[0]), "流光应循环");
-    }
-
-    #[test]
-    fn style_defaults_sit_on_slider_stops() {
-        let cfg = AppConfig::default();
-        for dark in [false, true] {
-            let set = cfg.material_set(dark);
-            let has = |opts: &[(u32, Tr)], v| opts.iter().any(|(o, _)| *o == v);
-            assert!(has(&MATERIAL_STYLE_THICKNESS_OPTIONS, set.style_thickness));
-            assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_accent));
-            assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_fill));
-        }
-    }
-
-    #[test]
-    fn material_card_lists_only_effective_params() {
-        let mut cfg = AppConfig::default();
-        cfg.set_material_tint(false, "indigo");
-        let mut rows = |kind: &str| {
-            cfg.set_material_kind(false, kind);
-            MaterialRows::of(&cfg.material_set(false))
-        };
-        assert_eq!(rows("solid").count(), 1);
-        assert_eq!(rows("alpha").count(), 3);
-        // 亚克力与 Mica 只列材质厚度、强调色浓度、底色浓度这一套。
-        for kind in ["desktop_acrylic", "persistent_acrylic", "mica", "mica_alt"] {
-            let r = rows(kind);
-            assert!(r.style && r.style_accent && !r.optics && !r.tinting && !r.blend);
-            assert_eq!(r.count(), 10, "{kind}");
-        }
-        let aero = rows("aero");
-        assert!(aero.style && aero.tinting && !aero.optics && aero.blend);
-        let liquid = rows("liquid_glass");
-        assert!(!liquid.style && liquid.optics && liquid.tinting && !liquid.luminosity);
-        let blur = rows("gaussian_blur");
-        assert!(!blur.shape && blur.optics && blur.luminosity && !blur.blend);
-        cfg.set_material_tint(false, "auto");
-        cfg.set_material_kind(false, "desktop_acrylic");
-        assert!(!MaterialRows::of(&cfg.material_set(false)).style_accent);
-    }
-
-    #[test]
-    fn slider_snaps_to_nearest_option() {
-        let track = PhysicalRect::new(100, 0, 200, 28);
-        assert_eq!(slider_idx_at(100, track, 5), 0);
-        assert_eq!(slider_idx_at(150, track, 5), 1);
-        assert_eq!(slider_idx_at(200, track, 5), 2);
-        assert_eq!(slider_idx_at(300, track, 5), 4);
-        // 拖出轨道两端时夹紧，不越界。
-        assert_eq!(slider_idx_at(0, track, 5), 0);
-        assert_eq!(slider_idx_at(999, track, 5), 4);
-        assert_eq!(slider_idx_at(200, track, 1), 0);
-    }
-
-    #[test]
-    fn default_material_values_are_slider_stops() {
-        // 默认值不在档位里时滑杆会停在最左，和右边显示的数值对不上。
-        let cfg = crate::config::AppConfig::default();
-        for dark in [false, true] {
-            let set = cfg.material_set(dark);
-            assert!(MATERIAL_LUMINOSITY_OPTIONS
-                .iter()
-                .any(|(v, _)| *v == set.luminosity));
-            assert!(MATERIAL_EDGE_INTENSITY_OPTIONS
-                .iter()
-                .any(|(v, _)| *v == set.edge_intensity));
         }
     }
 }

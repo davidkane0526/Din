@@ -3,7 +3,7 @@ pub mod dxgi_region;
 pub mod error;
 pub mod gdi;
 
-use din_core::{virtual_bounds, CapturedFrame, MonitorInfo, PhysicalRect};
+use din_core::{virtual_bounds, CapturedFrame, MonitorInfo, PhysicalRect, RegionCapture};
 use tracing::{debug, warn};
 
 pub use error::CaptureError;
@@ -43,10 +43,12 @@ impl RecordingCapturer {
             Self::Gdi(_) => 1,
         }
     }
+}
 
-    /// 抓一帧到 `dst`。返回 `true` 表示有新内容；
-    /// 返回 `false` 表示这一拍画面没有变化（DXGI 静止语义），`dst` 保持上一帧内容。
-    pub fn capture_into(
+impl RegionCapture for RecordingCapturer {
+    type Error = CaptureError;
+
+    fn capture_into(
         &mut self,
         dst: &mut CapturedFrame,
         draw_cursor: bool,

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use din_core::{insert_by_key, PhysicalPoint, PhysicalRect};
+use din_core::{insert_by_key, PhysicalPoint, PhysicalRect, SnapElement, SnapUpdate, SnapWindow};
 use windows::core::{IUnknown, Interface, VARIANT};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::{
@@ -20,8 +20,6 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsHungAppWindow, IsWindowVisible, PostMessageW, OBJID_CLIENT,
 };
-
-use crate::window::{SnapElement, SnapWindow};
 
 const MAX_WINDOWS: usize = 8;
 const MAX_NODES: usize = 1200;
@@ -54,21 +52,6 @@ static LINGERING: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 fn lingering() -> MutexGuard<'static, Vec<isize>> {
     LINGERING.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// 后台线程产出的增量结果，按 `hwnd` 关联窗口，不依赖列表下标。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SnapUpdate {
-    /// 某个窗口的完整元素树。
-    Elements {
-        hwnd: isize,
-        elements: Vec<SnapElement>,
-    },
-    /// 某点下由内到外的元素链（不含顶层窗口自身）。
-    Probe {
-        hwnd: isize,
-        chain: Vec<PhysicalRect>,
-    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
