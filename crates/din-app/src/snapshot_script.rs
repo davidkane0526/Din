@@ -51,6 +51,10 @@ enum Step {
     SettingsTab(usize, i32),
     SettingsDropdown(usize),
     SettingsUpdate(Option<u64>),
+    /// 换成参数最多的材质与样式，核对平时折叠起来的滑杆。
+    SettingsMaterialExtra,
+    SettingsOcr(&'static str, i32),
+    TranslatePanes,
     CloseSettings,
     TrayMenu,
     Toast,
@@ -105,9 +109,17 @@ fn steps() -> Vec<Step> {
         }
         v.push(Step::SettingsUpdate(None));
         v.push(Step::SettingsUpdate(Some(43)));
-        v.push(Step::SettingsTab(0, 0));
+        v.push(Step::SettingsTab(0, 640));
+        v.push(Step::SettingsDropdown(0));
         v.push(Step::SettingsDropdown(1));
-        v.push(Step::SettingsDropdown(2));
+        if theme == "light" {
+            v.push(Step::SettingsTab(0, 1_240));
+            v.push(Step::SettingsMaterialExtra);
+            v.push(Step::SettingsOcr("ai", 0));
+            v.push(Step::SettingsOcr("ai", 640));
+            v.push(Step::SettingsOcr("pp_ocr", 0));
+            v.push(Step::SettingsOcr("windows", 0));
+        }
         v.push(Step::CloseSettings);
         v.push(Step::TrayMenu);
         v.push(Step::CloseAll);
@@ -123,6 +135,7 @@ fn steps() -> Vec<Step> {
         v.push(Step::History);
         v.push(Step::CloseAll);
         v.push(Step::Translate);
+        v.push(Step::TranslatePanes);
         v.push(Step::CloseAll);
         v.push(Step::RecordResult);
         v.push(Step::CloseAll);
@@ -171,6 +184,7 @@ fn steps() -> Vec<Step> {
         }
         v.push(Step::Material("desktop_acrylic"));
     }
+    v.push(Step::CloseAll);
     v.push(Step::Quit);
     v
 }
@@ -222,6 +236,31 @@ fn fake_frame(w: u32, h: u32) -> CapturedFrame {
         bounds: PhysicalRect::new(200, 150, w, h),
         bgra,
     }
+}
+
+/// 带几行真文字的截图，让识别翻译窗口走到"识别成功"的状态。
+fn text_frame() -> CapturedFrame {
+    let mut frame = fake_frame(560, 320);
+    frame.bgra.fill(255);
+    let lines = [
+        "Din captures your screen",
+        "Pin a screenshot on top",
+        "Read text in any picture",
+    ];
+    for (i, line) in lines.into_iter().enumerate() {
+        let Some((mask, w, h)) = crate::text::rasterize_text_mask(line, 30, false, false, false)
+        else {
+            continue;
+        };
+        let (x0, y0) = (40, 50 + i * 70);
+        for y in 0..h.min(320 - y0) {
+            for x in 0..w.min(560 - x0) {
+                let o = ((y0 + y) * 560 + x0 + x) * 4;
+                frame.bgra[o..o + 3].fill(255 - mask[y * w + x]);
+            }
+        }
+    }
+    frame
 }
 
 struct DinWindows(Vec<(HWND, String)>);
@@ -304,14 +343,40 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             }
         }
         Step::SettingsTab(tab, scroll) => {
-            let part = if scroll > 0 { "b" } else { "a" };
+            let part = match scroll {
+                0 => "a",
+                1..=640 => "b",
+                _ => "c",
+            };
             set_scene(&format!("{t}_settings_t{tab}_{part}"));
             crate::settings_ui::debug_select_tab(tab, scroll);
         }
         Step::SettingsDropdown(n) => {
             set_scene(&format!("{t}_settings_dropdown{n}"));
-            crate::settings_ui::debug_select_tab(0, 0);
+            // 先滚到有下拉框的位置，下一步再展开（命中区要等重绘后才更新）。
             crate::settings_ui::debug_open_dropdown(n);
+        }
+        Step::SettingsMaterialExtra => {
+            set_scene(&format!("{t}_settings_material_extra"));
+            crate::settings_ui::debug_with_config(|c| {
+                c.set_material_kind(false, "liquid_glass");
+                c.set_material_style_new(false, true);
+            });
+            crate::settings_ui::debug_select_tab(0, 1_240);
+        }
+        Step::SettingsOcr(engine, scroll) => {
+            let part = if scroll > 0 { "b" } else { "a" };
+            set_scene(&format!("{t}_settings_ocr_{engine}_{part}"));
+            crate::settings_ui::debug_with_config(match engine {
+                "ai" => |c| c.ocr_engine = "ai".into(),
+                "pp_ocr" => |c| c.ocr_engine = "pp_ocr".into(),
+                _ => |c| c.ocr_engine = "windows".into(),
+            });
+            crate::settings_ui::debug_select_tab(4, scroll);
+        }
+        Step::TranslatePanes => {
+            set_scene(&format!("{t}_translate_panes"));
+            crate::translate_ui::debug_show_translation();
         }
         Step::SettingsUpdate(percent) => {
             let state = if percent.is_some() {
@@ -407,7 +472,7 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         Step::Translate => {
             set_scene(&format!("{t}_translate"));
             let ocr = controller.borrow().config.to_ocr_config();
-            let _ = crate::translate_ui::spawn_translate_window(fake_frame(560, 320), ocr);
+            let _ = crate::translate_ui::spawn_translate_window(text_frame(), ocr);
         }
         Step::RecordResult => {
             set_scene(&format!("{t}_record_result"));
@@ -495,7 +560,7 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             set_scene("");
             if let Some((pin, _)) = din_windows()
                 .into_iter()
-                .find(|(h, c)| c.contains("Pin") && unsafe { IsWindowVisible(*h) }.as_bool())
+                .find(|(h, c)| c == "Din.PinWindow" && unsafe { IsWindowVisible(*h) }.as_bool())
             {
                 unsafe {
                     let _ = SetCursorPos(400, 300);
@@ -511,14 +576,19 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             }
         }
         Step::SettingsSearch(query) => {
-            set_scene(&format!("{t}_settings_search"));
+            set_scene(
+                if query.is_empty() {
+                    String::new()
+                } else {
+                    format!("{t}_settings_search")
+                }
+                .as_str(),
+            );
             crate::settings_ui::debug_search(query);
         }
         Step::LiveSwitch(name) => {
             set_scene(&format!("live_switch_to_{name}"));
-            let mut next = controller.borrow().config.clone();
-            next.language = name.into();
-            let _ = controller.borrow_mut().apply_config(next);
+            crate::settings_ui::debug_pick_language(name);
         }
         Step::Escape => {
             set_scene("");

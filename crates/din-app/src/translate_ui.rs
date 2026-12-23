@@ -91,6 +91,8 @@ pub fn refresh_language_if_open() {
             }
             let st = &mut *ptr;
             st.toast = None;
+            // 引擎名是识别时的语言，切换后不再显示，免得标题里两种语言混着。
+            st.provider.clear();
             if !st.ocr_loading {
                 set_ocr_texts(hwnd, st);
             }
@@ -98,13 +100,28 @@ pub fn refresh_language_if_open() {
     }
 }
 
+/// 界面快照脚本用：展开译文一栏（不发起翻译）。
+pub fn debug_show_translation() {
+    for hwnd in OPEN_TRANSLATE_HWNDS.with(|list| list.borrow().clone()) {
+        unsafe {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TranslateWinState;
+            if !ptr.is_null() {
+                (*ptr).show_translation_pane = true;
+                (*ptr).sync_compare_edits();
+                let _ = InvalidateRect(hwnd, None, false);
+            }
+        }
+    }
+}
+
 /// 识别结束后的窗口标题，以及原文框、译文框里的结果或提示。
 unsafe fn set_ocr_texts(hwnd: HWND, st: &TranslateWinState) {
-    let title = HSTRING::from(trf!(
-        "Din 文字识别与翻译 · {}",
-        "Din text recognition and translation · {}",
-        st.provider
-    ));
+    let name = tr!("Din 文字识别与翻译", "Din text recognition and translation");
+    let title = HSTRING::from(if st.provider.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} · {}", st.provider)
+    });
     let _ = SetWindowTextW(hwnd, &title);
     if let Some(e) = &st.ocr_error {
         let hint = trf!(
@@ -1065,7 +1082,7 @@ fn render_translate_win(st: &mut TranslateWinState, hdc: HDC) {
                 (
                     trf!(
                         "已识别 {} 行 · 左侧原图拖拽划选或右侧直接复制",
-                        "{} lines found · Drag on the image to select, or copy on the right",
+                        "{} lines found · Drag to select",
                         st.lines.len()
                     ),
                     palette.text_hint,
@@ -1118,7 +1135,9 @@ unsafe extern "system" fn translate_wnd_proc(
             if !ptr.is_null() {
                 let st = &*ptr;
                 let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
-                mmi.ptMinTrackSize.x = (660.0 * st.scale).round() as i32;
+                // 英文的底部按钮更宽，窗口最窄时也要给左侧状态留出位置。
+                let min_w = if din_core::is_english() { 780.0 } else { 660.0 };
+                mmi.ptMinTrackSize.x = (min_w * st.scale).round() as i32;
                 mmi.ptMinTrackSize.y = (400.0 * st.scale).round() as i32;
             }
             LRESULT(0)

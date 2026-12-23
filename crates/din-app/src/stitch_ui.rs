@@ -35,10 +35,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::floating_ui::{
     apply_cursor, begin_window_drag, blit_surface_with_texts, compute_floating_bar_pos,
     compute_popover_placement, draw_toolbar_button_bg_themed, draw_toolbar_divider_themed,
-    draw_toolbar_shell_themed, exclude_window_from_capture, mouse_point, popover_card_width,
-    present_layered_premultiplied, render_popover_menu_layered, toolbar_icon_color_themed,
-    track_mouse_leave, window_scale_factor, CursorKind, FloatingTooltip, GlobalEscGuard,
-    HollowFrameWindow, PopoverMenuSpec, PopoverPlacement, WM_MOUSELEAVE,
+    draw_toolbar_shell_themed, exclude_window_from_capture, fit_width, mouse_point,
+    popover_card_width, present_layered_premultiplied, render_popover_menu_layered,
+    toolbar_icon_color_themed, track_mouse_leave, window_scale_factor, CursorKind, FloatingTooltip,
+    GlobalEscGuard, HollowFrameWindow, PopoverMenuSpec, PopoverPlacement, WM_MOUSELEAVE,
 };
 use crate::icons::{
     draw_autoscroll_icon, draw_chevron_icon, draw_horizontal_resize_icon, draw_image_edit_icon,
@@ -409,7 +409,13 @@ impl StitchBarLayout {
         let div_w = m.divider_w;
         let size_w = (114.0 * s).round() as i32;
         let arrow_w = (22.0 * s).round() as i32;
-        let dir_w = (76.0 * s).round() as i32;
+        let dir_w = fit_width(
+            (76.0 * s).round() as i32,
+            &DIRECTION_OPTIONS.map(StitchDirection::label),
+            TextStyle::UiRegular,
+            38.0,
+            s,
+        );
         let dir_h = (32.0 * s).round() as i32;
         let by = m.pad_y;
 

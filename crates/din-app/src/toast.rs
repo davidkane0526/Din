@@ -32,7 +32,7 @@ use crate::icons::{draw_checkmark_icon, draw_toolbar_icon_sized};
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
 use crate::session::ToolbarAction;
-use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
+use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::{ACCENT, SUCCESS_GREEN};
 
 const TOAST_CLASS: windows::core::PCWSTR = w!("Din.FloatingToastWindow");
@@ -543,7 +543,13 @@ pub fn show_pill_toast_ms(text: String, ms: u32) {
 
     let work = primary_work_area();
     let scale = window_scale_factor(HWND::default());
-    let width = ((text.chars().count() as f32 * 16.0 + 44.0) * scale).round() as i32;
+    // 中文按字数估宽；英文字母窄，按实测宽度留同样的边距。
+    let text_w = if din_core::is_english() {
+        measure_text_width(&text, TextStyle::UiBodySemibold, scale)
+    } else {
+        text.chars().count() as f32 * 16.0 * scale
+    };
+    let width = (text_w + 44.0 * scale).round() as i32;
     let height = (42.0 * scale).round() as i32;
     let x = work.left + (work.right - work.left - width) / 2;
     let y = work.top + (work.bottom - work.top - height) / 2;

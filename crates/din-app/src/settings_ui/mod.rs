@@ -943,9 +943,12 @@ pub fn refresh_language_if_open() {
         };
         let st = guard.as_mut()?;
         st.ai_test_status = None;
-        if !st.update_checking && !st.update_installing {
-            st.update_status = None;
-        }
+        st.update_status = match &st.update_available {
+            Some(tag) if st.update_installing => {
+                Some((true, trf!("正在更新至 {tag}", "Updating to {tag}"), None))
+            }
+            _ => None,
+        };
         Some(st.hwnd)
     });
     if let Some(hwnd) = hwnd_opt {
@@ -3650,6 +3653,26 @@ pub fn debug_open_dropdown(nth: usize) {
             let _ = InvalidateRect(hwnd, None, false);
         }
     }
+}
+
+/// 界面快照脚本用：走和点击分段按钮一样的流程切换界面语言。
+pub fn debug_pick_language(key: &str) {
+    SETTINGS_WIN.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            if let Some(idx) = LANGUAGE_OPTIONS.iter().position(|(k, _)| *k == key) {
+                apply_dropdown_choice(st, DropdownId::Language, idx);
+            }
+        }
+    });
+}
+
+/// 界面快照脚本用：临时改设置里的某一项（不保存），用来展示平时看不到的选项。
+pub fn debug_with_config(f: fn(&mut AppConfig)) {
+    SETTINGS_WIN.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            f(&mut st.config);
+        }
+    });
 }
 
 /// 界面快照脚本用：在搜索框里填入文字。

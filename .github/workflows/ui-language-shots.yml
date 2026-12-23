@@ -24,9 +24,32 @@ jobs:
           $dir = Join-Path $PWD 'shots'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $env:DIN_UI_SNAPSHOT_DIR = $dir
+          # 收起运行器自己的控制台窗口，截图里只留桌面和 Din。
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
           $p = Start-Process -FilePath target/release/din.exe -PassThru
           if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; 'timed out' | Set-Content (Join-Path $dir timed-out.txt) }
           "exit $($p.ExitCode)" | Set-Content (Join-Path $dir exit.txt)
+      - name: quit with the settings window open
+        shell: pwsh
+        run: |
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+            [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+          }
+          '@
+          Invoke-WebRequest https://github.com/davidkane0526/Din/releases/download/v0.6.26/din.exe -OutFile old.exe
+          foreach ($exe in 'old.exe', 'target/release/din.exe') {
+            foreach ($open in $false, $true) {
+              $p = Start-Process -FilePath $exe -PassThru; Start-Sleep 5
+              $h = [W]::FindWindowW('Din.ControllerWindow', $null)
+              if ($open) { [void][W]::PostMessageW($h, 0x111, [IntPtr]1007, [IntPtr]::Zero); Start-Sleep 4 }
+              [void][W]::PostMessageW($h, 0x111, [IntPtr]1002, [IntPtr]::Zero)
+              if (-not $p.WaitForExit(15000)) { Stop-Process -Id $p.Id -Force }
+              "$exe settings-open=$open hwnd=$h exit=$($p.ExitCode)" | Add-Content shots/quit.txt
+            }
+          }
       - name: push to ci/ui-language-shots
         shell: pwsh
         env:
