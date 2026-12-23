@@ -6,7 +6,6 @@
 use din_core::{tr, trf, PhysicalPoint, PhysicalRect, Rgba};
 
 use crate::canvas::{ArrowStyle, LineStyle, ShapeKind, StrokeMode, ToolKind};
-use crate::floating_ui::{draw_tooltip_card, measure_tooltip};
 use crate::icons::{
     draw_checkmark_icon, draw_chevron_icon, draw_corner_radius_icon, draw_external_link_icon,
     draw_line_icon, draw_mode_brush_icon, draw_mode_rect_icon, draw_opacity_icon, draw_oval_icon,
@@ -22,10 +21,11 @@ use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{
     ov, ToolbarTheme, ACCENT, ACCENT_SOFT, DANGER, SUCCESS_GREEN, SUCCESS_SOFT, WHITE,
 };
+use crate::widgets::{draw_tooltip_card, measure_tooltip};
 
 use super::color_picker::draw_swatch_checkerboard;
-use super::surface::Surface;
 use super::{push_clamped, shadow_bounds};
+use crate::surface::Surface;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_active_shape_bounds(
     session: &CaptureSession,
@@ -442,7 +442,7 @@ pub(super) fn draw_toolbar(
     }
 }
 
-pub(crate) fn draw_toolbar_tooltip_only(
+pub fn draw_toolbar_tooltip_only(
     surface: &mut Surface<'_>,
     session: &CaptureSession,
     mb: PhysicalRect,
@@ -521,7 +521,7 @@ fn draw_toolbar_tooltip_card(
     }
 }
 
-pub(crate) fn draw_toolbar_bar_only(
+pub fn draw_toolbar_bar_only(
     surface: &mut Surface<'_>,
     session: &CaptureSession,
     mb: PhysicalRect,
@@ -699,7 +699,7 @@ pub(crate) fn draw_toolbar_bar_only(
     Some((bar_local, hovered_btn))
 }
 
-pub(crate) fn draw_toolbar_menu_only(
+pub fn draw_toolbar_menu_only(
     surface: &mut Surface<'_>,
     session: &CaptureSession,
     mb: PhysicalRect,
@@ -1108,7 +1108,7 @@ pub(super) fn draw_style_bar(
     draw_style_popup(surface, session, mb, scale, texts);
 }
 
-pub(crate) fn draw_style_bar_only(
+pub fn draw_style_bar_only(
     surface: &mut Surface<'_>,
     session: &CaptureSession,
     mb: PhysicalRect,
@@ -1777,7 +1777,7 @@ pub(crate) fn draw_style_bar_only(
     }
 }
 
-pub(crate) fn draw_chevron(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, up: bool) {
+pub fn draw_chevron(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, up: bool) {
     draw_chevron_icon(surface, cx, cy, scale, up, ov().text_hint);
 }
 
@@ -1917,7 +1917,7 @@ fn draw_arrow_style_preview(
     }
 }
 
-pub(crate) fn draw_style_popup(
+pub fn draw_style_popup(
     surface: &mut Surface<'_>,
     session: &CaptureSession,
     mb: PhysicalRect,
@@ -2423,7 +2423,7 @@ fn draw_dashed_rect_outline(
     }
 }
 
-pub(crate) fn draw_toolbar_grip(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32) {
+pub fn draw_toolbar_grip(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32) {
     for col in [-1.0f32, 1.0] {
         for row in [-1.0f32, 0.0, 1.0] {
             surface.fill_circle(

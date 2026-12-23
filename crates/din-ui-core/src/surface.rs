@@ -6,24 +6,24 @@
 use din_core::{PhysicalRect, Rgba};
 /// 浅色模式下截图浮层忽略黑色遮罩时使用的未压暗原图视图。
 #[derive(Clone, Copy)]
-pub(super) struct UnmaskedBackdrop<'a> {
-    pub(super) bgra: &'a [u8],
-    pub(super) stride_px: usize,
-    pub(super) src_x0: usize,
-    pub(super) src_y0: usize,
-    pub(super) highlight_local: Option<PhysicalRect>,
+pub(crate) struct UnmaskedBackdrop<'a> {
+    pub(crate) bgra: &'a [u8],
+    pub(crate) stride_px: usize,
+    pub(crate) src_x0: usize,
+    pub(crate) src_y0: usize,
+    pub(crate) highlight_local: Option<PhysicalRect>,
 }
 
-pub(crate) struct Surface<'a> {
-    pub(super) width: usize,
-    pub(super) height: usize,
-    pub(super) bgra: &'a mut [u8],
-    pub(super) premultiplied: bool,
-    pub(super) unmasked_backdrop: Option<UnmaskedBackdrop<'a>>,
+pub struct Surface<'a> {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) bgra: &'a mut [u8],
+    pub(crate) premultiplied: bool,
+    pub(crate) unmasked_backdrop: Option<UnmaskedBackdrop<'a>>,
 }
 
 impl<'a> Surface<'a> {
-    pub(crate) fn new(width: usize, height: usize, bgra: &'a mut [u8]) -> Self {
+    pub fn new(width: usize, height: usize, bgra: &'a mut [u8]) -> Self {
         Self {
             width,
             height,
@@ -33,7 +33,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(crate) fn new_premultiplied(width: usize, height: usize, bgra: &'a mut [u8]) -> Self {
+    pub fn new_premultiplied(width: usize, height: usize, bgra: &'a mut [u8]) -> Self {
         Self {
             width,
             height,
@@ -44,7 +44,7 @@ impl<'a> Surface<'a> {
     }
 
     /// 绑定未压暗的原始屏幕截图，供浅色模式下的浮层软件材质跳过截图黑色遮罩直接采样。
-    pub(crate) fn with_unmasked_backdrop(
+    pub fn with_unmasked_backdrop(
         mut self,
         bgra: &'a [u8],
         stride_px: usize,
@@ -63,27 +63,27 @@ impl<'a> Surface<'a> {
     }
 
     #[inline]
-    pub(crate) fn clear_transparent(&mut self) {
+    pub fn clear_transparent(&mut self) {
         self.bgra.fill(0);
     }
 
     #[inline]
-    pub(crate) fn width(&self) -> usize {
+    pub fn width(&self) -> usize {
         self.width
     }
 
     #[inline]
-    pub(crate) fn height(&self) -> usize {
+    pub fn height(&self) -> usize {
         self.height
     }
 
     #[inline]
-    pub(crate) fn pixels_mut(&mut self) -> &mut [u8] {
+    pub fn pixels_mut(&mut self) -> &mut [u8] {
         self.bgra
     }
 
     #[inline]
-    pub(crate) fn blend_pixel(&mut self, x: i32, y: i32, c: Rgba, alpha_scale: f32) {
+    pub fn blend_pixel(&mut self, x: i32, y: i32, c: Rgba, alpha_scale: f32) {
         if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
             return;
         }
@@ -120,7 +120,7 @@ impl<'a> Surface<'a> {
     }
 
     /// 直接覆写矩形区域像素（不做 SrcOver 混合），用于半透明吸顶标题栏/底栏彻底遮盖下方滚动内容。
-    pub(crate) fn replace_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgba) {
+    pub fn replace_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgba) {
         let x0 = x.max(0);
         let y0 = y.max(0);
         let x1 = (x + w).min(self.width as i32);
@@ -149,7 +149,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(crate) fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgba) {
+    pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgba) {
         let x0 = x.max(0);
         let y0 = y.max(0);
         let x1 = (x + w).min(self.width as i32);
@@ -201,7 +201,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(super) fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, thickness: i32, c: Rgba) {
+    pub(crate) fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, thickness: i32, c: Rgba) {
         self.fill_rect(x, y, w, thickness, c);
         self.fill_rect(x, y + h - thickness, w, thickness, c);
         self.fill_rect(x, y + thickness, thickness, (h - thickness * 2).max(0), c);
@@ -217,7 +217,7 @@ impl<'a> Surface<'a> {
     /// 只填充圆角矩形中 `span` 这一段（占宽度比例的左右端），圆角沿用整个矩形。
     ///
     /// `soft` 为 false 时竖边清晰（抗锯齿）；为 true 时由段中央向两端渐隐，用作流光。
-    pub(crate) fn fill_rounded_rect_span(
+    pub fn fill_rounded_rect_span(
         &mut self,
         r: PhysicalRect,
         radius: f32,
@@ -248,7 +248,7 @@ impl<'a> Surface<'a> {
     }
 
     /// 仅在四个圆角正方形区域计算 SDF，中间与上下平直段直接走整行填充，兼顾抗锯齿与高帧率。
-    pub(crate) fn fill_rounded_rect(&mut self, r: PhysicalRect, radius: f32, c: Rgba) {
+    pub fn fill_rounded_rect(&mut self, r: PhysicalRect, radius: f32, c: Rgba) {
         let corner = (radius.ceil() as i32)
             .min(r.width as i32 / 2)
             .min(r.height as i32 / 2);
@@ -315,13 +315,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(crate) fn stroke_rounded_rect(
-        &mut self,
-        r: PhysicalRect,
-        radius: f32,
-        thickness: f32,
-        c: Rgba,
-    ) {
+    pub fn stroke_rounded_rect(&mut self, r: PhysicalRect, radius: f32, thickness: f32, c: Rgba) {
         let x0 = (r.x - 1).max(0);
         let y0 = (r.y - 1).max(0);
         let x1 = (r.right() + 1).min(self.width as i32);
@@ -386,7 +380,7 @@ impl<'a> Surface<'a> {
     /// 柔和投影：按圆角矩形的有向距离解析计算两层（环境光 + 主光）高斯状衰减，
     /// 边缘连续无台阶；扩散范围随 `offset_y`（调用方已按 DPI 换算）等比放大，
     /// 浮层自身覆盖的区域不画，避免半透明面板底下透出一层灰。
-    pub(crate) fn draw_soft_shadow(&mut self, r: PhysicalRect, radius: f32, offset_y: i32) {
+    pub fn draw_soft_shadow(&mut self, r: PhysicalRect, radius: f32, offset_y: i32) {
         if r.width == 0 || r.height == 0 {
             return;
         }
@@ -433,7 +427,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(crate) fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Rgba) {
+    pub fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Rgba) {
         let x0 = (cx - radius - 1.0).floor().max(0.0) as i32;
         let y0 = (cy - radius - 1.0).floor().max(0.0) as i32;
         let x1 = (cx + radius + 1.0).ceil().min(self.width as f32) as i32;
@@ -451,7 +445,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(super) fn stroke_rainbow_rounded_rect(
+    pub(crate) fn stroke_rainbow_rounded_rect(
         &mut self,
         rect: PhysicalRect,
         radius: f32,
@@ -484,7 +478,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(crate) fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, thickness: f32, c: Rgba) {
+    pub fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, thickness: f32, c: Rgba) {
         let x0 = (cx - radius - 1.0).floor().max(0.0) as i32;
         let y0 = (cy - radius - 1.0).floor().max(0.0) as i32;
         let x1 = (cx + radius + 1.0).ceil().min(self.width as f32) as i32;
@@ -505,7 +499,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(crate) fn draw_line_aa(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: Rgba) {
+    pub fn draw_line_aa(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: Rgba) {
         let half = width * 0.5;
         let pad = half + 1.5;
         let min_x = x0.min(x1).floor() as i32 - pad.ceil() as i32;
@@ -557,7 +551,7 @@ fn hsv_to_rgba(h: f32, s: f32, v: f32) -> Rgba {
 
 /// 投影最大扩散距离（物理像素），与 `shadow_bounds` 的脏区外扩保持一致。
 #[inline]
-pub(super) fn shadow_reach(offset_y: i32) -> i32 {
+pub(crate) fn shadow_reach(offset_y: i32) -> i32 {
     ((offset_y.max(1) as f32) * 3.4).clamp(7.0, 22.0).ceil() as i32
 }
 
@@ -569,7 +563,7 @@ fn soft_falloff(d: f32, sigma: f32) -> f32 {
 }
 
 #[inline]
-pub(super) fn sd_rounded_box(dx: f32, dy: f32, radius: f32) -> f32 {
+pub(crate) fn sd_rounded_box(dx: f32, dy: f32, radius: f32) -> f32 {
     let ox = dx.max(0.0);
     let oy = dy.max(0.0);
     let outside = (ox * ox + oy * oy).sqrt();

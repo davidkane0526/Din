@@ -14,8 +14,8 @@ use crate::icons::{draw_app_icon, draw_chevron_icon};
 use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{ov, ACCENT, ACCENT_HOVER, WHITE};
 
-use super::surface::Surface;
 use super::{push_clamped, shadow_bounds};
+use crate::surface::Surface;
 
 /// 计算调色板弹窗（含投影与展开的格式下拉菜单）在显示器局部坐标系下的脏区外包矩形。
 pub(super) fn collect_color_picker_bounds(

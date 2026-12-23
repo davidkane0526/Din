@@ -3,10 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::canvas::{
-    ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode, COLOR_PALETTE,
-};
-use din_core::{tr, trf, Lang, PhysicalRect, Rgba};
+use crate::canvas::{ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode};
+use din_core::{tr, trf, BlendPolicy, GlassStyle, Lang, MaterialKind, PhysicalRect, Rgba};
 use din_ocr::{
     AiApiProtocol, AiVisionOcrConfig, LocalOcrConfig, OcrConfig, OcrProviderKind, PpOcrConfig,
     WindowsOcrConfig,
@@ -16,75 +14,15 @@ use din_platform::{
     DEFAULT_CAPTURE_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS,
 };
 
+pub use din_ui_core::appearance::{
+    DEFAULT_EDGE_INTENSITY, DEFAULT_EDGE_LIGHT, DEFAULT_EDGE_THICKNESS,
+};
+pub use din_ui_core::canvas::AnnotationPrefs;
+
+use crate::appearance::{uses_style, MaterialConfig};
+use crate::theme::{MaterialTint, ThemeMode};
+
 static ACTIVE_DATA_DIR: OnceLock<RwLock<PathBuf>> = OnceLock::new();
-
-/// 标注工具样式持久化偏好（粗细、颜色、线型、箭头、圆角、字号、序号、马赛克、水印与子工具记忆）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AnnotationPrefs {
-    pub palette: [Rgba; 6],
-    pub color: Rgba,
-    pub thickness: u32,
-    pub shape_kind: ShapeKind,
-    pub shape_filled: bool,
-    pub shape_corner_radius: u32,
-    pub line_style: LineStyle,
-    pub arrow_style: ArrowStyle,
-    pub text_size: u32,
-    pub text_bold: bool,
-    pub text_italic: bool,
-    pub text_outline: bool,
-    pub step_format: StepFormat,
-    pub step_size: u32,
-    pub mosaic_mode: StrokeMode,
-    pub mosaic_effect: MosaicEffect,
-    pub mosaic_strength: u32,
-    pub mosaic_brush_size: u32,
-    pub eraser_mode: StrokeMode,
-    pub eraser_size: u32,
-    pub watermark_text: String,
-    pub watermark_color: Rgba,
-    pub watermark_size: u32,
-    pub watermark_opacity: u8,
-    pub watermark_angle: i32,
-    pub watermark_spacing: u32,
-    pub arrow_group_polyline: bool,
-    pub text_group_watermark: bool,
-}
-
-impl Default for AnnotationPrefs {
-    fn default() -> Self {
-        Self {
-            palette: COLOR_PALETTE,
-            color: Rgba::new(0xD9, 0x4B, 0x38, 0xFF),
-            thickness: 6,
-            shape_kind: ShapeKind::Line,
-            shape_filled: false,
-            shape_corner_radius: 0,
-            line_style: LineStyle::Solid,
-            arrow_style: ArrowStyle::OpenSingle,
-            text_size: 50,
-            text_bold: true,
-            text_italic: false,
-            text_outline: true,
-            step_format: StepFormat::Arabic,
-            step_size: 36,
-            mosaic_mode: StrokeMode::Rect,
-            mosaic_effect: MosaicEffect::Pixelate,
-            mosaic_strength: 14,
-            mosaic_brush_size: 24,
-            eraser_mode: StrokeMode::Brush,
-            eraser_size: 16,
-            watermark_text: crate::canvas::default_watermark_text().into(),
-            watermark_color: Rgba::new(0x88, 0x90, 0x9E, 0xFF),
-            watermark_size: 24,
-            watermark_opacity: 28,
-            watermark_angle: -30,
-            watermark_spacing: 90,
-            arrow_group_polyline: false,
-            text_group_watermark: false,
-        }
-    }
-}
 
 /// 应用全局持久化配置（零外部序列化依赖，以标准 TOML 键值落盘至 `%APPDATA%\Din\config.toml`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,14 +156,10 @@ const MATERIAL_KIND_KEYS: [&str; 9] = [
     "alpha",
 ];
 
-/// 玻璃厚度默认值：4 DIP、4 层、光从左上、标准强度。
-pub const DEFAULT_EDGE_THICKNESS: u32 = 4;
 /// 材质厚度的默认值（百分比，67 = 标准）。
 pub const DEFAULT_STYLE_THICKNESS: u32 = 67;
 /// 选了色调时的默认浓度；色调为「自动」时不着色。
 pub const DEFAULT_STYLE_ACCENT: u32 = 40;
-pub const DEFAULT_EDGE_LIGHT: u32 = 315;
-pub const DEFAULT_EDGE_INTENSITY: u32 = 100;
 
 const MATERIAL_BLEND_POLICY_KEYS: [&str; 3] = ["multi_layer", "single_layer", "calibrated_acrylic"];
 
@@ -1681,6 +1615,50 @@ impl AppConfig {
             }
         }
         cfg
+    }
+}
+
+impl AppConfig {
+    /// 按当前（解析后的）深浅主题，从配置里取对应那一套材质参数。
+    ///
+    /// 当前材质用不到的参数（设置页也不显示）取默认值，不受旧配置里留下的数值影响。
+    pub fn material_config(&self) -> MaterialConfig {
+        let theme_mode = ThemeMode::from_key(&self.theme_mode);
+        let set = self.material_set(theme_mode.resolve_dark());
+        let kind = MaterialKind::from_key(set.kind);
+        let tint = MaterialTint::from_key(set.tint);
+        let mut out = MaterialConfig {
+            kind,
+            theme_mode,
+            opacity: set.opacity.clamp(15, 95),
+            tint,
+            shadow: set.shadow.clamp(0, 100),
+            blend_policy: BlendPolicy::from_key(set.blend_policy),
+            edge_thickness: set.edge_thickness.clamp(0, 16),
+            edge_light: set.edge_light % 360,
+            edge_intensity: set.edge_intensity.clamp(0, 200),
+            style: uses_style(kind).then(|| {
+                let accent_rgb = tint.accent_rgb();
+                GlassStyle {
+                    thickness: set.style_thickness as f32 / 100.0,
+                    accent_rgb: accent_rgb.unwrap_or(0),
+                    accent: accent_rgb.map_or(0.0, |_| set.style_accent as f32 / 100.0),
+                    fill: set.style_fill as f32 / 100.0,
+                }
+            }),
+            ..MaterialConfig::default()
+        };
+        if out.style.is_none() || kind == MaterialKind::Aero {
+            out.tint_strength = set.tint_strength.clamp(0, 100);
+            out.overlay = set.overlay.clamp(0, 100);
+        }
+        if out.style.is_none() {
+            out.blur = set.blur.clamp(0, 100);
+            out.saturation = set.saturation.clamp(0, 200);
+            out.brightness = set.brightness.clamp(0, 200);
+            out.luminosity = set.luminosity.clamp(0, 100);
+        }
+        out
     }
 }
 

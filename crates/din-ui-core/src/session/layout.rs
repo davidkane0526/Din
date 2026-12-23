@@ -10,15 +10,47 @@ use din_core::{tr, PhysicalPoint, PhysicalRect};
 use crate::canvas::{
     ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode, ToolKind,
 };
-use crate::floating_ui::fit_width;
 use crate::text::{measure_text_width, TextStyle};
 use crate::theme::ToolbarTheme;
+use crate::widgets::fit_width;
 
 use super::{
     CaptureOutcome, CaptureSession, DragMode, PopupLayout, QrMenuLayout, ShapeMenuLayout,
     SliderTarget, StyleAction, StyleBarLayout, StyleItem, StylePopover, StyleWidget, ToolbarAction,
     ToolbarButton, ToolbarLayout, ToolbarMenu, ToolbarMenuLayout,
 };
+
+/// 计算选区左上角「宽 × 高」胶囊在单块显示器局部坐标系下的精确位置，供渲染与点击命中检测共享。
+pub fn compute_region_pill_local_rect(
+    sel: PhysicalRect,
+    mb: PhysicalRect,
+    scale: f32,
+    label: &str,
+) -> Option<PhysicalRect> {
+    let lx = sel.x - mb.x;
+    let ly = sel.y - mb.y;
+    let lw = sel.width as i32;
+    let lh = sel.height as i32;
+    if lx + lw <= 0 || lx >= mb.width as i32 || ly + lh <= 0 || ly >= mb.height as i32 {
+        return None;
+    }
+    let pill_w = measure_text_width(label, TextStyle::UiSemibold, scale).ceil() as i32
+        + (20.0 * scale).round() as i32;
+    let pill_h = (26.0 * scale).round() as i32;
+    let gap = (10.0 * scale).round() as i32;
+    let pill_x = lx.clamp(8, (mb.width as i32 - pill_w - 8).max(8));
+    let pill_y = if ly - pill_h - gap >= 8 {
+        ly - pill_h - gap
+    } else {
+        ly + gap
+    };
+    Some(PhysicalRect::new(
+        pill_x,
+        pill_y,
+        pill_w as u32,
+        pill_h as u32,
+    ))
+}
 
 impl CaptureSession {
     /// 选区完成后在选区下方生成主白色图标工具栏，触底时自动上翻；箭头/文本槽位附带 PixPin 风格下拉切换。
@@ -1433,7 +1465,7 @@ impl CaptureSession {
         let mb = mon.bounds;
         let scale = mon.scale_factor().clamp(1.0, 3.0);
         let label = self.region_label(sel);
-        let local = crate::render::compute_region_pill_local_rect(sel, mb, scale, &label)?;
+        let local = compute_region_pill_local_rect(sel, mb, scale, &label)?;
         let global = PhysicalRect::new(mb.x + local.x, mb.y + local.y, local.width, local.height);
         global.contains(pt).then_some(global)
     }

@@ -1,12 +1,11 @@
 //! 独立「图像编辑」窗口模块（长截图编辑入口，支持条带裁切、框选裁剪、平滑缩放平移与全套矢量标注）。
 //!
 //! 模块职责拆分：
-//! - [state]：纯文档状态机、视口缩放平移变换、条带删减/框选裁剪像素算法与跨标注撤销栈；
+//! - `din_ui_core::image_editor::state`：纯文档状态机、视口缩放平移变换、条带删减/框选裁剪像素算法与跨标注撤销栈；
 //! - [render]：自定义白底标题栏、圆角点阵画布、高清晰度缩放图像 blitter、红色虚线裁切条带与底部工具栏自绘；
 //! - mod.rs：Win32 无边框可调整大小窗口生命周期、鼠键/滚轮/IME 交互及贴图/保存/复制导出。
 
 mod render;
-mod state;
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -57,7 +56,7 @@ use self::render::{
     render_editor_to_backbuffer, CompositeCache, EditorBackBuffer, EditorControl, EditorLayout,
     RenderScope,
 };
-use self::state::{
+use din_ui_core::image_editor::state::{
     CropHandle, EditorTool, ImageEditorDoc, StripAxisMode, StripOrientation, StripSelection,
 };
 

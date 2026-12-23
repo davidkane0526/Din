@@ -496,7 +496,7 @@ impl MaterialSession {
             self.detach();
         }
         let abi = params.to_abi();
-        let edge = edge_to_abi(&edge);
+        let edge = edge_to_abi(edge);
         let style = style.map(|s| DinGlassStyle {
             thickness: s.thickness,
             accent_rgb: s.accent_rgb,

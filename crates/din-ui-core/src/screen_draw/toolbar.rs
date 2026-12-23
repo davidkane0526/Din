@@ -9,8 +9,8 @@ use crate::icons::{
     draw_oval_icon, draw_redo_icon, draw_shape_ellipse_icon, draw_spotlight_icon,
     draw_toolbar_icon_sized, draw_trash_icon, fill_triangle_aa, DIN_MARK_NAVY,
 };
-use crate::render::Surface;
 use crate::session::ToolbarAction;
+use crate::surface::Surface;
 use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{ToolbarTheme, UiPalette, DANGER, WHITE};
 

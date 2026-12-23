@@ -1,0 +1,30 @@
+//! 与平台无关的界面核心：标注画布、截图会话状态机、图标与软件渲染。
+//!
+//! 除文字（`text/directwrite.rs`）和标注的 Direct2D 加速（`canvas/d2d.rs`）外，不得直接调用
+//! 系统接口；这两处都有非 Windows 的替代，CI 会在 Linux 上编译本 crate 防止再次耦合。
+//!
+//! 模块自下而上单向依赖：`theme`、`text` → `canvas`、`surface`、`appearance` → `widgets` →
+//! `session` → `icons` → `render`。
+
+pub mod appearance;
+pub mod canvas;
+pub mod color_picker;
+pub mod icons;
+pub mod image_editor;
+pub mod render;
+pub mod screen_draw;
+pub mod session;
+pub mod size_editor;
+pub mod surface;
+pub mod text;
+pub mod theme;
+pub mod widgets;
+
+/// 释放线程级的字体与绘图缓存，下次绘制时自动重建。进入托盘空闲状态时调用。
+pub fn release_caches() {
+    #[cfg(windows)]
+    {
+        text::release_dwrite_cache();
+        canvas::release_d2d_cache();
+    }
+}

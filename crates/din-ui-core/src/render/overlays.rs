@@ -2,49 +2,18 @@
 
 use din_core::{tr, PhysicalPoint, PhysicalRect, Rgba};
 
-use crate::floating_ui::fit_width;
 use crate::icons::draw_checkmark_icon;
-use crate::session::{CaptureSession, ResizeHandle};
+use crate::session::{compute_region_pill_local_rect, CaptureSession, ResizeHandle};
 use crate::size_editor::{SizeEditorHit, SizeEditorState};
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{
     ov, ToolbarTheme, ACCENT, ACCENT_SOFT, CONTRAST_OUTLINE, TEXT_PRIMARY as RULER_TEXT, WHITE,
 };
+use crate::widgets::fit_width;
 
-use super::surface::Surface;
 use super::{push_clamped, shadow_bounds};
+use crate::surface::Surface;
 
-/// 计算选区左上角「宽 × 高」胶囊在单块显示器局部坐标系下的精确位置，供渲染与点击命中检测共享。
-pub(crate) fn compute_region_pill_local_rect(
-    sel: PhysicalRect,
-    mb: PhysicalRect,
-    scale: f32,
-    label: &str,
-) -> Option<PhysicalRect> {
-    let lx = sel.x - mb.x;
-    let ly = sel.y - mb.y;
-    let lw = sel.width as i32;
-    let lh = sel.height as i32;
-    if lx + lw <= 0 || lx >= mb.width as i32 || ly + lh <= 0 || ly >= mb.height as i32 {
-        return None;
-    }
-    let pill_w = measure_text_width(label, TextStyle::UiSemibold, scale).ceil() as i32
-        + (20.0 * scale).round() as i32;
-    let pill_h = (26.0 * scale).round() as i32;
-    let gap = (10.0 * scale).round() as i32;
-    let pill_x = lx.clamp(8, (mb.width as i32 - pill_w - 8).max(8));
-    let pill_y = if ly - pill_h - gap >= 8 {
-        ly - pill_h - gap
-    } else {
-        ly + gap
-    };
-    Some(PhysicalRect::new(
-        pill_x,
-        pill_y,
-        pill_w as u32,
-        pill_h as u32,
-    ))
-}
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_region_frame_bounds(
     sel: PhysicalRect,
@@ -325,8 +294,8 @@ fn compute_shortcut_guide_rect(
     })
 }
 
-pub(crate) struct ShortcutGuideLayout {
-    pub(crate) panel_rect: PhysicalRect,
+pub struct ShortcutGuideLayout {
+    pub panel_rect: PhysicalRect,
     rows: [(&'static str, &'static str); 13],
     pill_widths: [i32; 13],
     pad_x: i32,
@@ -341,7 +310,7 @@ pub(crate) struct ShortcutGuideLayout {
     header_h: i32,
 }
 
-pub(crate) fn compute_shortcut_guide_layout(
+pub fn compute_shortcut_guide_layout(
     session: &CaptureSession,
     mb: PhysicalRect,
     scale: f32,
@@ -493,7 +462,7 @@ pub(super) fn draw_shortcut_guide(
     }
 }
 
-pub(crate) fn draw_shortcut_guide_with_layout(
+pub fn draw_shortcut_guide_with_layout(
     surface: &mut Surface<'_>,
     gl: &ShortcutGuideLayout,
     scale: f32,
@@ -578,7 +547,7 @@ fn magnifier_hint() -> &'static str {
     )
 }
 
-pub(crate) fn magnifier_panel_rect(
+pub fn magnifier_panel_rect(
     session: &CaptureSession,
     mb: PhysicalRect,
     scale: f32,

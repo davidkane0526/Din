@@ -7,16 +7,17 @@
 //!   悬浮滑块/下拉弹层的动态布局、命中检测及点击触发。
 
 mod layout;
+pub use layout::compute_region_pill_local_rect;
 mod snap;
 use din_core::SnapWindow;
 use din_core::{tr, trf, CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
 
+use crate::canvas::AnnotationPrefs;
 use crate::canvas::{
     AnnotationCanvas, ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode,
     ToolKind,
 };
 use crate::color_picker::{ColorPickerState, PickerFocus, PickerHit};
-use crate::config::AnnotationPrefs;
 use crate::size_editor::{SizeEditorHit, SizeEditorState};
 
 const HANDLE_HIT_RADIUS: i32 = 8;
@@ -2755,13 +2756,9 @@ mod tests {
 
         // 命中左上角尺寸徽标并打开编辑弹层
         let sel = s.selection.unwrap();
-        let pill_local = crate::render::compute_region_pill_local_rect(
-            sel,
-            s.monitors[0].bounds,
-            1.0,
-            &s.region_label(sel),
-        )
-        .expect("pill rect");
+        let pill_local =
+            compute_region_pill_local_rect(sel, s.monitors[0].bounds, 1.0, &s.region_label(sel))
+                .expect("pill rect");
         let badge_pt = PhysicalPoint::new(
             s.monitors[0].bounds.x + pill_local.x + pill_local.width as i32 / 2,
             s.monitors[0].bounds.y + pill_local.y + pill_local.height as i32 / 2,

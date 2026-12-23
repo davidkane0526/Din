@@ -1,7 +1,10 @@
+//! DirectWrite / Direct2D 文字实现（Windows），极端环境下回退到 GDI。
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::size_of;
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 
 use din_core::{PhysicalRect, Rgba};
 use windows::core::{w, PCWSTR};
@@ -21,10 +24,10 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteRenderingParams, IDWriteTextFormat,
     IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_SEMI_LIGHT, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT,
-    DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_DEFAULT, DWRITE_RENDERING_MODE_NATURAL,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_PIXEL_GEOMETRY_RGB,
+    DWRITE_RENDERING_MODE_DEFAULT, DWRITE_RENDERING_MODE_NATURAL,
     DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
@@ -39,148 +42,9 @@ use windows::Win32::Graphics::Gdi::{
     TRANSPARENT,
 };
 
-use crate::theme::{
-    FONT_MONO_FAMILY, FONT_SIZE_MONO_REGULAR, FONT_SIZE_MONO_SEMIBOLD, FONT_SIZE_UI_BODY,
-    FONT_SIZE_UI_CAPTION, FONT_SIZE_UI_REGULAR, FONT_SIZE_UI_SEMIBOLD, FONT_SIZE_UI_TITLE,
-    FONT_SIZE_UI_VALUE, FONT_UI_FAMILY,
-};
+use crate::theme::FONT_UI_FAMILY;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TextStyle {
-    UiTitle,
-    UiBody,
-    UiBodySemibold,
-    UiRegular,
-    UiSemibold,
-    UiValue,
-    UiCaption,
-    MonoSemibold,
-    MonoRegular,
-    /// 大号数字（倒计时等），细字重。
-    UiDisplay,
-}
-
-impl TextStyle {
-    const COUNT: usize = 10;
-    const ALL: [Self; Self::COUNT] = [
-        Self::UiTitle,
-        Self::UiBody,
-        Self::UiBodySemibold,
-        Self::UiRegular,
-        Self::UiSemibold,
-        Self::UiValue,
-        Self::UiCaption,
-        Self::MonoSemibold,
-        Self::MonoRegular,
-        Self::UiDisplay,
-    ];
-
-    #[inline]
-    const fn index(self) -> usize {
-        match self {
-            Self::UiTitle => 0,
-            Self::UiBody => 1,
-            Self::UiBodySemibold => 2,
-            Self::UiRegular => 3,
-            Self::UiSemibold => 4,
-            Self::UiValue => 5,
-            Self::UiCaption => 6,
-            Self::MonoSemibold => 7,
-            Self::MonoRegular => 8,
-            Self::UiDisplay => 9,
-        }
-    }
-
-    #[inline]
-    fn spec(self, scale: f32) -> (&'static str, f32, DWRITE_FONT_WEIGHT) {
-        let s = scale.clamp(1.0, 3.0);
-        // 像素取整字号，确保微软雅黑在 100%/125%/150% DPI 下横竖笔画严格对齐物理像素网格。
-        match self {
-            Self::UiTitle => (
-                FONT_UI_FAMILY,
-                (FONT_SIZE_UI_TITLE * s).round().max(11.0),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            ),
-            Self::UiBody => (
-                FONT_UI_FAMILY,
-                (FONT_SIZE_UI_BODY * s).round().max(11.0),
-                DWRITE_FONT_WEIGHT_NORMAL,
-            ),
-            Self::UiBodySemibold => (
-                FONT_UI_FAMILY,
-                (FONT_SIZE_UI_BODY * s).round().max(11.0),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            ),
-            Self::UiRegular => (
-                FONT_UI_FAMILY,
-                (FONT_SIZE_UI_REGULAR * s).round().max(10.0),
-                DWRITE_FONT_WEIGHT_NORMAL,
-            ),
-            // 微软雅黑没有 Medium/Semibold 字重，Semibold 会落到 Bold 显得发粗；
-            // 工具栏、提示卡等小字号改用 Medium（实际落到 Regular），观感更细。
-            Self::UiSemibold => (
-                FONT_UI_FAMILY,
-                (FONT_SIZE_UI_SEMIBOLD * s).round().max(10.0),
-                DWRITE_FONT_WEIGHT_MEDIUM,
-            ),
-            Self::UiValue => (
-                FONT_UI_FAMILY,
-                (FONT_SIZE_UI_VALUE * s).round().max(11.0),
-                DWRITE_FONT_WEIGHT_MEDIUM,
-            ),
-            Self::UiCaption => (
-                FONT_UI_FAMILY,
-                (FONT_SIZE_UI_CAPTION * s).round().max(10.0),
-                DWRITE_FONT_WEIGHT_NORMAL,
-            ),
-            Self::MonoSemibold => (
-                FONT_MONO_FAMILY,
-                (FONT_SIZE_MONO_SEMIBOLD * s).round().max(10.0),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            ),
-            Self::MonoRegular => (
-                FONT_MONO_FAMILY,
-                (FONT_SIZE_MONO_REGULAR * s).round().max(10.0),
-                DWRITE_FONT_WEIGHT_NORMAL,
-            ),
-            Self::UiDisplay => (
-                "Segoe UI",
-                (64.0 * s).round(),
-                DWRITE_FONT_WEIGHT_SEMI_LIGHT,
-            ),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextAlign {
-    Left,
-    LeftEllipsis,
-    Center,
-}
-
-impl TextAlign {
-    #[inline]
-    const fn index(self) -> usize {
-        match self {
-            Self::Left => 0,
-            Self::LeftEllipsis => 1,
-            Self::Center => 2,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct TextRun {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-    pub text: String,
-    pub style: TextStyle,
-    pub align: TextAlign,
-    pub color: Rgba,
-}
+use super::{fallback_estimate_width, TextAlign, TextRun, TextStyle, WEIGHT_SEMI_BOLD};
 
 struct DwriteEngine {
     d2d: ID2D1Factory,
@@ -443,9 +307,14 @@ impl DwriteEngine {
             cached.clone()
         } else {
             let (family, size, weight) = style.spec(scale);
-            let Some(created) =
-                self.create_format(family, size, weight, false, TextAlign::Left, false)
-            else {
+            let Some(created) = self.create_format(
+                family,
+                size,
+                DWRITE_FONT_WEIGHT(weight),
+                false,
+                TextAlign::Left,
+                false,
+            ) else {
                 return fallback_estimate_width(text, scale);
             };
             self.measure_formats
@@ -484,7 +353,6 @@ pub fn release_dwrite_cache() {
     DWRITE_ENGINE.with(|cell| {
         *cell.borrow_mut() = None;
     });
-    crate::canvas::release_d2d_cache();
 }
 
 /// 供矢量标注画布复用的线程级 Direct2D / DirectWrite 上下文入口（自动恢复 UI ClearType 状态）。
@@ -571,22 +439,6 @@ fn with_dwrite<R>(f: impl FnOnce(&mut DwriteEngine) -> R) -> Option<R> {
         }
         slot.as_mut().and_then(|opt| opt.as_mut().map(f))
     })
-}
-
-fn fallback_estimate_width(text: &str, scale: f32) -> f32 {
-    let base: f32 = text
-        .chars()
-        .map(|ch| {
-            if ch == ' ' {
-                4.2
-            } else if ch.is_ascii() {
-                7.6
-            } else {
-                13.2
-            }
-        })
-        .sum();
-    base * scale.clamp(1.0, 3.0)
 }
 
 /// 使用 DirectWrite 精确测量单行 UI 文本的物理像素宽度（含线程级缓存，热路径零开销）。
@@ -970,6 +822,13 @@ fn cluster_run_bounds(runs: &[TextRun], dc_size: Option<(i32, i32)>) -> Vec<(REC
     clusters
 }
 
+static TEXT_AUDIT: OnceLock<fn(&str, i32, f32)> = OnceLock::new();
+
+/// 注册文字宽度核对函数（文字、留给它的宽度、实际需要的宽度），仅界面快照模式使用。
+pub fn set_text_audit(audit: fn(&str, i32, f32)) {
+    let _ = TEXT_AUDIT.set(audit);
+}
+
 /// 字体集合：优先使用 DirectWrite 预创建的 `IDWriteTextFormat` 矩阵（9 种样式 × 3 种对齐），
 /// 并在极端系统环境下提供平滑灰度 GDI 回退。
 pub struct FontSet {
@@ -985,12 +844,30 @@ impl FontSet {
             let mut matrix: Vec<[IDWriteTextFormat; 3]> = Vec::with_capacity(TextStyle::COUNT);
             for style in TextStyle::ALL {
                 let (family, size, weight) = style.spec(s);
-                let f_left =
-                    eng.create_format(family, size, weight, false, TextAlign::Left, false)?;
-                let f_ellip =
-                    eng.create_format(family, size, weight, false, TextAlign::LeftEllipsis, false)?;
-                let f_center =
-                    eng.create_format(family, size, weight, false, TextAlign::Center, false)?;
+                let f_left = eng.create_format(
+                    family,
+                    size,
+                    DWRITE_FONT_WEIGHT(weight),
+                    false,
+                    TextAlign::Left,
+                    false,
+                )?;
+                let f_ellip = eng.create_format(
+                    family,
+                    size,
+                    DWRITE_FONT_WEIGHT(weight),
+                    false,
+                    TextAlign::LeftEllipsis,
+                    false,
+                )?;
+                let f_center = eng.create_format(
+                    family,
+                    size,
+                    DWRITE_FONT_WEIGHT(weight),
+                    false,
+                    TextAlign::Center,
+                    false,
+                )?;
                 matrix.push([f_left, f_ellip, f_center]);
             }
             matrix.try_into().ok()
@@ -1000,7 +877,7 @@ impl FontSet {
         let gdi_fallback = if dwrite_formats.is_none() {
             Some(std::array::from_fn(|i| {
                 let (family, size, weight) = TextStyle::ALL[i].spec(s);
-                let gdi_weight = if weight == DWRITE_FONT_WEIGHT_SEMI_BOLD {
+                let gdi_weight = if weight == WEIGHT_SEMI_BOLD {
                     FW_SEMIBOLD.0 as i32
                 } else {
                     FW_NORMAL.0 as i32
@@ -1020,12 +897,12 @@ impl FontSet {
 
     /// 界面快照模式下逐段核对文字宽度，平时直接返回。
     fn audit_runs(&self, runs: &[TextRun]) {
-        if !crate::ui_snapshot::enabled() {
+        let Some(audit) = TEXT_AUDIT.get() else {
             return;
-        }
+        };
         for run in runs {
             let needed = measure_text_width(&run.text, run.style, self.scale);
-            crate::ui_snapshot::check_text_fit(&run.text, run.width, needed);
+            audit(&run.text, run.width, needed);
         }
     }
 
@@ -1280,82 +1157,6 @@ mod tests {
             SelectObject(dc, prev);
             let _ = DeleteObject(bmp);
             let _ = DeleteDC(dc);
-        }
-    }
-
-    /// 用 DirectWrite 画一行常见尺寸的小字，交给 Windows 原生 OCR 识别，
-    /// 验证放大、不透明处理和中文拼接这条链路在真实系统上能跑通。
-    /// 运行环境没有装 OCR 语言包时跳过。
-    #[test]
-    fn windows_native_ocr_reads_small_screen_text() {
-        use din_ocr::OcrEngine as _;
-        let engine = din_ocr::WindowsOcrEngine::new(din_ocr::WindowsOcrConfig::default());
-        if !engine.is_available() {
-            eprintln!("Windows OCR not available on this machine, skipping");
-            return;
-        }
-        let fonts = FontSet::new(1.0);
-        let w = 320i32;
-        let h = 40i32;
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let bgra = unsafe {
-            let dc = CreateCompatibleDC(HDC::default());
-            let mut bits = null_mut();
-            let bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
-            let prev = SelectObject(dc, bmp);
-            let slice = std::slice::from_raw_parts_mut(bits as *mut u8, (w * h * 4) as usize);
-            for px in slice.as_chunks_mut::<4>().0 {
-                *px = [255, 255, 255, 255];
-            }
-            let run = TextRun {
-                x: 6,
-                y: 6,
-                width: w - 12,
-                height: h - 12,
-                text: "Din OCR 2026 文字识别".into(),
-                style: TextStyle::UiRegular,
-                align: TextAlign::Left,
-                color: Rgba::new(0, 0, 0, 255),
-            };
-            fonts.draw_runs(dc, &[run]);
-            // 和 GDI 截图一样把 alpha 清零，检验识别前会补成不透明。
-            let mut out = slice.to_vec();
-            for px in out.as_chunks_mut::<4>().0 {
-                px[3] = 0;
-            }
-            SelectObject(dc, prev);
-            let _ = DeleteObject(bmp);
-            let _ = DeleteDC(dc);
-            out
-        };
-        let frame = din_core::CapturedFrame {
-            bounds: din_core::PhysicalRect::new(0, 0, w as u32, h as u32),
-            bgra,
-        };
-        let result = engine.recognize(&frame).expect("Windows OCR should run");
-        let text = result.full_text();
-        eprintln!("Windows OCR read: {text:?}");
-        assert!(
-            text.contains("2026"),
-            "expected digits in OCR output, got {text:?}"
-        );
-        assert!(
-            !text.contains("文 字"),
-            "CJK characters should not be space separated: {text:?}"
-        );
-        for line in &result.lines {
-            assert!(line.bounds.right() <= w + 2 && line.bounds.bottom() <= h + 2);
         }
     }
 

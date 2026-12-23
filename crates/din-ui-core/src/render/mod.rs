@@ -3,7 +3,7 @@
 //! 职责划分：
 //! - `mod.rs`：维护显示器原图/压暗底图缓存（[`MonitorCache`]）与跨帧 8 图层增量脏区引擎
 //!   （[`render_monitor_incremental`]），通过不动点脏区传播与局部矩形合并，将 4K 拖拽单帧耗时降至亚毫秒级；
-//! - [`surface`]：32 位 BGRA 软件像素画布与抗锯齿 SDF 基础绘图原语；
+//! - [`crate::surface`]：32 位 BGRA 软件像素画布与抗锯齿 SDF 基础绘图原语；
 //! - [`toolbar`]：主工具栏、下拉切换菜单、二级样式条、滑块弹层及活动图形/折线控点；
 //! - [`color_picker`]：PixPin 风格标注调色板浮窗（SV 方格、色相/透明度滑轨、吸管与格式输入）；
 //! - [`overlays`]：选区边框/手柄/尺寸胶囊、自动避让快捷键提示卡、像素放大镜与屏幕像素标尺。
@@ -11,16 +11,14 @@
 mod backdrop;
 mod color_picker;
 mod overlays;
-mod surface;
 mod toolbar;
 
-pub(crate) use crate::icons::draw_toolbar_icon;
-pub(crate) use overlays::{
-    compute_region_pill_local_rect, compute_shortcut_guide_layout, draw_shortcut_guide_with_layout,
-    magnifier_panel_rect,
+pub use crate::icons::draw_toolbar_icon;
+pub use crate::surface::Surface;
+pub use overlays::{
+    compute_shortcut_guide_layout, draw_shortcut_guide_with_layout, magnifier_panel_rect,
 };
-pub(crate) use surface::Surface;
-pub(crate) use toolbar::{
+pub use toolbar::{
     draw_style_bar_only, draw_style_popup, draw_toolbar_bar_only, draw_toolbar_menu_only,
 };
 
@@ -1003,7 +1001,7 @@ fn open_veil_under_panel(
     radius: f32,
     curr_highlight: Option<PhysicalRect>,
 ) {
-    if !crate::material_host::active_config().is_dark() {
+    if !crate::appearance::active_config().is_dark() {
         unmask_local_rounded_rect(surface, local_rect, radius, curr_highlight);
     }
 }
@@ -1048,7 +1046,7 @@ fn unmask_local_rounded_rect(
                 continue;
             }
             let dx = (x as f32 + 0.5 - cx).abs();
-            let d = surface::sd_rounded_box(dx - hx, dy - hy, r) + UNMASK_INSET_PX;
+            let d = crate::surface::sd_rounded_box(dx - hx, dy - hy, r) + UNMASK_INSET_PX;
             if d >= 0.5 {
                 continue;
             }
@@ -1132,7 +1130,7 @@ fn unmask_style_bar_footprints(
 
 #[inline]
 fn shadow_bounds(r: PhysicalRect, offset_y: i32) -> PhysicalRect {
-    let reach = surface::shadow_reach(offset_y);
+    let reach = crate::surface::shadow_reach(offset_y);
     let left = r.x - reach;
     let top = r.y - reach / 2 - 1;
     let right = r.right() + reach;
@@ -1768,7 +1766,7 @@ mod tests {
         let badge_rect = {
             let sel = session.selection.unwrap();
             let scale = monitor.scale_factor().clamp(1.0, 3.0);
-            let local = compute_region_pill_local_rect(
+            let local = crate::session::compute_region_pill_local_rect(
                 sel,
                 monitor.bounds,
                 scale,
@@ -1862,7 +1860,7 @@ mod tests {
             for x in 0..w {
                 let dx = (x as f32 + 0.5 - 40.0).abs() - (30.0 - radius);
                 let dy = (y as f32 + 0.5 - 30.0).abs() - (20.0 - radius);
-                if surface::sd_rounded_box(dx, dy, radius) > -0.5 {
+                if crate::surface::sd_rounded_box(dx, dy, radius) > -0.5 {
                     assert_eq!(veiled[(y * w + x) * 4], 100, "({x},{y}) 露出了原图");
                 }
             }

@@ -145,15 +145,16 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 
 ### 1. Workspace 分层边界
 
-7 个 crate 保持清晰的单向依赖，不跨层耦合：
+8 个 crate 保持清晰的单向依赖，不跨层耦合：
 
 - `crates/din-core`：纯几何、物理像素、色彩/HDR 色调映射与图像编解码；**禁止引入任何 Win32 依赖**。
+- `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、图标与主题；除文字与标注的 Direct2D 实现外**禁止调用系统接口**，CI 会在 Linux 上编译检查。
 - `crates/din-platform`：Windows HAL（DPI、多屏、热键、托盘、剪贴板、单实例、内存修剪）。
 - `crates/din-capture`：DXGI / GDI 抓屏与 DWM / UIA 智能吸附。
 - `crates/din-ocr`：多引擎 OCR（本地 MMMojo / Windows 原生 / PP-OCR / AI 三协议）与翻译。
 - `crates/din-stitch`：双向滚动长截图拼接算法。
 - `crates/din-recorder`：原生 Media Foundation MP4 与零依赖 GIF89a 编码。
-- `crates/din-app`：主事件循环、UI 渲染、标注画布、配置持久化与在线更新。
+- `crates/din-app`：主事件循环、各窗口的 Win32 宿主、配置持久化与在线更新。
 
 ### 2. 轻量单文件约束
 
@@ -163,7 +164,7 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 ### 3. 代码风格、模块化与 Windows 安全规范
 
 - 严格遵守根目录 [`rustfmt.toml`](rustfmt.toml)（Edition 2021、`max_width = 100`、4 空格、LF）。
-- 避免单个文件职责无限膨胀，优先按关注点拆分模块（参考 `settings_ui/`、`session/`、`canvas/`、`record_ui/`、`render/`），将纯逻辑从 Win32 调用中剥离以利于单元测试。
+- 避免单个文件职责无限膨胀，优先按关注点拆分模块（参考 `din-app` 的 `settings_ui/`、`record_ui/` 与 `din-ui-core` 的 `session/`、`canvas/`、`render/`），将纯逻辑从 Win32 调用中剥离以利于单元测试。
 - 模块顶层使用 `//!`、公开接口与关键算法使用 `///` 编写简洁中文注释；行内注释重点解释“为什么这样做”。
 - 所有 Win32 `unsafe` 代码块保持最小作用域，系统句柄/GDI/D2D/WinHTTP 资源必须通过 RAII `Drop` 类型管理。
 - 持有 `thread_local! RefCell` 借用期间**禁止调用可能触发嵌套消息循环的 Win32 API**（如模态弹窗、文件对话框）。

@@ -1,5 +1,15 @@
+//! 主题色板、字号与工具栏、面板的尺寸规范。
+
+use std::sync::OnceLock;
+
 use din_core::Rgba;
-use din_platform::is_system_dark_mode;
+
+static SYSTEM_DARK_QUERY: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// 注册查询系统深浅色的函数，程序启动时调用一次。没有注册时按浅色处理。
+pub fn set_system_dark_query(query: fn() -> bool) {
+    let _ = SYSTEM_DARK_QUERY.set(query);
+}
 
 /// 界面深浅外观模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +41,7 @@ impl ThemeMode {
         match self {
             Self::Light => false,
             Self::Dark => true,
-            Self::System => is_system_dark_mode(),
+            Self::System => SYSTEM_DARK_QUERY.get().is_some_and(|query| query()),
         }
     }
 }
@@ -145,7 +155,7 @@ pub struct UiPalette {
 }
 
 #[inline]
-pub(crate) fn scale_alpha(min_a: u8, max_a: u8, opacity_pct: u32) -> u8 {
+pub fn scale_alpha(min_a: u8, max_a: u8, opacity_pct: u32) -> u8 {
     let clamped = opacity_pct.clamp(15, 95);
     let t = (clamped - 15) as f32 / 80.0;
     (min_a as f32 + (max_a - min_a) as f32 * t)
@@ -447,7 +457,7 @@ pub const OVERLAY_DARK: OverlayPalette = OverlayPalette {
 
 static OVERLAY_IS_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// 切换截图浮层的深浅色板（随材质配置一起同步，见 `material_host::set_active_config`）。
+/// 切换截图浮层的深浅色板（随材质配置一起同步，见 `appearance::set_active_config`）。
 #[cfg_attr(test, allow(dead_code))]
 pub fn set_overlay_dark(dark: bool) {
     OVERLAY_IS_DARK.store(dark, std::sync::atomic::Ordering::Relaxed);

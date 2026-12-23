@@ -12,8 +12,6 @@ macro_rules! trw {
 }
 
 mod admin_autostart;
-mod canvas;
-mod color_picker;
 mod config;
 mod countdown;
 mod first_frame;
@@ -21,31 +19,31 @@ mod floating_ui;
 mod glass_host;
 mod history;
 mod history_ui;
-mod icons;
 mod image_editor;
 mod logging;
 mod material_host;
 mod memory;
+#[cfg(test)]
+mod native_ocr_test;
 mod overlay;
 mod overlay_panels;
 mod pin;
 mod record_result;
 mod record_ui;
-mod render;
 mod screen_draw;
-mod session;
 mod settings_ui;
 mod sha256;
-mod size_editor;
 mod snapshot_script;
 mod stitch_ui;
-mod text;
-mod theme;
 mod toast;
 mod translate_ui;
 mod tray_menu;
 mod ui_snapshot;
 mod updater;
+
+use din_ui_core::{
+    appearance, canvas, color_picker, icons, render, session, size_editor, text, theme,
+};
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -310,9 +308,7 @@ impl AppController {
         );
         self.config = next;
         if material_changed {
-            material_host::set_active_config(material_host::MaterialConfig::from_app_config(
-                &self.config,
-            ));
+            material_host::set_active_config(self.config.material_config());
             refresh_all_materials();
         }
         if language_changed {
@@ -677,6 +673,12 @@ impl AppController {
 }
 
 fn main() {
+    // 界面核心不直接访问系统，需要的查询在这里接上；必须早于读取主题和绘制文字。
+    theme::set_system_dark_query(din_platform::is_system_dark_mode);
+    if ui_snapshot::enabled() {
+        text::set_text_audit(ui_snapshot::check_text_fit);
+    }
+
     logging::init_logging();
     enable_per_monitor_v2();
 
@@ -744,7 +746,7 @@ fn main() {
     // 主线程的线程局部变量要到进程关闭阶段才析构，此时再释放材质会话或 Direct2D 工厂
     // 会让进程崩溃（0xc0000005 / 0x87a），所以必须在这里提前释放。
     din_platform::detach_thread_sessions();
-    text::release_dwrite_cache();
+    din_ui_core::release_caches();
     drop(instance);
     din_platform::exit_now();
 }
@@ -806,7 +808,7 @@ fn run_app() -> Result<(), PlatformError> {
     let mut config = AppConfig::load();
     config.apply_language();
     refresh_shell_icon_cache_once();
-    material_host::set_active_config(material_host::MaterialConfig::from_app_config(&config));
+    material_host::set_active_config(config.material_config());
     pin::apply_pin_preferences(
         &config.pin_card_style,
         &config.pin_glow_color,
@@ -1012,7 +1014,7 @@ unsafe extern "system" fn controller_wnd_proc(
             let next = controller
                 .try_borrow()
                 .ok()
-                .map(|c| material_host::MaterialConfig::from_app_config(&c.config));
+                .map(|c| c.config.material_config());
             if let Some(next) = next.filter(|n| *n != material_host::active_config()) {
                 material_host::set_active_config(next);
                 refresh_all_materials();

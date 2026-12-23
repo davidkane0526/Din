@@ -29,7 +29,9 @@ use crate::theme::{
     TOOLBAR_BORDER, TOOLBAR_HOVER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED, WHITE,
 };
 
-use super::state::{EditorTool, ImageEditorDoc, StripAxisMode, StripOrientation};
+use din_ui_core::image_editor::state::{
+    EditorTool, ImageEditorDoc, StripAxisMode, StripOrientation,
+};
 
 /// 编辑器各部位配色，随深浅主题切换；每次渲染前由 [`refresh_editor_theme`] 更新。
 #[derive(Clone, Copy)]
@@ -1700,7 +1702,7 @@ fn draw_strip_cut_overlay(
     sw: f32,
     sh: f32,
     zoom: f32,
-    sel: super::state::StripSelection,
+    sel: din_ui_core::image_editor::state::StripSelection,
     scale: f32,
 ) {
     let (a, b) = sel.normalized();
@@ -2493,7 +2495,7 @@ mod tests {
 
         // 额外验证：开启条带裁切（含悬浮样式条与移动中的「裁剪」胶囊）后增量重绘仍与全量重绘逐字节一致
         doc.select_tool(Some(EditorTool::StripCut));
-        doc.strip = Some(super::super::state::StripSelection {
+        doc.strip = Some(din_ui_core::image_editor::state::StripSelection {
             orientation: StripOrientation::Horizontal,
             start: 100,
             end: 260,
@@ -2512,7 +2514,7 @@ mod tests {
                 &mut texts,
             );
         }
-        doc.strip = Some(super::super::state::StripSelection {
+        doc.strip = Some(din_ui_core::image_editor::state::StripSelection {
             orientation: StripOrientation::Horizontal,
             start: 600,
             end: 1120,

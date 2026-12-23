@@ -5,8 +5,8 @@ use std::io::Cursor;
 use din_core::{PhysicalRect, Rgba};
 
 use crate::canvas::ToolKind;
-use crate::render::Surface;
 use crate::session::ToolbarAction;
+use crate::surface::Surface;
 
 /// 所有工具栏图标共享的标准 24×24 坐标系下的主描边宽度。
 const SW: f32 = 1.80;
@@ -15,13 +15,13 @@ const SW_DETAIL: f32 = 1.62;
 
 /// 工具栏图标尺寸换算：将 `ToolbarTheme::icon_scale` 映射到 24×24 图标盒物理像素边长（与屏幕绘图工具坞保持完全一致）。
 #[inline]
-pub(crate) fn toolbar_icon_box_px(icon_scale: f32) -> f32 {
+pub fn toolbar_icon_box_px(icon_scale: f32) -> f32 {
     18.0 * icon_scale
 }
 
 /// 二级样式条与设置侧边栏图标尺寸换算（与屏幕绘图工具坞保持统一视觉粗细）。
 #[inline]
-pub(crate) fn ui_icon_box_px(scale: f32) -> f32 {
+pub fn ui_icon_box_px(scale: f32) -> f32 {
     18.0 * scale
 }
 
@@ -252,7 +252,7 @@ fn sd_viewfinder_corners(p: Vec2, half: f32, arm: f32, r: f32) -> f32 {
 // 主工具栏图标（15 个统一视觉规范图标）
 // ============================================================================
 
-pub(crate) fn draw_toolbar_icon(
+pub fn draw_toolbar_icon(
     surface: &mut Surface<'_>,
     action: ToolbarAction,
     cx: f32,
@@ -264,7 +264,7 @@ pub(crate) fn draw_toolbar_icon(
     draw_toolbar_icon_sized(surface, action, cx, cy, box_px, color);
 }
 
-pub(crate) fn draw_toolbar_icon_sized(
+pub fn draw_toolbar_icon_sized(
     surface: &mut Surface<'_>,
     action: ToolbarAction,
     cx: f32,
@@ -541,13 +541,7 @@ pub(crate) fn draw_toolbar_icon_sized(
 // ============================================================================
 
 /// 二级样式条：圆角矩形图标。
-pub(crate) fn draw_shape_rect_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_shape_rect_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     draw_toolbar_icon_sized(
         surface,
         ToolbarAction::Tool(ToolKind::Shape),
@@ -559,7 +553,7 @@ pub(crate) fn draw_shape_rect_icon(
 }
 
 /// 二级样式条：圆形/椭圆图标。
-pub(crate) fn draw_shape_ellipse_icon(
+pub fn draw_shape_ellipse_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -574,7 +568,7 @@ pub(crate) fn draw_shape_ellipse_icon(
 }
 
 /// 二级样式条：圆角调整图标（右上精确圆弧 + 三边均匀精致圆点）。
-pub(crate) fn draw_corner_radius_icon(
+pub fn draw_corner_radius_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -625,13 +619,7 @@ pub(crate) fn draw_corner_radius_icon(
 }
 
 /// 二级样式条：粗细 / 大小图标（3 条由细到粗的圆头横杠）。
-pub(crate) fn draw_thickness_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_thickness_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = ui_icon_box_px(scale);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         let d1 = sd_segment(p, Vec2::new(4.2, 6.2), Vec2::new(19.8, 6.2)) - 0.75;
@@ -642,13 +630,7 @@ pub(crate) fn draw_thickness_icon(
 }
 
 /// 二级样式条：加粗 `B` 矢量图标（与斜体、描边保持完全统一尺寸与基线）。
-pub(crate) fn draw_text_bold_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_text_bold_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = ui_icon_box_px(scale);
     let hs = stroke_half(box_px, 2.2);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -663,13 +645,7 @@ pub(crate) fn draw_text_bold_icon(
 }
 
 /// 二级样式条：斜体 `I` 矢量图标。
-pub(crate) fn draw_text_italic_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_text_italic_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = ui_icon_box_px(scale);
     let hs = stroke_half(box_px, SW);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -681,7 +657,7 @@ pub(crate) fn draw_text_italic_icon(
 }
 
 /// 二级样式条：文字描边图标（精致圆角外轮廓框 + 居中锐利几何字母 `A`，与 `B`、`I` 风格统一清晰）。
-pub(crate) fn draw_text_outline_icon(
+pub fn draw_text_outline_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -714,13 +690,7 @@ pub(crate) fn draw_text_outline_icon(
 }
 
 /// 二级样式条：透明度图标（半实半空圆形，直观表示不透明度）。
-pub(crate) fn draw_opacity_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_opacity_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = ui_icon_box_px(scale);
     let hs = stroke_half(box_px, 1.65);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -732,13 +702,7 @@ pub(crate) fn draw_opacity_icon(
 }
 
 /// 二级样式条：水印平铺间距图标（四角小方格网格）。
-pub(crate) fn draw_spacing_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_spacing_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = ui_icon_box_px(scale);
     let hs = stroke_half(box_px, 1.55);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -753,13 +717,7 @@ pub(crate) fn draw_spacing_icon(
 }
 
 /// 二级样式条：矩形框选模式图标（四角圆角取景框 + 居中虚线短边）。
-pub(crate) fn draw_mode_rect_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_mode_rect_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = ui_icon_box_px(scale);
     let hs = stroke_half(box_px, SW);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -774,13 +732,7 @@ pub(crate) fn draw_mode_rect_icon(
 }
 
 /// 二级样式条：自由笔刷涂抹模式图标（柔和流畅的 S 形贝塞尔笔迹）。
-pub(crate) fn draw_mode_brush_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_mode_brush_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = ui_icon_box_px(scale);
     let hs = stroke_half(box_px, SW * 1.05);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -801,13 +753,7 @@ pub(crate) fn draw_mode_brush_icon(
 }
 
 /// 统一勾选图标（复选框内使用）。
-pub(crate) fn draw_checkmark_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_checkmark_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, 2.3);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         let d1 = sd_segment(p, Vec2::new(5.5, 12.4), Vec2::new(10.0, 16.8));
@@ -817,7 +763,7 @@ pub(crate) fn draw_checkmark_icon(
 }
 
 /// 统一下拉/收起小箭头（消除顶点叠色黑块）。
-pub(crate) fn draw_chevron_icon(
+pub fn draw_chevron_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -836,7 +782,7 @@ pub(crate) fn draw_chevron_icon(
 }
 
 /// 长截图工具栏：纵向双箭头尺寸指示图标。
-pub(crate) fn draw_vertical_resize_icon(
+pub fn draw_vertical_resize_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -856,7 +802,7 @@ pub(crate) fn draw_vertical_resize_icon(
 }
 
 /// 长截图工具栏：横向双箭头尺寸指示图标。
-pub(crate) fn draw_horizontal_resize_icon(
+pub fn draw_horizontal_resize_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -876,7 +822,7 @@ pub(crate) fn draw_horizontal_resize_icon(
 }
 
 /// 长截图工具栏：自动滚动胶囊/鼠标图标（支持纵向向下 / 横向向右，`anim_phase` 为 `Some` 时呈现双波浪流动动画）。
-pub(crate) fn draw_autoscroll_icon(
+pub fn draw_autoscroll_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -934,7 +880,7 @@ pub(crate) fn draw_autoscroll_icon(
 }
 
 /// 录屏工具栏：扬声器声音图标（开启态为真正平滑同心圆弧声波，静音态为清晰 ×）。
-pub(crate) fn draw_audio_icon(
+pub fn draw_audio_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -968,13 +914,7 @@ pub(crate) fn draw_audio_icon(
 }
 
 /// 录屏工具栏 & 设置快捷键导航共用的精致键盘图标。
-pub(crate) fn draw_keyboard_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_keyboard_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW);
     let hs_d = stroke_half(box_px, SW_DETAIL);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -989,7 +929,7 @@ pub(crate) fn draw_keyboard_icon(
 }
 
 /// 录屏工具栏：开始 / 停止录制图标（与同排圆角框图标同视觉尺寸）。
-pub(crate) fn draw_record_toggle_icon(
+pub fn draw_record_toggle_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -1012,7 +952,7 @@ pub(crate) fn draw_record_toggle_icon(
 }
 
 /// 录屏工具栏：暂停 / 继续录制图标（圆角方框 + 双竖杠 / 实心圆角播放三角）。
-pub(crate) fn draw_pause_toggle_icon(
+pub fn draw_pause_toggle_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -1045,7 +985,7 @@ pub(crate) fn draw_pause_toggle_icon(
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SettingsIconKind {
+pub enum SettingsIconKind {
     System,
     Capture,
     Annotation,
@@ -1056,7 +996,7 @@ pub(crate) enum SettingsIconKind {
     About,
 }
 
-pub(crate) fn draw_settings_icon(
+pub fn draw_settings_icon(
     surface: &mut Surface<'_>,
     kind: SettingsIconKind,
     cx: f32,
@@ -1137,13 +1077,7 @@ pub(crate) fn draw_settings_icon(
 }
 
 /// 设置中心：本地目录路径预览左侧文件夹图标。
-pub(crate) fn draw_folder_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    scale: f32,
-    color: Rgba,
-) {
+pub fn draw_folder_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = 16.5 * scale;
     let hs = stroke_half(box_px, SW_DETAIL);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -1163,7 +1097,7 @@ pub(crate) fn draw_folder_icon(
 }
 
 /// 设置中心：本地文件路径预览左侧文档图标。
-pub(crate) fn draw_file_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
+pub fn draw_file_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale: f32, color: Rgba) {
     let box_px = 16.5 * scale;
     let hs = stroke_half(box_px, SW_DETAIL);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -1183,7 +1117,7 @@ pub(crate) fn draw_file_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, scale:
 }
 
 /// 设置中心：密码 / API Key 明文显示与隐藏切换小眼睛图标（与全局 24×24 SDF 视觉语言统一）。
-pub(crate) fn draw_eye_icon(
+pub fn draw_eye_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -1214,7 +1148,7 @@ pub(crate) fn draw_eye_icon(
 }
 
 /// 长截图工具栏：专用「编辑图片」图标（圆角相框山景 + 右上角 45° 编辑笔，直观区分纯画笔标注）。
-pub(crate) fn draw_image_edit_icon(
+pub fn draw_image_edit_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -1252,13 +1186,7 @@ pub(crate) fn draw_image_edit_icon(
 }
 
 /// 图像编辑器：条带裁切图标（左右保留画幅 + 中央虚线裁切条带，直观对应抽条删减语义）。
-pub(crate) fn draw_strip_cut_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_strip_cut_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW);
     let hs_d = stroke_half(box_px, SW_DETAIL);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
@@ -1275,13 +1203,7 @@ pub(crate) fn draw_strip_cut_icon(
 }
 
 /// 图像编辑器：框选裁剪图标（标准双 L 交叉裁剪框）。
-pub(crate) fn draw_crop_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_crop_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         // 左竖 + 底横
@@ -1297,13 +1219,7 @@ pub(crate) fn draw_crop_icon(
 }
 
 /// 图像编辑器：重做图标（与撤销图标严格镜像对称）。
-pub(crate) fn draw_redo_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_redo_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         let tip = Vec2::new(19.2, 9.2);
@@ -1317,13 +1233,7 @@ pub(crate) fn draw_redo_icon(
 }
 
 /// 图像编辑器标题栏：最小化水平横杠图标。
-pub(crate) fn draw_minimize_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_minimize_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         sd_segment(p, Vec2::new(5.0, 12.0), Vec2::new(19.0, 12.0)) - hs
@@ -1500,7 +1410,7 @@ const DIN_MARK_BRUSH: [(f32, f32); 107] = [
 ];
 
 /// Din 图标底色（SVG 原色 #0B1730）。
-pub(crate) const DIN_MARK_NAVY: Rgba = Rgba::new(0x0B, 0x17, 0x30, 0xFF);
+pub const DIN_MARK_NAVY: Rgba = Rgba::new(0x0B, 0x17, 0x30, 0xFF);
 
 fn polygon_signed_distance(pts: &[(f32, f32)], x: f32, y: f32) -> f32 {
     let n = pts.len();
@@ -1564,7 +1474,7 @@ fn rasterize_din_mark(size: u32) -> Vec<u8> {
 }
 
 /// 在正方形 `rect` 内绘制 Din 图标，`base` 为 D 形底色，`pin` 为图钉笔颜色。
-pub(crate) fn draw_din_mark(surface: &mut Surface<'_>, rect: PhysicalRect, base: Rgba, pin: Rgba) {
+pub fn draw_din_mark(surface: &mut Surface<'_>, rect: PhysicalRect, base: Rgba, pin: Rgba) {
     let size = rect.width.min(rect.height);
     if size == 0 {
         return;
@@ -1607,7 +1517,7 @@ pub(crate) fn draw_din_mark(surface: &mut Surface<'_>, rect: PhysicalRect, base:
 
 /// 在指定矩形内绘制内嵌的 Din 应用图标（`assets/icon.png`），
 /// 内部按目标尺寸缓存预乘 Alpha 盒滤波下采样结果，避免高频重绘时重复解码与全量缩放。
-pub(crate) fn draw_app_icon(surface: &mut Surface<'_>, rect: PhysicalRect) {
+pub fn draw_app_icon(surface: &mut Surface<'_>, rect: PhysicalRect) {
     let dw = rect.width as i32;
     let dh = rect.height as i32;
     if dw <= 0 || dh <= 0 {
@@ -1720,7 +1630,7 @@ fn decode_and_scale_app_icon(target_w: u32, target_h: u32) -> Option<Vec<u8>> {
 }
 
 /// 二维码识别图标（三个标准定位框 + 右下数据模块，单次 SDF 抗锯齿光栅化）。
-pub(crate) fn draw_qr_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
+pub fn draw_qr_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW_DETAIL);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         let mut d = f32::INFINITY;
@@ -1738,7 +1648,7 @@ pub(crate) fn draw_qr_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: 
 }
 
 /// 外部链接跳转图标（左下圆角框 + 右上角斜向箭头，供二维码菜单「打开链接」使用）。
-pub(crate) fn draw_external_link_icon(
+pub fn draw_external_link_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -1766,7 +1676,7 @@ pub(crate) fn draw_external_link_icon(
 }
 
 /// 实心抗锯齿三角形（供二级样式条实心箭头/锥形箭头预览使用）。
-pub(crate) fn fill_triangle_aa(
+pub fn fill_triangle_aa(
     surface: &mut Surface<'_>,
     a: (f32, f32),
     b: (f32, f32),
@@ -1800,7 +1710,7 @@ pub(crate) fn fill_triangle_aa(
 }
 
 /// 鼠标指针（用于屏幕画笔「鼠标穿透」切换）。
-pub(crate) fn draw_cursor_pointer_icon(
+pub fn draw_cursor_pointer_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -1823,7 +1733,7 @@ pub(crate) fn draw_cursor_pointer_icon(
 }
 
 /// 荧光笔（斜切宽笔头 + 底部高亮横线）。
-pub(crate) fn draw_highlighter_icon(
+pub fn draw_highlighter_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,
@@ -1841,13 +1751,7 @@ pub(crate) fn draw_highlighter_icon(
 }
 
 /// 激光渐隐笔（发光核心点 + 四向射线）。
-pub(crate) fn draw_laser_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_laser_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW_DETAIL);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         let dot = sd_circle(p, Vec2::new(12.0, 12.0), 2.5);
@@ -1861,13 +1765,7 @@ pub(crate) fn draw_laser_icon(
 }
 
 /// 白板 / 黑板切换图标（展示画板框 + 支架）。
-pub(crate) fn draw_board_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_board_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         let frame = sd_rounded_box(p, Vec2::new(12.0, 10.2), 7.4, 5.2, 1.4).abs() - hs;
@@ -1879,13 +1777,7 @@ pub(crate) fn draw_board_icon(
 }
 
 /// 聚光灯图标（中心高亮圆 + 外圈聚焦环）。
-pub(crate) fn draw_spotlight_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_spotlight_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW_DETAIL);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         let outer = sd_circle(p, Vec2::new(12.0, 12.0), 7.6).abs() - hs;
@@ -1895,13 +1787,7 @@ pub(crate) fn draw_spotlight_icon(
 }
 
 /// 清空画布垃圾桶图标。
-pub(crate) fn draw_trash_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_trash_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW_DETAIL);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         let lid = sd_segment(p, Vec2::new(5.2, 7.2), Vec2::new(18.8, 7.2)) - hs;
@@ -1914,13 +1800,7 @@ pub(crate) fn draw_trash_icon(
 }
 
 /// 直线图标（45° 斜线，供屏幕画笔默认图形使用）。
-pub(crate) fn draw_line_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_line_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW);
     rasterize_sdf(surface, cx, cy, box_px, color, |p| {
         sd_segment(p, Vec2::new(5.5, 18.5), Vec2::new(18.5, 5.5)) - hs
@@ -1928,13 +1808,7 @@ pub(crate) fn draw_line_icon(
 }
 
 /// 椭圆图标（扁平横向椭圆，与正圆形图标明确区分）。
-pub(crate) fn draw_oval_icon(
-    surface: &mut Surface<'_>,
-    cx: f32,
-    cy: f32,
-    box_px: f32,
-    color: Rgba,
-) {
+pub fn draw_oval_icon(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, color: Rgba) {
     let hs = stroke_half(box_px, SW);
     let rx = 8.8f32;
     let ry = 5.8f32;
@@ -1950,7 +1824,7 @@ pub(crate) fn draw_oval_icon(
 }
 
 /// 横向 / 竖向工具栏布局切换图标。
-pub(crate) fn draw_layout_orientation_icon(
+pub fn draw_layout_orientation_icon(
     surface: &mut Surface<'_>,
     cx: f32,
     cy: f32,

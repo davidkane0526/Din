@@ -12,15 +12,16 @@ description: >-
 
 ## 1. Workspace 分层与依赖红线
 
-严格维护 7 个 crate 的单向依赖边界，不跨层耦合：
+严格维护 8 个 crate 的单向依赖边界，不跨层耦合：
 
 - `crates/din-core`：纯几何、颜色、像素缓冲与基础类型；**禁止引入 Win32 依赖**。
-- `crates/din-platform`：Win32 系统集成（托盘、全局热键、剪贴板、单实例锁、内存修剪）。
+- `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、图标与主题；**除 `text/directwrite.rs` 与 `canvas/d2d.rs` 外禁止调用系统接口**，也不得依赖 `din-platform` / `din-ocr`。CI 会在 Linux 上编译检查。
+- `crates/din-platform`：Win32 系统集成（托盘、全局热键、剪贴板、单实例锁、注册表设置、内存修剪）。
 - `crates/din-capture`：DXGI / GDI 截屏与 DWM / UIA 窗口探测。
 - `crates/din-ocr`：多引擎 OCR（本地直连 / Windows 原生 / PaddleOCR / 多协议 AI 视觉）与翻译抽象。
 - `crates/din-stitch`：长截图拼接算法。
 - `crates/din-recorder`：原生 MP4 / GIF 录屏编码。
-- `crates/din-app`：主事件循环、UI 渲染、标注画布、配置持久化与在线更新。
+- `crates/din-app`：主事件循环、各窗口的 Win32 宿主、配置持久化与在线更新。新增的状态和绘制逻辑优先放进 `din-ui-core`。
 
 ### 轻量单文件约束
 
@@ -30,7 +31,7 @@ description: >-
 ## 2. 格式、模块化与注释规范
 
 - 严格遵守根目录 `rustfmt.toml`（Edition 2021、`max_width = 100`、4 空格缩进、Unix LF、自动重排 imports 与 modules）。
-- **模块化拆分**：单文件职责膨胀时按关注点拆分为子目录（参考 `settings_ui/`、`session/`、`canvas/`、`record_ui/`、`render/`），将只读渲染视图与 Win32 消息/可变状态解耦。
+- **模块化拆分**：单文件职责膨胀时按关注点拆分为子目录（参考 `din-app` 的 `settings_ui/`、`record_ui/` 与 `din-ui-core` 的 `session/`、`canvas/`、`render/`），将只读渲染视图与 Win32 消息/可变状态解耦。
 - **中文注释**：
   - 模块顶层使用 `//!` 说明职责定位，公开函数/结构体及非显而易见的内部算法使用 `///` 编写简洁中文文档注释。
   - 行内注释重点解释 **“为什么这样做”**（如 Win32 坑点、防重入、并发/生命周期顺序、性能权衡），不写复述语法的废话注释。

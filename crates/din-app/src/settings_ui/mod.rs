@@ -58,7 +58,7 @@ use crate::floating_ui::{
     track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
 };
 use crate::icons::{draw_settings_icon, SettingsIconKind};
-use crate::material_host::{active_palette, set_active_config, MaterialConfig, WindowMaterial};
+use crate::material_host::{active_palette, set_active_config, WindowMaterial};
 use crate::render::Surface;
 use crate::text::FontSet;
 use crate::theme::PanelTheme;
@@ -867,7 +867,7 @@ fn create_edit_bg_brush(translucent: bool) -> HBRUSH {
 }
 
 fn sync_settings_material(st: &mut SettingsState) {
-    set_active_config(MaterialConfig::from_app_config(&st.config));
+    set_active_config(st.config.material_config());
     st.material.refresh();
     let new_brush = create_edit_bg_brush(st.material.is_translucent());
     let old = std::mem::replace(&mut st.edit_bg_brush, new_brush);

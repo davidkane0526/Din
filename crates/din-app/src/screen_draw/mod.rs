@@ -1,9 +1,5 @@
 //! Epic Pen 风格桌面悬浮画笔图标与竖向展开工具坞宿主模块。
 
-mod render;
-mod state;
-mod toolbar;
-
 use std::cell::{Cell, RefCell};
 use std::mem::size_of;
 use std::ptr::null_mut;
@@ -48,9 +44,11 @@ use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::{FontSet, TextRun};
 use crate::tray_menu::{PopupEntry, PopupIcon};
 
-use self::render::{composite_dynamic_frame, render_static_layer};
-use self::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState};
-use self::toolbar::{render_toolbar_themed, ScreenDrawBarLayout, ToolbarBtn};
+use din_ui_core::screen_draw::render::{composite_dynamic_frame, render_static_layer};
+use din_ui_core::screen_draw::state::{
+    BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState,
+};
+use din_ui_core::screen_draw::toolbar::{render_toolbar_themed, ScreenDrawBarLayout, ToolbarBtn};
 
 pub const WM_DOCK_LAYOUT_CHANGED: u32 = WM_USER + 143;
 
@@ -255,8 +253,12 @@ impl ScreenDrawSession {
         let Some(rect) = self.bar_layout.rect_of(btn) else {
             return;
         };
-        let (label, keys) =
-            toolbar::toolbar_tooltip_spec(btn, &self.state, self.expanded, self.orientation);
+        let (label, keys) = din_ui_core::screen_draw::toolbar::toolbar_tooltip_spec(
+            btn,
+            &self.state,
+            self.expanded,
+            self.orientation,
+        );
         if !self.expanded || self.orientation == DockOrientation::Vertical {
             self.tooltip
                 .show_beside_button(self.toolbar_hwnd, rect, label, keys);

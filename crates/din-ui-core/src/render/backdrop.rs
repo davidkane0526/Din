@@ -9,13 +9,13 @@
 use din_core::MaterialKind;
 use din_core::{PhysicalRect, Rgba};
 
-use super::surface::{sd_rounded_box, Surface, UnmaskedBackdrop};
-use crate::material_host::{active_config, MaterialConfig};
+use crate::appearance::{active_config, MaterialConfig};
+use crate::surface::{sd_rounded_box, Surface, UnmaskedBackdrop};
 use crate::theme::scale_alpha;
 
 /// 浮层软件材质参数。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct BackdropStyle {
+pub struct BackdropStyle {
     /// 每次盒式模糊的半径（物理像素），3 次叠加后近似 σ ≈ 半径 的高斯模糊。
     pub blur_radius_px: u32,
     /// 着色蒙版的最大不透明度（会再与浮层原底色自身的 Alpha 取较小值）。
@@ -35,11 +35,11 @@ pub(crate) struct BackdropStyle {
 }
 
 /// 按全局材质配置计算浮层软件材质；`None` 表示使用原来的纯色底。
-pub(crate) fn backdrop_style(scale: f32) -> Option<BackdropStyle> {
+pub fn backdrop_style(scale: f32) -> Option<BackdropStyle> {
     style_for_config(&active_config(), scale)
 }
 
-pub(crate) fn style_for_config(cfg: &MaterialConfig, scale: f32) -> Option<BackdropStyle> {
+pub fn style_for_config(cfg: &MaterialConfig, scale: f32) -> Option<BackdropStyle> {
     if !cfg.kind.is_enabled() {
         return None;
     }
@@ -96,7 +96,7 @@ impl Surface<'_> {
     ///
     /// 必须在浮层下方内容（遮罩底图、选区、标注等）都已画好之后调用，
     /// 且先于浮层自身的图标与文字。
-    pub(crate) fn draw_material_panel(
+    pub fn draw_material_panel(
         &mut self,
         r: PhysicalRect,
         radius: f32,
@@ -107,7 +107,7 @@ impl Surface<'_> {
         if self.premultiplied {
             // 独立 DKMaterial 悬浮窗由原生 BackdropHost 负责 GPU 背景模糊与阴影，
             // 前景预乘图层仅填充与设置中心/托盘菜单同源的 toolbar_bg 蒙层色。
-            let pal = crate::material_host::active_palette(active_config().kind.is_enabled());
+            let pal = crate::appearance::active_palette(active_config().kind.is_enabled());
             self.fill_rounded_rect(r, radius, pal.toolbar_bg);
             return;
         }
@@ -308,7 +308,7 @@ fn saturate(bgr: &mut [f32; 3], amount: f32) {
 }
 
 /// 3 次水平 + 垂直盒式模糊（边缘按最近像素延伸），近似 σ ≈ `radius` 的高斯模糊。
-pub(crate) fn box_blur_3pass(buf: &mut [u8], w: usize, h: usize, radius: usize) {
+pub fn box_blur_3pass(buf: &mut [u8], w: usize, h: usize, radius: usize) {
     if w == 0 || h == 0 || radius == 0 {
         return;
     }
@@ -542,7 +542,7 @@ mod tests {
                 opacity: 35,
                 ..MaterialConfig::default()
             };
-            crate::material_host::set_active_config(cfg);
+            crate::appearance::set_active_config(cfg);
             assert!(style_for_config(&cfg, 1.0).unwrap().ignore_veil);
 
             {
