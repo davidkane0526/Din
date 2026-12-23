@@ -4,15 +4,13 @@ use std::sync::{OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::canvas::{ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode};
+use din_core::{parse_hotkey, DEFAULT_CAPTURE_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS};
 use din_core::{tr, trf, BlendPolicy, GlassStyle, Lang, MaterialKind, PhysicalRect, Rgba};
 use din_ocr::{
     AiApiProtocol, AiVisionOcrConfig, LocalOcrConfig, OcrConfig, OcrProviderKind, PpOcrConfig,
     WindowsOcrConfig,
 };
-use din_platform::{
-    local_datetime_stamp, parse_hotkey, read_custom_data_dir, write_custom_data_dir,
-    DEFAULT_CAPTURE_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS,
-};
+use din_platform::{local_datetime_stamp, read_custom_data_dir, write_custom_data_dir};
 
 pub use din_ui_core::appearance::{
     DEFAULT_EDGE_INTENSITY, DEFAULT_EDGE_LIGHT, DEFAULT_EDGE_THICKNESS,

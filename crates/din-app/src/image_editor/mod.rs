@@ -2,10 +2,10 @@
 //!
 //! 模块职责拆分：
 //! - `din_ui_core::image_editor::state`：纯文档状态机、视口缩放平移变换、条带删减/框选裁剪像素算法与跨标注撤销栈；
-//! - [render]：自定义白底标题栏、圆角点阵画布、高清晰度缩放图像 blitter、红色虚线裁切条带与底部工具栏自绘；
+//! - `din_ui_core::image_editor::render`：自定义白底标题栏、圆角点阵画布、高清晰度缩放图像 blitter、红色虚线裁切条带与底部工具栏自绘；
 //! - mod.rs：Win32 无边框可调整大小窗口生命周期、鼠键/滚轮/IME 交互及贴图/保存/复制导出。
 
-mod render;
+mod backbuffer;
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -52,9 +52,9 @@ use crate::pin;
 use crate::text::FontSet;
 use crate::toast;
 
-use self::render::{
-    render_editor_to_backbuffer, CompositeCache, EditorBackBuffer, EditorControl, EditorLayout,
-    RenderScope,
+use self::backbuffer::{EditorBackBuffer, EditorPaintTarget};
+use din_ui_core::image_editor::render::{
+    refresh_editor_theme, render_editor, CompositeCache, EditorControl, EditorLayout, RenderScope,
 };
 use din_ui_core::image_editor::state::{
     CropHandle, EditorTool, ImageEditorDoc, StripAxisMode, StripOrientation, StripSelection,
@@ -68,7 +68,7 @@ const WM_EDITOR_THEME_CHANGED: u32 = windows::Win32::UI::WindowsAndMessaging::WM
 
 /// 深浅主题变化后让所有打开的编辑窗口整窗重绘。
 pub fn refresh_theme_if_open() {
-    render::refresh_editor_theme();
+    refresh_editor_theme();
     unsafe {
         let mut after = HWND::default();
         while let Ok(hwnd) =
@@ -943,8 +943,14 @@ unsafe extern "system" fn editor_wnd_proc(
                             ..
                         } = &mut *st;
                         if let Some(bb) = backbuffer.as_mut() {
-                            render_editor_to_backbuffer(
-                                bb, fonts, layout, doc, cache, *topmost, *hovered, scope,
+                            render_editor(
+                                &mut EditorPaintTarget { buffer: bb, fonts },
+                                layout,
+                                doc,
+                                cache,
+                                *topmost,
+                                *hovered,
+                                scope,
                             );
                             st.chrome_dirty = false;
                             st.canvas_dirty = false;

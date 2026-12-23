@@ -10,9 +10,9 @@
 //! - 配置迁移（独立菜单，仅提供导出配置与导入配置）；
 //! - 关于（查看软件版本、检测更新源、自动/手动检查更新与导出诊断日志）。
 
+use din_core::MAX_EXTRA_CAPTURE_HOTKEYS;
 use din_core::{tr, trf, PhysicalRect, Tr};
 use din_ocr::create_engine;
-use din_platform::MAX_EXTRA_CAPTURE_HOTKEYS;
 
 use crate::canvas::COLOR_PALETTE;
 use crate::config::{AnnotationPrefs, AppConfig};

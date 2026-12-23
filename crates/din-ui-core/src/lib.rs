@@ -4,13 +4,16 @@
 //! 系统接口；这两处都有非 Windows 的替代，CI 会在 Linux 上编译本 crate 防止再次耦合。
 //!
 //! 模块自下而上单向依赖：`theme`、`text` → `canvas`、`surface`、`appearance` → `widgets` →
-//! `session` → `icons` → `render`。
+//! `session` → `icons` → `controls`、`popover`、`render` → 各窗口模块。
 
 pub mod appearance;
 pub mod canvas;
 pub mod color_picker;
+pub mod controls;
 pub mod icons;
 pub mod image_editor;
+pub mod paint;
+pub mod popover;
 pub mod render;
 pub mod screen_draw;
 pub mod session;

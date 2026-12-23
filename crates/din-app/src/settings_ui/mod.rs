@@ -14,13 +14,15 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 
+use din_core::{
+    format_hotkey, parse_hotkey, DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY,
+    DEFAULT_QUICK_COPY_HOTKEY, DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY,
+    MAX_EXTRA_CAPTURE_HOTKEYS,
+};
 use din_core::{tr, trf, PhysicalPoint, PhysicalRect, Rgba, Tr};
 use din_ocr::{detect_local_ocr_paths, AiVisionOcrEngine};
 use din_platform::{
-    format_hotkey, parse_hotkey, pick_file_dialog, pick_folder_dialog, save_file_dialog,
-    PlatformError, SurfaceRole, DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY,
-    DEFAULT_QUICK_COPY_HOTKEY, DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY,
-    MAX_EXTRA_CAPTURE_HOTKEYS,
+    pick_file_dialog, pick_folder_dialog, save_file_dialog, PlatformError, SurfaceRole,
 };
 use tracing::{error, info};
 use windows::core::{w, HSTRING};

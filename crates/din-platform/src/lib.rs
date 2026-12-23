@@ -27,11 +27,8 @@ pub use elevation::{
 pub use error::PlatformError;
 pub use exit::exit_now;
 pub use hotkey::{
-    format_hotkey, is_capture_hotkey_id, parse_hotkey, HotKeyRegistration, ParsedHotKey,
-    DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY, DEFAULT_QUICK_COPY_HOTKEY,
-    DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY, HOTKEY_CAPTURE_EXTRA_BASE_ID,
-    HOTKEY_CAPTURE_ID, HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID,
-    HOTKEY_TOGGLE_PINS_ID, MAX_EXTRA_CAPTURE_HOTKEYS,
+    is_capture_hotkey_id, HotKeyRegistration, HOTKEY_CAPTURE_EXTRA_BASE_ID, HOTKEY_CAPTURE_ID,
+    HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID,
 };
 pub use instance::SingleInstance;
 pub use language::system_ui_is_chinese;

@@ -5,33 +5,25 @@
 //! - 中央圆角点阵画布视口：未选中工具时直接拖拽平移与滚轮缩放；选中条带裁切/框选裁剪/矢量标注图标即进入对应编辑态；
 //! - 底部状态与工具栏：左侧显示实时缩放比例与像素尺寸，右侧集成条带裁切、框选裁剪、矢量标注、撤销/重做与贴图/保存/复制。
 
-use std::mem::size_of;
-use std::ptr::null_mut;
-
 use din_core::{tr, trf, PhysicalPoint, PhysicalRect, Rgba};
-use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, SRCCOPY,
-};
 
 use crate::canvas::{MosaicEffect, ShapeKind, StrokeMode, ToolKind};
-use crate::floating_ui::{draw_tooltip_card, fit_width, measure_tooltip};
 use crate::icons::{
     draw_app_icon, draw_crop_icon, draw_minimize_icon, draw_mode_brush_icon, draw_mode_rect_icon,
     draw_redo_icon, draw_shape_ellipse_icon, draw_shape_rect_icon, draw_strip_cut_icon,
     draw_text_bold_icon, draw_toolbar_icon_sized,
 };
-use crate::render::Surface;
+use crate::paint::PaintTarget;
 use crate::session::ToolbarAction;
-use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
+use crate::surface::Surface;
+use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{
     ACCENT, ACCENT_HOVER, CONTROL_BORDER, DANGER_BTN_HOVER, TEXT_HINT, TEXT_MUTED, TOOLBAR_ACTIVE,
     TOOLBAR_BORDER, TOOLBAR_HOVER, TOOLBAR_ICON, TOOLBAR_ICON_DISABLED, WHITE,
 };
+use crate::widgets::{draw_tooltip_card, fit_width, measure_tooltip};
 
-use din_ui_core::image_editor::state::{
-    EditorTool, ImageEditorDoc, StripAxisMode, StripOrientation,
-};
+use super::state::{EditorTool, ImageEditorDoc, StripAxisMode, StripOrientation};
 
 /// 编辑器各部位配色，随深浅主题切换；每次渲染前由 [`refresh_editor_theme`] 更新。
 #[derive(Clone, Copy)]
@@ -91,7 +83,7 @@ fn ed() -> EdTheme {
 
 /// 按当前深浅主题刷新编辑器配色。
 pub fn refresh_editor_theme() {
-    let dark = crate::material_host::active_palette(false).is_dark;
+    let dark = crate::appearance::active_palette(false).is_dark;
     ED.with(|c| c.set(if dark { ED_DARK } else { ED_LIGHT }));
 }
 
@@ -575,118 +567,6 @@ fn layout_annotation_style_bar(
     pill_rect
 }
 
-/// 持久化 GDI 双缓冲位图：仅在窗口尺寸变化时重建 `DIBSection`，
-/// 避免每次鼠标拖拽 `WM_PAINT` 都反复向内核申请/释放多兆字节位图与整窗拷贝。
-pub struct EditorBackBuffer {
-    mem_dc: HDC,
-    bitmap: HBITMAP,
-    prev: HGDIOBJ,
-    bits: *mut u8,
-    byte_len: usize,
-    width: i32,
-    height: i32,
-}
-
-impl EditorBackBuffer {
-    pub fn new(width: i32, height: i32) -> Result<Self, windows::core::Error> {
-        let width = width.max(1);
-        let height = height.max(1);
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        unsafe {
-            let mem_dc = CreateCompatibleDC(HDC::default());
-            if mem_dc.is_invalid() {
-                return Err(windows::core::Error::from_win32());
-            }
-            let mut bits = null_mut();
-            let bitmap = match CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-                Ok(bmp) => bmp,
-                Err(err) => {
-                    let _ = DeleteDC(mem_dc);
-                    return Err(err);
-                }
-            };
-            let prev = SelectObject(mem_dc, bitmap);
-            Ok(Self {
-                mem_dc,
-                bitmap,
-                prev,
-                bits: bits as *mut u8,
-                byte_len: (width as usize) * (height as usize) * 4,
-                width,
-                height,
-            })
-        }
-    }
-
-    pub fn size(&self) -> (i32, i32) {
-        (self.width, self.height)
-    }
-
-    pub fn mem_dc(&self) -> HDC {
-        self.mem_dc
-    }
-
-    pub fn pixels_mut(&mut self) -> &mut [u8] {
-        unsafe { std::slice::from_raw_parts_mut(self.bits, self.byte_len) }
-    }
-
-    /// 仅将 `dirty` 矩形区域从持久化后备缓冲贴到窗口 DC。
-    pub fn present(&self, dst_hdc: HDC, dirty: PhysicalRect) {
-        let x0 = dirty.x.clamp(0, self.width);
-        let y0 = dirty.y.clamp(0, self.height);
-        let x1 = dirty.right().clamp(x0, self.width);
-        let y1 = dirty.bottom().clamp(y0, self.height);
-        if x1 <= x0 || y1 <= y0 {
-            return;
-        }
-        unsafe {
-            let _ = BitBlt(
-                dst_hdc,
-                x0,
-                y0,
-                x1 - x0,
-                y1 - y0,
-                self.mem_dc,
-                x0,
-                y0,
-                SRCCOPY,
-            );
-            if crate::ui_snapshot::enabled() {
-                let px = std::slice::from_raw_parts(self.bits, self.byte_len);
-                crate::ui_snapshot::dump(
-                    windows::Win32::Graphics::Gdi::WindowFromDC(dst_hdc),
-                    self.width,
-                    self.height,
-                    px,
-                    false,
-                );
-            }
-        }
-    }
-}
-
-impl Drop for EditorBackBuffer {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.mem_dc, self.prev);
-            let _ = DeleteObject(self.bitmap);
-            let _ = DeleteDC(self.mem_dc);
-        }
-    }
-}
-
 /// 编辑器增量重绘范围：拖拽画布时跳过顶栏/底栏与全部矢量图标重绘，保持高帧率。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderScope {
@@ -868,11 +748,10 @@ fn rect_difference(outer: PhysicalRect, inner: PhysicalRect) -> [Option<Physical
     out
 }
 
-/// 将完整或局部图像编辑器帧光栅化到持久化双缓冲位图并叠加 DirectWrite 文本。
+/// 将完整或局部图像编辑器帧光栅化到目标缓冲并叠加文字。
 #[allow(clippy::too_many_arguments)]
-pub fn render_editor_to_backbuffer(
-    backbuffer: &mut EditorBackBuffer,
-    fonts: &FontSet,
+pub fn render_editor(
+    target: &mut dyn PaintTarget,
     layout: &EditorLayout,
     doc: &ImageEditorDoc,
     cache: &mut CompositeCache,
@@ -883,14 +762,14 @@ pub fn render_editor_to_backbuffer(
     let w = layout.width;
     let h = layout.height;
     let s = layout.scale;
-    if w <= 0 || h <= 0 || backbuffer.size() != (w, h) {
+    if w <= 0 || h <= 0 || target.size() != (w, h) {
         return;
     }
 
     refresh_editor_theme();
     let mut texts = Vec::with_capacity(16);
     {
-        let mut surface = Surface::new(w as usize, h as usize, backbuffer.pixels_mut());
+        let mut surface = Surface::new(w as usize, h as usize, target.pixels_mut());
         rasterize_editor_pixels(
             &mut surface,
             layout,
@@ -904,7 +783,7 @@ pub fn render_editor_to_backbuffer(
     }
 
     if !texts.is_empty() {
-        fonts.draw_runs(backbuffer.mem_dc(), &texts);
+        target.draw_texts(&texts);
     }
 
     if scope == RenderScope::Full {
@@ -916,7 +795,7 @@ pub fn render_editor_to_backbuffer(
         if let Some((btn_rc, label, keys)) = tooltip_target {
             let mut overlay_texts = Vec::with_capacity(4);
             {
-                let mut surface = Surface::new(w as usize, h as usize, backbuffer.pixels_mut());
+                let mut surface = Surface::new(w as usize, h as usize, target.pixels_mut());
                 let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, s);
                 let gap = (6.0 * s).round() as i32;
                 let tx = (btn_rc.x + btn_rc.width as i32 / 2 - tip_w / 2)
@@ -938,7 +817,7 @@ pub fn render_editor_to_backbuffer(
                 );
             }
             if !overlay_texts.is_empty() {
-                fonts.draw_runs(backbuffer.mem_dc(), &overlay_texts);
+                target.draw_texts(&overlay_texts);
             }
         }
     }
@@ -1702,7 +1581,7 @@ fn draw_strip_cut_overlay(
     sw: f32,
     sh: f32,
     zoom: f32,
-    sel: din_ui_core::image_editor::state::StripSelection,
+    sel: crate::image_editor::state::StripSelection,
     scale: f32,
 ) {
     let (a, b) = sel.normalized();
@@ -2495,7 +2374,7 @@ mod tests {
 
         // 额外验证：开启条带裁切（含悬浮样式条与移动中的「裁剪」胶囊）后增量重绘仍与全量重绘逐字节一致
         doc.select_tool(Some(EditorTool::StripCut));
-        doc.strip = Some(din_ui_core::image_editor::state::StripSelection {
+        doc.strip = Some(crate::image_editor::state::StripSelection {
             orientation: StripOrientation::Horizontal,
             start: 100,
             end: 260,
@@ -2514,7 +2393,7 @@ mod tests {
                 &mut texts,
             );
         }
-        doc.strip = Some(din_ui_core::image_editor::state::StripSelection {
+        doc.strip = Some(crate::image_editor::state::StripSelection {
             orientation: StripOrientation::Horizontal,
             start: 600,
             end: 1120,
