@@ -1,0 +1,44 @@
+# 临时：核对中英文界面用，合并前删除。
+name: ui-language-shots (temp)
+on:
+  push:
+    branches: [ claude/ui-language ]
+concurrency:
+  group: ui-language-shots
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  shots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - name: snapshots
+        shell: pwsh
+        run: |
+          $dir = Join-Path $PWD 'shots'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $env:DIN_UI_SNAPSHOT_DIR = $dir
+          $p = Start-Process -FilePath target/release/din.exe -PassThru
+          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; 'timed out' | Set-Content (Join-Path $dir timed-out.txt) }
+          "exit $($p.ExitCode)" | Set-Content (Join-Path $dir exit.txt)
+      - name: push to ci/ui-language-shots
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $repo = Join-Path $env:RUNNER_TEMP 'snap-repo'
+          git init -q $repo
+          Copy-Item (Join-Path $PWD 'shots/*') $repo -Recurse
+          Set-Location $repo
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -q -b ci/ui-language-shots
+          git add -A
+          git commit -qm "UI shots for $env:GITHUB_SHA"
+          git push -f -q "https://x-access-token:$($env:GH_TOKEN)@github.com/$($env:GITHUB_REPOSITORY).git" ci/ui-language-shots
