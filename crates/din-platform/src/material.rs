@@ -314,22 +314,20 @@ pub struct DkmGlassEdgeV1 {
     pub intensity: f32,
 }
 
-/// 亮度曲线（防发灰，DKMaterial 1.2+），与 `DkmGlassToneV1` 一致（20 字节）。
+/// 与 `glass_style_bridge.cpp` 的 `DinGlassStyle` 一致。
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct DkmGlassToneV1 {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    pub floor: f32,
-    pub ceiling: f32,
-    pub exponent: f32,
+struct DinGlassStyle {
+    thickness: f32,
+    accent_rgb: u32,
+    accent: f32,
+    fill: f32,
 }
 
 #[cfg(target_os = "windows")]
 extern "system" {
     fn dkm_abi_version() -> u32;
     fn dkm_query_capabilities_v1(out_caps: *mut DkmCapabilitiesV1) -> i32;
-    fn dkm_attach_v1(hwnd: usize, role: u32, kind: u32, params: *const DkmGlassParamsV1) -> i32;
     fn dkm_update_v1(hwnd: usize, params: *const DkmGlassParamsV1) -> i32;
     fn dkm_set_visible(hwnd: usize, visible: i32) -> i32;
     fn dkm_set_opacity(hwnd: usize, opacity: f32) -> i32;
@@ -346,15 +344,14 @@ extern "system" {
     fn dkm_detach(hwnd: usize);
     fn dkm_query_result_v1(hwnd: usize, out_result: *mut DkmMaterialResult) -> i32;
     fn dkm_last_error() -> i32;
-    fn dkm_set_glass_edge_v1(hwnd: usize, edge: *const DkmGlassEdgeV1) -> i32;
-    fn dkm_set_glass_tone_v1(hwnd: usize, tone: *const DkmGlassToneV1) -> i32;
     // 由 native/glass_style_bridge.cpp 导出，参数由 DKMaterial 归一化。
-    fn din_set_glass_style(
+    fn din_attach_material(
         hwnd: usize,
-        thickness: f32,
-        accent_rgb: u32,
-        accent: f32,
-        fill: f32,
+        role: u32,
+        kind: u32,
+        params: *const DkmGlassParamsV1,
+        edge: *const DkmGlassEdgeV1,
+        style: *const DinGlassStyle,
     ) -> i32;
     fn din_material_ready(hwnd: usize) -> i32;
     fn din_material_host(hwnd: usize) -> usize;
@@ -451,68 +448,10 @@ impl GlassEdge {
     }
 }
 
-/// 防发灰（亮度曲线）：只动亮度、颜色用饱和度补回。
-///
-/// 浅色主题看 `floor`：白色亚克力盖在黑色窗口上时最暗也有这么亮；深色主题看 `ceiling`：
-/// 黑色亚克力盖在白色窗口上时最亮也只到这么亮。由桌面亚克力（3）和持久亚克力（8）画，其他材质忽略。
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct GlassTone {
-    /// 浅色主题：0 = 关，最大 0.85。
-    pub floor: f32,
-    /// 深色主题：0 = 关，否则 0.15..=1。
-    pub ceiling: f32,
-    /// 中间调曲线 0.5..=1，推荐 0.75。
-    pub exponent: f32,
-}
-
-impl GlassTone {
-    /// 防发灰强度（0..=100）换算成曲线：浅色地板 = 强度 × 0.85，深色天花板 = 1 − 强度 × 0.85。
-    pub fn from_strength(strength: u32, dark: bool) -> Self {
-        let s = strength.min(100);
-        if s == 0 {
-            return Self::default();
-        }
-        let k = s as f32 / 100.0 * 0.85;
-        if dark {
-            Self {
-                floor: 0.0,
-                ceiling: 1.0 - k,
-                exponent: 0.75,
-            }
-        } else {
-            Self {
-                floor: k,
-                ceiling: 0.0,
-                exponent: 0.75,
-            }
-        }
-    }
-
-    pub fn to_abi(&self) -> DkmGlassToneV1 {
-        let ceiling = if self.ceiling > 0.0 {
-            self.ceiling.clamp(0.15, 1.0)
-        } else {
-            0.0
-        };
-        let exponent = if self.exponent > 0.0 {
-            self.exponent.clamp(0.5, 1.0)
-        } else {
-            0.75
-        };
-        DkmGlassToneV1 {
-            struct_size: size_of::<DkmGlassToneV1>() as u32,
-            abi_version: DKM_ABI_VERSION_1,
-            floor: self.floor.clamp(0.0, 0.85),
-            ceiling,
-            exponent,
-        }
-    }
-}
-
 /// 玻璃样式（DKMaterial 1.3 预览）：由厚度统一决定模糊、饱和度与明暗，颜色取自背景。
 ///
 /// 只有桌面亚克力（3）和持久亚克力（8）会画；设置后这两种材质不再使用 [`GlassParams`] 的
-/// 颜色、模糊、染色、叠层、饱和度、亮度、系统亮度，也不再使用 [`GlassTone`]。
+/// 颜色、模糊、染色、叠层、饱和度、亮度和系统亮度。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassStyle {
     /// 0 = 超薄，1/3 = 薄，2/3 = 标准，1 = 厚。
@@ -687,12 +626,18 @@ impl MaterialSession {
         self.hwnd != 0
     }
 
+    /// 挂载材质，窗口已有的材质会先解除。
+    ///
+    /// 立体边和玻璃样式随挂载一起给出，引擎只按最终外观编译一次特效；挂载后再逐项设置，
+    /// 每一项都要重新编译。不画立体边或玻璃样式的材质（Mica、Aero 等）忽略对应参数。
     pub fn attach(
         &mut self,
         hwnd: HWND,
         role: SurfaceRole,
         kind: MaterialKind,
         params: &GlassParams,
+        edge: &GlassEdge,
+        style: Option<&GlassStyle>,
     ) -> Result<(), i32> {
         let target = hwnd.0 as usize;
         if target == 0 {
@@ -702,7 +647,23 @@ impl MaterialSession {
             self.detach();
         }
         let abi = params.to_abi();
-        let hr = unsafe { dkm_attach_v1(target, role as u32, kind.to_abi(), &abi) };
+        let edge = edge.to_abi();
+        let style = style.map(|s| DinGlassStyle {
+            thickness: s.thickness,
+            accent_rgb: s.accent_rgb,
+            accent: s.accent,
+            fill: s.fill,
+        });
+        let hr = unsafe {
+            din_attach_material(
+                target,
+                role as u32,
+                kind.to_abi(),
+                &abi,
+                &edge,
+                style.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            )
+        };
         if hr >= 0 {
             self.hwnd = target;
             LIVE_SESSIONS.add(unsafe { GetCurrentThreadId() }, target);
@@ -719,55 +680,6 @@ impl MaterialSession {
         }
         let abi = params.to_abi();
         let hr = unsafe { dkm_update_v1(self.hwnd, &abi) };
-        if hr >= 0 {
-            Ok(())
-        } else {
-            Err(hr)
-        }
-    }
-
-    /// 设置玻璃厚度（立体边）。当前后端不画立体边时返回 `E_NOTIMPL`，值仍会保留到下次挂载。
-    pub fn set_glass_edge(&self, edge: &GlassEdge) -> Result<(), i32> {
-        if self.hwnd == 0 {
-            return Err(-2147024890); // E_HANDLE
-        }
-        let abi = edge.to_abi();
-        let hr = unsafe { dkm_set_glass_edge_v1(self.hwnd, &abi) };
-        if hr >= 0 {
-            Ok(())
-        } else {
-            Err(hr)
-        }
-    }
-
-    /// 设置防发灰曲线。当前后端不画时返回 `E_NOTIMPL`，值仍会保留到下次挂载。
-    pub fn set_glass_tone(&self, tone: &GlassTone) -> Result<(), i32> {
-        if self.hwnd == 0 {
-            return Err(-2147024890); // E_HANDLE
-        }
-        let abi = tone.to_abi();
-        let hr = unsafe { dkm_set_glass_tone_v1(self.hwnd, &abi) };
-        if hr >= 0 {
-            Ok(())
-        } else {
-            Err(hr)
-        }
-    }
-
-    /// 设置玻璃样式，直到会话解除前一直生效。当前后端不画时返回 `E_NOTIMPL`。
-    pub fn set_glass_style(&self, style: &GlassStyle) -> Result<(), i32> {
-        if self.hwnd == 0 {
-            return Err(-2147024890); // E_HANDLE
-        }
-        let hr = unsafe {
-            din_set_glass_style(
-                self.hwnd,
-                style.thickness,
-                style.accent_rgb,
-                style.accent,
-                style.fill,
-            )
-        };
         if hr >= 0 {
             Ok(())
         } else {
@@ -996,23 +908,6 @@ mod tests {
         assert_eq!(edge.layers, 2);
         assert_eq!(edge.light_angle_deg, 315.0);
         assert_eq!(edge.intensity, 200.0);
-    }
-
-    #[test]
-    fn glass_tone_strength_maps_to_floor_and_ceiling() {
-        assert_eq!(size_of::<DkmGlassToneV1>(), 20);
-        let off = GlassTone::from_strength(0, false).to_abi();
-        assert_eq!((off.floor, off.ceiling), (0.0, 0.0));
-        let light = GlassTone::from_strength(100, false).to_abi();
-        assert!((light.floor - 0.85).abs() < 1e-6 && light.ceiling == 0.0);
-        let dark = GlassTone::from_strength(100, true).to_abi();
-        assert!(dark.floor == 0.0 && (dark.ceiling - 0.15).abs() < 1e-6);
-        let dark_half = GlassTone::from_strength(50, true).to_abi();
-        assert!((dark_half.ceiling - 0.575).abs() < 1e-6);
-        assert_eq!(
-            GlassTone::from_strength(500, false),
-            GlassTone::from_strength(100, false)
-        );
     }
 
     #[test]
