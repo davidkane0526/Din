@@ -184,7 +184,11 @@ fn steps() -> Vec<Step> {
         }
         v.push(Step::Material("desktop_acrylic"));
     }
-    v.push(Step::CloseAll);
+    // 开着各种窗口直接退出：退出码应为 0，窗口也不能留在屏幕上变透明。
+    v.push(Step::Editor);
+    v.push(Step::Pin);
+    v.push(Step::RecordResult);
+    v.push(Step::Dock);
     v.push(Step::Quit);
     v
 }

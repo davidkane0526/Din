@@ -144,7 +144,7 @@ jobs:
           $checked = if (Test-Path $done) { Get-Content -LiteralPath $done } else { 'script did not finish' }
           $shots = @(Get-ChildItem $dir -Filter *.png).Count
           $shotsEn = @(Get-ChildItem $dir -Filter en_*.png).Count
-          Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English)%0A" + ($lines -join '%0A'))
+          Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English), exit code $($p.ExitCode)%0A" + ($lines -join '%0A'))
 
       - name: Upload UI snapshots
         continue-on-error: true

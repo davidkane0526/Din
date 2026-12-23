@@ -32,6 +32,7 @@ jobs:
       - name: quit with the settings window open
         shell: pwsh
         run: |
+          Add-Type -AssemblyName System.Drawing
           Add-Type @'
           using System; using System.Runtime.InteropServices;
           public static class W {
@@ -45,9 +46,23 @@ jobs:
               $p = Start-Process -FilePath $exe -PassThru; Start-Sleep 5
               $h = [W]::FindWindowW('Din.ControllerWindow', $null)
               if ($open) { [void][W]::PostMessageW($h, 0x111, [IntPtr]1007, [IntPtr]::Zero); Start-Sleep 4 }
+              $t = [Diagnostics.Stopwatch]::StartNew()
               [void][W]::PostMessageW($h, 0x111, [IntPtr]1002, [IntPtr]::Zero)
+              if ($open) {
+                # 退出那一刻连拍，看窗口有没有失去材质变透明。
+                $name = if ($exe -eq 'old.exe') { 'old' } else { 'new' }
+                $frames = @()
+                while ($frames.Count -lt 40 -and $t.ElapsedMilliseconds -lt 6000) {
+                  $bmp = New-Object Drawing.Bitmap 1024, 768
+                  $g = [Drawing.Graphics]::FromImage($bmp)
+                  $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $g.Dispose()
+                  $frames += , @($t.ElapsedMilliseconds, $p.HasExited, $bmp)
+                  Start-Sleep -Milliseconds 40
+                }
+                foreach ($f in $frames) { $f[2].Save("$PWD/shots/quit_${name}_{0:d5}ms_exited-$($f[1]).png" -f [int]$f[0]) }
+              }
               if (-not $p.WaitForExit(15000)) { Stop-Process -Id $p.Id -Force }
-              "$exe settings-open=$open hwnd=$h exit=$($p.ExitCode)" | Add-Content shots/quit.txt
+              "$exe settings-open=$open hwnd=$h exit=$($p.ExitCode) lived=$([int]($p.ExitTime - $p.StartTime).TotalMilliseconds)ms" | Add-Content shots/quit.txt
             }
           }
       - name: push to ci/ui-language-shots

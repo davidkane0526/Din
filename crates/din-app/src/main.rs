@@ -64,14 +64,15 @@ use din_platform::{
 };
 use tracing::{error, info, warn};
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
-    SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA, MSG, WM_COMMAND, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_USER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumThreadWindows,
+    GetClassNameW, GetCursorPos, GetMessageW, GetWindowLongPtrW, IsWindowVisible, KillTimer,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, SetWindowLongPtrW, ShowWindow,
+    TranslateMessage, GWLP_USERDATA, MSG, SW_HIDE, WM_COMMAND, WM_HOTKEY, WM_LBUTTONDBLCLK,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const TIMER_IDLE_MAINTENANCE: usize = 0x4101;
@@ -903,9 +904,45 @@ fn run_app() -> Result<(), PlatformError> {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = DestroyWindow(hwnd);
         drop(Box::from_raw(controller_ptr));
+        close_remaining_windows();
     }
 
     Ok(())
+}
+
+/// 退出前收起并销毁还开着的窗口。
+///
+/// 接下来就要解除材质会话，窗口若还在屏幕上，会失去背景、变成透明的，一直留到进程结束；
+/// 更新完成时设置窗口总是开着，看得最清楚。先全部隐藏再逐个销毁，也让各窗口按正常流程释放
+/// 自己的资源，不用拖到线程局部变量析构。
+unsafe fn close_remaining_windows() {
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        (*(lparam.0 as *mut Vec<HWND>)).push(hwnd);
+        BOOL(1)
+    }
+
+    let mut windows: Vec<HWND> = Vec::new();
+    let _ = EnumThreadWindows(
+        GetCurrentThreadId(),
+        Some(collect),
+        LPARAM(&mut windows as *mut Vec<HWND> as isize),
+    );
+    // 材质引擎的背景窗口也在其中，一起隐藏才不会先后消失。
+    for &hwnd in &windows {
+        if IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    for hwnd in windows {
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..len]);
+        // 只销毁 Din 自己的窗口；背景窗口、输入法窗口由各自的主人处理。
+        // 贴图销毁时会压缩存进"恢复上次关闭的贴图"，退出时用不上，隐藏就够了。
+        if class.starts_with("Din.") && class != "Din.PinWindow" {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
 }
 
 /// 切换界面语言后，已打开的窗口立即换成新语言，不用重启。
