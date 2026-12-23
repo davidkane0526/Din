@@ -12,9 +12,12 @@ use din_platform::{material_host, material_ready};
 use windows::Win32::Foundation::{BOOL, HWND};
 use windows::Win32::Graphics::Dwm::{
     DwmFlush, DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_CLOAKED,
+    DWM_CLOAKED_APP, DWM_CLOAKED_INHERITED,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsWindow, KillTimer, SetTimer, SetWindowLongPtrW, GWLP_HWNDPARENT,
+    GetWindow, IsIconic, IsWindow, IsWindowVisible, KillTimer, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, GWLP_HWNDPARENT, GW_HWNDNEXT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE,
 };
 
 const TIMER_ID: usize = 0x4449_4E46; // "DINF"
@@ -26,14 +29,27 @@ const LIMIT: Duration = Duration::from_millis(600);
 /// 取消隐去后最多等几帧。
 const MAX_FLUSHES: u32 = 6;
 
+const SETTLE_TIMER_ID: usize = 0x4449_4E47; // "DING"
+const SETTLE_MS: u32 = 50;
+/// 出现之后再核对玻璃这么多次（约 1 秒）。
+const SETTLE_CHECKS: u32 = 20;
+
 struct Pending {
     window: HWND,
     glass: Option<HWND>,
     until: Option<Instant>,
 }
 
+/// 已经出现、还在核对玻璃有没有一起出现的窗口。
+struct Settling {
+    window: HWND,
+    glass: HWND,
+    left: u32,
+}
+
 thread_local! {
     static PENDING: RefCell<Vec<Pending>> = const { RefCell::new(Vec::new()) };
+    static SETTLING: RefCell<Vec<Settling>> = const { RefCell::new(Vec::new()) };
 }
 
 /// 隐去还没显示的窗口及其玻璃，玻璃就绪后自动出现。隐去失败时窗口照旧直接显示。
@@ -98,7 +114,7 @@ fn reveal(window: HWND) {
         cloak(window, false);
         if let Some(glass) = glass {
             // 玻璃的隐去状态是跟着面板继承来的，要等 DWM 真正取消之后才能解除从属，
-            // 否则它会一直隐着，直到面板下一次被激活。
+            // 否则它会一直隐着。DWM 忙时这几帧可能不够，由后面的核对兜底。
             for _ in 0..MAX_FLUSHES {
                 let _ = DwmFlush();
                 if !is_cloaked(glass) {
@@ -106,7 +122,74 @@ fn reveal(window: HWND) {
                 }
             }
             SetWindowLongPtrW(glass, GWLP_HWNDPARENT, 0);
+            settle_later(window, glass);
         }
+    }
+}
+
+/// 解除从属时如果面板的隐去还没真正取消，玻璃会留在隐去状态，窗口就一直没有材质；
+/// 这时对玻璃再取消一次隐去即可恢复。
+fn settle_later(window: HWND, glass: HWND) {
+    uncloak_if_stuck(glass);
+    SETTLING.with(|s| {
+        let mut list = s.borrow_mut();
+        list.retain(|e| e.window != window && unsafe { IsWindow(e.window) }.as_bool());
+        list.push(Settling {
+            window,
+            glass,
+            left: SETTLE_CHECKS,
+        });
+    });
+    unsafe { SetTimer(window, SETTLE_TIMER_ID, SETTLE_MS, Some(settle)) };
+}
+
+unsafe extern "system" fn settle(window: HWND, _msg: u32, _id: usize, _time: u32) {
+    // 重新隐去等待期间不能动玻璃，出现后会重新开始核对。
+    let glass = SETTLING.with(|s| {
+        let mut list = s.borrow_mut();
+        let at = list.iter().position(|e| e.window == window)?;
+        list[at].left -= 1;
+        let glass = list[at].glass;
+        if list[at].left == 0 || is_waiting(window) || !IsWindow(glass).as_bool() {
+            list.remove(at);
+            let _ = KillTimer(window, SETTLE_TIMER_ID);
+        }
+        (!is_waiting(window) && IsWindow(glass).as_bool()).then_some(glass)
+    });
+    if let Some(glass) = glass {
+        uncloak_if_stuck(glass);
+        restack_if_covered(window, glass);
+    }
+}
+
+fn uncloak_if_stuck(glass: HWND) {
+    if is_cloaked(glass) {
+        tracing::warn!("玻璃窗口仍处于隐去状态，重新取消");
+        cloak(glass, false);
+    }
+}
+
+/// 玻璃必须紧贴在面板后面，中间隔了别的窗口就看不到了。
+fn restack_if_covered(window: HWND, glass: HWND) {
+    unsafe {
+        // 面板或玻璃是有意收起的，不去动它。
+        if !IsWindowVisible(window).as_bool()
+            || IsIconic(window).as_bool()
+            || !IsWindowVisible(glass).as_bool()
+            || GetWindow(window, GW_HWNDNEXT).is_ok_and(|next| next == glass)
+        {
+            return;
+        }
+        tracing::warn!("玻璃窗口没有紧贴在面板后面，重新排列");
+        let _ = SetWindowPos(
+            glass,
+            window,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
     }
 }
 
@@ -121,7 +204,8 @@ fn is_cloaked(hwnd: HWND) -> bool {
         )
     }
     .is_ok()
-        && state != 0
+        // 系统自己的隐去（如窗口在另一个虚拟桌面）不归这里管。
+        && state & (DWM_CLOAKED_APP | DWM_CLOAKED_INHERITED) != 0
 }
 
 fn cloak(hwnd: HWND, on: bool) -> bool {
