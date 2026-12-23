@@ -11,7 +11,7 @@ use std::fmt::{self, Write as _};
 use std::hash::Hasher;
 use std::sync::Once;
 
-use din_core::{PhysicalPoint, PhysicalRect};
+use din_core::PhysicalRect;
 use din_platform::SurfaceRole;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::floating_ui::present_layered_premultiplied;
+use crate::floating_ui::Win32Window;
 use crate::material_host::{active_config, WindowMaterial};
 use crate::render::{
     compute_shortcut_guide_layout, draw_shortcut_guide_with_layout, draw_style_bar_only,
@@ -32,6 +32,7 @@ use crate::render::{
 use crate::session::{CaptureSession, PopupLayout, ToolbarMenu};
 use crate::text::{FontSet, TextRun};
 use crate::theme::ToolbarTheme;
+use din_ui_core::window::FloatingWindow;
 
 const PANEL_CLASS: PCWSTR = w!("Din.OverlayMaterialPanel");
 static REGISTER_PANEL_CLASS: Once = Once::new();
@@ -233,11 +234,9 @@ impl DkmPanelSlot {
             }
         }
 
-        present_layered_premultiplied(
-            hwnd,
+        Win32Window(hwnd).present(
             Some((rect.x, rect.y)),
-            rect.width as i32,
-            rect.height as i32,
+            (rect.width as i32, rect.height as i32),
             &self.bgra,
             fonts,
             &texts,
@@ -365,7 +364,7 @@ impl OverlayPanels {
         if session.selection.is_some() {
             if let Some(layout) = session.toolbar_layout() {
                 let rect = layout.bar_rect;
-                let scale = monitor_scale_for_rect(session, rect);
+                let scale = session.scale_for_rect(rect);
                 let radius_dip = ToolbarTheme::for_scale(scale).bar_radius / scale;
                 let fp = debug_hash(&(
                     mat_fp,
@@ -398,7 +397,7 @@ impl OverlayPanels {
         if session.selection.is_some() && session.canvas.active_tool.is_some() {
             if let Some(layout) = session.style_bar_layout() {
                 let rect = layout.bar_rect;
-                let scale = monitor_scale_for_rect(session, rect);
+                let scale = session.scale_for_rect(rect);
                 let mut hw = HashWriter::new();
                 hw.push(&(
                     mat_fp,
@@ -470,7 +469,7 @@ impl OverlayPanels {
             None
         };
         if let Some((rect, radius_dip)) = toolbar_menu_info {
-            let scale = monitor_scale_for_rect(session, rect);
+            let scale = session.scale_for_rect(rect);
             let qr_text = if session.toolbar_menu == ToolbarMenu::Qr {
                 session.current_qr().map(|q| q.text.as_str()).unwrap_or("")
             } else {
@@ -510,7 +509,7 @@ impl OverlayPanels {
         if session.selection.is_some() && session.canvas.active_tool.is_some() {
             if let Some(pop) = session.popup_layout() {
                 let rect = pop.rect();
-                let scale = monitor_scale_for_rect(session, rect);
+                let scale = session.scale_for_rect(rect);
                 let preset_hover = match &pop {
                     PopupLayout::Slider { presets, .. } => presets
                         .iter()
@@ -594,20 +593,6 @@ impl Drop for OverlayPanels {
     fn drop(&mut self) {
         self.destroy_all();
     }
-}
-
-fn monitor_scale_for_rect(session: &CaptureSession, rect: PhysicalRect) -> f32 {
-    let center = PhysicalPoint::new(
-        rect.x + rect.width as i32 / 2,
-        rect.y + rect.height as i32 / 2,
-    );
-    session
-        .monitors
-        .iter()
-        .find(|m| m.bounds.contains(center))
-        .or_else(|| session.monitors.first())
-        .map(|m| m.scale_factor().clamp(1.0, 3.0))
-        .unwrap_or(1.0)
 }
 
 fn material_config_fingerprint() -> u64 {

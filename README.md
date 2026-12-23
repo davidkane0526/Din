@@ -38,7 +38,7 @@ Din 基于纯 Rust 与 Windows 原生图形/系统接口构建，不捆绑 Elect
 ### 获取与运行
 
 1. 前往 [GitHub Releases](https://github.com/davidkane0526/Din/releases)（或 [Actions 构建产物](https://github.com/davidkane0526/Din/actions)）按需选择下载：
-   - **安装版**：`Din-Setup-v0.6.31-x64.exe`（支持免管理员安装、桌面快捷方式、可选开机自启与标准卸载）；
+   - **安装版**：`Din-Setup-v0.6.32-x64.exe`（支持免管理员安装、桌面快捷方式、可选开机自启与标准卸载）；
    - **便携版**：`din.exe`（单文件绿色运行，无需安装，支持应用内一键热更新）。
 2. 启动后即可常驻系统托盘，双击图标或按下全局快捷键开始使用。
 3. 右键托盘图标可打开 **设置中心**（7 大配置分页：系统、截图与贴图、标注、保存、文字识别、快捷键、关于）、**最近取色** 或 **截图历史**。
@@ -137,13 +137,14 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 
 | Crate | 职责 |
 | :--- | :--- |
-| `din-core` | 物理像素几何、色彩与 HDR ACES 色调映射、帧缓冲及 PNG 编解码（无 Win32 依赖） |
-| `din-platform` | Windows 系统抽象：PerMonitorV2 DPI、单实例锁、多屏枚举、热键、托盘、剪贴板与内存修剪 |
+| `din-core` | 物理像素几何、色彩与 HDR ACES 色调映射、帧缓冲及 PNG 编解码，共用数据类型，以及移植时要实现的截屏、快捷键与托盘接口（无 Win32 依赖） |
+| `din-ui-core` | 界面核心：9 图层增量渲染画布、截图会话状态机，以及配置和各窗口的状态、布局与绘制。与平台无关，只有文字和标注加速有单独的 Windows 实现 |
+| `din-platform` | Windows 系统抽象：PerMonitorV2 DPI、单实例锁、多屏枚举、热键、托盘、剪贴板、注册表设置与内存修剪 |
 | `din-capture` | 屏幕采集后端：DXGI Desktop Duplication 与可复用带光标 GDI 抓屏器 |
 | `din-ocr` | 多引擎 OCR 抽象（Local MMMojo / Windows 原生 / PP-OCR / AI 三协议）、二维码解析与按需翻译 |
 | `din-stitch` | 纵向 / 横向双向滚动长截图拼接算法（动态掩码、零偏移校验、羽化融合） |
 | `din-recorder` | 区域录屏编码引擎：Media Foundation MP4 (`H.264 + AAC`)、WASAPI 音频采集与零依赖 GIF89a |
-| `din-app` | 主程序：9 图层增量渲染画布、交互状态机、置顶贴图、7 分页设置中心、历史中心与在线更新 |
+| `din-app` | 主程序：窗口与消息循环、置顶贴图、7 分页设置中心、历史中心与在线更新 |
 
 ---
 

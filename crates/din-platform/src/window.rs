@@ -1,6 +1,6 @@
 use std::mem::size_of;
 
-use din_core::PhysicalRect;
+use din_core::{PhysicalRect, SnapWindow};
 use windows::core::w;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
@@ -16,24 +16,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
     LWA_ALPHA, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
-
-/// 窗口内单个可吸附元素；父节点下标总小于自身下标（广度优先写入）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SnapElement {
-    pub rect: PhysicalRect,
-    /// 在所属 `SnapWindow::elements` 中的父节点下标；`None` 表示直接挂在顶层窗口下。
-    pub parent: Option<usize>,
-}
-
-/// 按 Z 轴顺序保存的顶层窗口及其内部 UI 元素树。
-#[derive(Debug, Clone)]
-pub struct SnapWindow {
-    pub hwnd: isize,
-    pub bounds: PhysicalRect,
-    pub elements: Vec<SnapElement>,
-    /// 失去焦点就会消失的菜单 / 下拉列表，必须在蒙层抢占前台之前采完内部元素。
-    pub is_popup: bool,
-}
 
 struct EnumState {
     current_pid: u32,

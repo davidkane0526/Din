@@ -74,11 +74,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_CAPTION, WS_EX_LAYERED,
 };
 
-use crate::floating_ui::window_scale_factor;
+use crate::floating_ui::Win32Window;
 use crate::material_host::active_palette;
 use crate::render::Surface;
 use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::UiPalette;
+use din_ui_core::window::FloatingWindow;
 
 const PANEL_SUBCLASS_ID: usize = 0x4449_4E50; // "DINP"
 const CHILD_SUBCLASS_ID: usize = 0x4449_4E47; // "DING"
@@ -196,7 +197,7 @@ fn frame_of(hwnd: HWND) -> Frame {
 /// 面板内容区相对客户区顶部的偏移：标准窗口模式下客户区最上面一条是自绘标题栏。
 fn content_top(hwnd: HWND) -> i32 {
     if frame_of(hwnd) == Frame::Standard {
-        caption_height(window_scale_factor(hwnd))
+        caption_height(Win32Window(hwnd).scale_factor())
     } else {
         0
     }
@@ -285,7 +286,7 @@ pub(crate) fn prepare_for_show(hwnd: HWND) {
     unsafe {
         sync_mode(hwnd);
         if is_glass_panel(hwnd) {
-            present(hwnd, window_scale_factor(hwnd));
+            present(hwnd, Win32Window(hwnd).scale_factor());
         }
     }
 }
@@ -298,7 +299,7 @@ pub(crate) fn present_now(hwnd: HWND) {
     unsafe {
         sync_mode(hwnd);
         if is_glass_panel(hwnd) {
-            present(hwnd, window_scale_factor(hwnd));
+            present(hwnd, Win32Window(hwnd).scale_factor());
         }
     }
 }
@@ -409,7 +410,7 @@ fn shrink_size_height(lparam: LPARAM, top: i32) -> LPARAM {
 
 /// 系统缩放边框（含隐形部分）的厚度。
 unsafe fn sizing_border(hwnd: HWND) -> i32 {
-    let dpi = (window_scale_factor(hwnd) * 96.0).round() as u32;
+    let dpi = (Win32Window(hwnd).scale_factor() * 96.0).round() as u32;
     GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
 }
 
@@ -441,7 +442,7 @@ unsafe extern "system" fn panel_subclass_proc(
         return DefSubclassProc(hwnd, msg, wparam, lparam);
     }
 
-    let scale = window_scale_factor(hwnd);
+    let scale = Win32Window(hwnd).scale_factor();
     if frame == Frame::Standard {
         if let Some(res) = standard_frame_proc(hwnd, msg, wparam, lparam, scale) {
             return res;
@@ -1457,7 +1458,7 @@ unsafe fn compose_child(
             let ox = client_origin.x - cr.left + caret.x;
             let oy = client_origin.y - cr.top + caret.y;
             let caret_h = child_font_height(child).max(8);
-            let caret_w = window_scale_factor(child).round().max(1.0) as i32;
+            let caret_w = Win32Window(child).scale_factor().round().max(1.0) as i32;
             // COLORREF 是 0x00BBGGRR，位图是 BGRA。
             let color = [
                 ((caret_colorref >> 16) & 0xFF) as u8,

@@ -1,9 +1,5 @@
 //! Epic Pen 风格桌面悬浮画笔图标与竖向展开工具坞宿主模块。
 
-mod render;
-mod state;
-mod toolbar;
-
 use std::cell::{Cell, RefCell};
 use std::mem::size_of;
 use std::ptr::null_mut;
@@ -11,8 +7,10 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Once;
 use std::time::Instant;
 
+use crate::host::Screen;
+use din_core::ScreenCapture;
 use din_core::{tr, PhysicalPoint, PhysicalRect};
-use din_platform::{enumerate_monitors, SurfaceRole};
+use din_platform::SurfaceRole;
 use tracing::{error, info};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -40,17 +38,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
-    apply_cursor, exclude_window_from_capture, mouse_point, present_layered_premultiplied,
-    track_mouse_leave, CursorKind, FloatingTooltip, WM_MOUSELEAVE,
+    apply_cursor, mouse_point, track_mouse_leave, CursorKind, FloatingTooltip, WM_MOUSELEAVE,
 };
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::{FontSet, TextRun};
 use crate::tray_menu::{PopupEntry, PopupIcon};
+use din_ui_core::window::FloatingWindow;
 
-use self::render::{composite_dynamic_frame, render_static_layer};
-use self::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState};
-use self::toolbar::{render_toolbar_themed, ScreenDrawBarLayout, ToolbarBtn};
+use din_ui_core::screen_draw::render::{composite_dynamic_frame, render_static_layer};
+use din_ui_core::screen_draw::state::{
+    BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState,
+};
+use din_ui_core::screen_draw::toolbar::{render_toolbar_themed, ScreenDrawBarLayout, ToolbarBtn};
 
 pub const WM_DOCK_LAYOUT_CHANGED: u32 = WM_USER + 143;
 
@@ -255,8 +256,12 @@ impl ScreenDrawSession {
         let Some(rect) = self.bar_layout.rect_of(btn) else {
             return;
         };
-        let (label, keys) =
-            toolbar::toolbar_tooltip_spec(btn, &self.state, self.expanded, self.orientation);
+        let (label, keys) = din_ui_core::screen_draw::toolbar::toolbar_tooltip_spec(
+            btn,
+            &self.state,
+            self.expanded,
+            self.orientation,
+        );
         if !self.expanded || self.orientation == DockOrientation::Vertical {
             self.tooltip
                 .show_beside_button(self.toolbar_hwnd, rect, label, keys);
@@ -291,11 +296,9 @@ impl ScreenDrawSession {
                 *b = ((*b as u32 * k) >> 8) as u8;
             }
         }
-        present_layered_premultiplied(
-            self.toolbar_hwnd,
+        Win32Window(self.toolbar_hwnd).present(
             pos,
-            self.bar_layout.width,
-            self.bar_layout.height,
+            (self.bar_layout.width, self.bar_layout.height),
             &self.bar_bgra,
             &self.bar_fonts,
             &self.bar_texts,
@@ -344,7 +347,7 @@ pub fn show_floating_dock() {
     if is_dock_visible() {
         return;
     }
-    let monitors = match enumerate_monitors() {
+    let monitors = match Screen.monitors() {
         Ok(m) if !m.is_empty() => m,
         _ => return,
     };
@@ -392,7 +395,7 @@ pub fn show_floating_dock() {
             return;
         }
     };
-    let _ = exclude_window_from_capture(toolbar_hwnd);
+    let _ = Win32Window(toolbar_hwnd).exclude_from_capture();
     let mut material = WindowMaterial::new_floating(
         toolbar_hwnd,
         SurfaceRole::Menu,
@@ -416,11 +419,9 @@ pub fn show_floating_dock() {
         &mut bar_texts,
     );
     let bar_fonts = FontSet::new(scale);
-    present_layered_premultiplied(
-        toolbar_hwnd,
+    Win32Window(toolbar_hwnd).present(
         Some((bar_x, bar_y)),
-        bar_layout.width,
-        bar_layout.height,
+        (bar_layout.width, bar_layout.height),
         &bar_bgra,
         &bar_fonts,
         &bar_texts,
@@ -593,7 +594,7 @@ fn destroy_canvas_host(canvas: Option<CanvasHost>) {
 }
 
 fn monitor_for_window(hwnd: HWND) -> Option<(PhysicalRect, f32)> {
-    let monitors = enumerate_monitors().ok()?;
+    let monitors = Screen.monitors().ok()?;
     if monitors.is_empty() {
         return None;
     }

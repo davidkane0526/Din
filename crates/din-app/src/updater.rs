@@ -21,7 +21,7 @@ use windows::Win32::Networking::WinHttp::{
 
 use crate::sha256::{parse_sha256_text, Sha256};
 
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use din_ui_core::settings::{DownloadProgress, CURRENT_VERSION};
 /// 热更新后新进程的启动参数：等待旧进程释放单实例锁后再接管。
 pub const AFTER_UPDATE_ARG: &str = "--after-update";
 
@@ -92,21 +92,6 @@ pub enum UpdateCheckResult {
         current: String,
     },
     Failed(String),
-}
-
-/// 下载进度（字节）。
-#[derive(Debug, Clone, Copy)]
-pub struct DownloadProgress {
-    pub received: u64,
-    pub total: Option<u64>,
-}
-
-impl DownloadProgress {
-    /// 完成比例（0..=1）；服务器未给出总大小时为 `None`。
-    pub fn fraction(&self) -> Option<f32> {
-        self.total
-            .map(|t| (self.received as f32 / t.max(1) as f32).min(1.0))
-    }
 }
 
 enum ProbeOutcome {

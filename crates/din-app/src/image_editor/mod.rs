@@ -1,17 +1,18 @@
 //! 独立「图像编辑」窗口模块（长截图编辑入口，支持条带裁切、框选裁剪、平滑缩放平移与全套矢量标注）。
 //!
 //! 模块职责拆分：
-//! - [state]：纯文档状态机、视口缩放平移变换、条带删减/框选裁剪像素算法与跨标注撤销栈；
-//! - [render]：自定义白底标题栏、圆角点阵画布、高清晰度缩放图像 blitter、红色虚线裁切条带与底部工具栏自绘；
+//! - `din_ui_core::image_editor::state`：纯文档状态机、视口缩放平移变换、条带删减/框选裁剪像素算法与跨标注撤销栈；
+//! - `din_ui_core::image_editor::render`：自定义白底标题栏、圆角点阵画布、高清晰度缩放图像 blitter、红色虚线裁切条带与底部工具栏自绘；
 //! - mod.rs：Win32 无边框可调整大小窗口生命周期、鼠键/滚轮/IME 交互及贴图/保存/复制导出。
 
-mod render;
-mod state;
+mod backbuffer;
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 
+use crate::host::Screen;
+use din_core::ScreenCapture;
 use din_core::{tr, trf, CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError};
 use tracing::{error, info};
@@ -31,35 +32,35 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, IsZoomed, LoadCursorW, RegisterClassW, SetCursor,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-    HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
-    HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS,
-    IDC_SIZENWSE, IDC_SIZEWE, MINMAXINFO, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSCREEN,
-    SM_CXSIZEFRAME, SM_CYSCREEN, SPI_GETWORKAREA, SWP_NOMOVE, SWP_NOSIZE, SW_MINIMIZE, SW_SHOW,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CHAR, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
-    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_DBLCLKS, CS_HREDRAW,
+    CS_VREDRAW, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_CROSS,
+    IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    MINMAXINFO, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SWP_NOMOVE, SWP_NOSIZE,
+    SW_MINIMIZE, SW_SHOW, WM_CHAR, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_STARTCOMPOSITION,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
 
-use crate::canvas::{MosaicEffect, ShapeKind, StrokeMode, ToolKind};
+use crate::canvas::ToolKind;
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_rounded_window_region, apply_window_app_icon, mouse_point, track_mouse_leave,
-    window_scale_factor, WM_MOUSELEAVE,
+    WM_MOUSELEAVE,
 };
 use crate::pin;
 use crate::text::FontSet;
 use crate::toast;
+use din_ui_core::window::FloatingWindow;
 
-use self::render::{
-    render_editor_to_backbuffer, CompositeCache, EditorBackBuffer, EditorControl, EditorLayout,
-    RenderScope,
+use self::backbuffer::{EditorBackBuffer, EditorPaintTarget};
+use din_ui_core::image_editor::interaction::{DeferredAction, DragAction, EditorModel};
+use din_ui_core::image_editor::render::{
+    refresh_editor_theme, render_editor, CompositeCache, RenderScope,
 };
-use self::state::{
-    CropHandle, EditorTool, ImageEditorDoc, StripAxisMode, StripOrientation, StripSelection,
-};
+use din_ui_core::image_editor::state::{CropHandle, EditorTool, StripAxisMode, StripOrientation};
 
 const EDITOR_CLASS: PCWSTR = w!("Din.ImageEditorWindow");
 static REGISTER_CLASS: Once = Once::new();
@@ -69,7 +70,7 @@ const WM_EDITOR_THEME_CHANGED: u32 = windows::Win32::UI::WindowsAndMessaging::WM
 
 /// 深浅主题变化后让所有打开的编辑窗口整窗重绘。
 pub fn refresh_theme_if_open() {
-    render::refresh_editor_theme();
+    refresh_editor_theme();
     unsafe {
         let mut after = HWND::default();
         while let Ok(hwnd) =
@@ -94,43 +95,7 @@ pub fn active_count() -> usize {
     ACTIVE_EDITOR_COUNT.load(Ordering::Relaxed)
 }
 
-#[derive(Debug, Clone, Copy)]
-enum DragAction {
-    Idle,
-    Panning {
-        start_client: PhysicalPoint,
-        orig_pan_x: f32,
-        orig_pan_y: f32,
-    },
-    NewStrip {
-        anchor_img: PhysicalPoint,
-        anchor_client: PhysicalPoint,
-        locked: Option<StripOrientation>,
-        had_existing: bool,
-    },
-    AdjustStrip {
-        handle: CropHandle,
-        orig: StripSelection,
-        anchor_img: PhysicalPoint,
-    },
-    NewCrop {
-        anchor_img: PhysicalPoint,
-    },
-    AdjustCrop {
-        handle: CropHandle,
-        orig: PhysicalRect,
-        anchor_img: PhysicalPoint,
-    },
-    Annotating {
-        anchor_img: PhysicalPoint,
-    },
-}
-
 struct EditorWinState {
-    scale: f32,
-    width: i32,
-    height: i32,
-    topmost: bool,
     fonts: FontSet,
     backbuffer: Option<EditorBackBuffer>,
     backbuffer_ready: bool,
@@ -138,26 +103,14 @@ struct EditorWinState {
     canvas_dirty: bool,
     full_invalidated: bool,
     canvas_invalidated: bool,
-    doc: ImageEditorDoc,
     cache: CompositeCache,
-    layout: EditorLayout,
-    hovered: Option<EditorControl>,
-    hovered_handle: Option<CropHandle>,
     tracking: bool,
-    drag: DragAction,
+    ui: EditorModel,
 }
 
 impl EditorWinState {
-    fn relayout(&mut self) {
-        self.layout = EditorLayout::compute(self.width, self.height, self.scale, &self.doc);
-    }
-
-    fn sync_cut_confirm_button(&mut self) {
-        self.layout.sync_cut_confirm_button(&self.doc);
-    }
-
     fn ensure_backbuffer(&mut self) -> bool {
-        let target = (self.width.max(1), self.height.max(1));
+        let target = (self.ui.width.max(1), self.ui.height.max(1));
         if self.backbuffer.as_ref().is_some_and(|b| b.size() == target) {
             return true;
         }
@@ -192,7 +145,7 @@ impl EditorWinState {
         self.canvas_dirty = true;
         if !self.full_invalidated && !self.canvas_invalidated {
             self.canvas_invalidated = true;
-            let pr = self.layout.canvas_paint_rect();
+            let pr = self.ui.layout.canvas_paint_rect();
             let rc = RECT {
                 left: pr.x,
                 top: pr.y,
@@ -203,14 +156,6 @@ impl EditorWinState {
                 let _ = InvalidateRect(hwnd, Some(&rc), false);
             }
         }
-    }
-
-    fn fit_to_canvas(&mut self) {
-        let w = self.doc.width();
-        let h = self.doc.height();
-        let canvas_rc = self.layout.canvas_rect;
-        let scale = self.scale;
-        self.doc.viewport.fit_to_canvas(w, h, canvas_rc, scale);
     }
 }
 
@@ -230,10 +175,10 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
         }
     });
 
-    let work = primary_work_area();
-    let work_w = (work.right - work.left).max(800);
-    let work_h = (work.bottom - work.top).max(600);
-    let scale = window_scale_factor(HWND::default());
+    let work = Screen.primary_work_area();
+    let work_w = (work.width as i32).max(800);
+    let work_h = (work.height as i32).max(600);
+    let scale = Win32Window(HWND::default()).scale_factor();
 
     let ideal_w = ((work_w as f32 * 0.72).round() as i32)
         .clamp((860.0 * scale).round() as i32, (work_w - 64).max(760));
@@ -241,8 +186,8 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
         .clamp((620.0 * scale).round() as i32, (work_h - 64).max(540));
     let win_w = ideal_w.min(work_w - 32).max(720);
     let win_h = ideal_h.min(work_h - 32).max(480);
-    let x = work.left + (work_w - win_w) / 2;
-    let y = work.top + (work_h - win_h) / 2;
+    let x = work.x + (work_w - win_w) / 2;
+    let y = work.y + (work_h - win_h) / 2;
 
     let hwnd = unsafe {
         CreateWindowExW(
@@ -261,7 +206,7 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
         )?
     };
     apply_window_app_icon(hwnd);
-    let scale = window_scale_factor(hwnd);
+    let scale = Win32Window(hwnd).scale_factor();
     apply_rounded_window_region(hwnd, win_w, win_h, (10.0 * scale).round() as i32);
 
     let mut rc = RECT::default();
@@ -271,18 +216,8 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
     let cw = (rc.right - rc.left).max(1);
     let ch = (rc.bottom - rc.top).max(1);
 
-    let mut doc = ImageEditorDoc::new(frame);
-    let layout = EditorLayout::compute(cw, ch, scale, &doc);
-    doc.viewport
-        .fit_to_canvas(doc.width(), doc.height(), layout.canvas_rect, scale);
-    let layout = EditorLayout::compute(cw, ch, scale, &doc);
-
     let backbuffer = EditorBackBuffer::new(cw, ch).ok();
     let state = Box::new(RefCell::new(EditorWinState {
-        scale,
-        width: cw,
-        height: ch,
-        topmost: true,
         fonts: FontSet::new(scale),
         backbuffer,
         backbuffer_ready: false,
@@ -290,13 +225,9 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
         canvas_dirty: true,
         full_invalidated: false,
         canvas_invalidated: false,
-        doc,
         cache: CompositeCache::default(),
-        layout,
-        hovered: None,
-        hovered_handle: None,
         tracking: false,
-        drag: DragAction::Idle,
+        ui: EditorModel::new(frame, scale, cw, ch),
     }));
     let ptr = Box::into_raw(state);
 
@@ -311,39 +242,6 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
 
     info!(width = win_w, height = win_h, "opened image editor window");
     Ok(())
-}
-
-fn primary_work_area() -> RECT {
-    let mut rc = RECT::default();
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some((&mut rc as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok()
-    };
-    if ok && rc.right > rc.left && rc.bottom > rc.top {
-        rc
-    } else {
-        RECT {
-            left: 0,
-            top: 0,
-            right: unsafe { GetSystemMetrics(SM_CXSCREEN) },
-            bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) },
-        }
-    }
-}
-
-enum DeferredAction {
-    None,
-    Close,
-    Minimize,
-    SetTopmost(bool),
-    Pin(CapturedFrame),
-    Save(CapturedFrame),
-    Copy(CapturedFrame),
 }
 
 fn execute_deferred(hwnd: HWND, action: DeferredAction) {
@@ -422,373 +320,6 @@ fn execute_deferred(hwnd: HWND, action: DeferredAction) {
     }
 }
 
-fn handle_control_click(st: &mut EditorWinState, ctrl: EditorControl) -> DeferredAction {
-    match ctrl {
-        EditorControl::ToggleTopmost => {
-            st.topmost = !st.topmost;
-            DeferredAction::SetTopmost(st.topmost)
-        }
-        EditorControl::Minimize => DeferredAction::Minimize,
-        EditorControl::Close => DeferredAction::Close,
-        EditorControl::ZoomReset => {
-            if (st.doc.viewport.zoom - 1.0).abs() < 0.02 {
-                st.fit_to_canvas();
-            } else {
-                st.doc.viewport.reset_actual_size();
-            }
-            st.relayout();
-            DeferredAction::None
-        }
-        EditorControl::Tool(tool) => {
-            st.doc.toggle_tool(tool);
-            st.relayout();
-            DeferredAction::None
-        }
-        EditorControl::Undo => {
-            if st.doc.undo() {
-                st.relayout();
-            }
-            DeferredAction::None
-        }
-        EditorControl::Redo => {
-            if st.doc.redo() {
-                st.relayout();
-            }
-            DeferredAction::None
-        }
-        EditorControl::ConfirmCut => {
-            if st.doc.apply_pending_cut() {
-                st.relayout();
-            }
-            DeferredAction::None
-        }
-        EditorControl::Pin => DeferredAction::Pin(st.doc.export_frame()),
-        EditorControl::Save => DeferredAction::Save(st.doc.export_frame()),
-        EditorControl::Copy => DeferredAction::Copy(st.doc.export_frame()),
-        EditorControl::StyleColor(idx) => {
-            if let Some(&c) = st.doc.canvas.palette.get(idx) {
-                st.doc.canvas.set_color(c);
-            }
-            DeferredAction::None
-        }
-        EditorControl::StyleShapeRect => {
-            st.doc.canvas.set_shape_kind(ShapeKind::Rect);
-            DeferredAction::None
-        }
-        EditorControl::StyleShapeEllipse => {
-            st.doc.canvas.set_shape_kind(ShapeKind::Ellipse);
-            DeferredAction::None
-        }
-        EditorControl::StyleShapeFilled => {
-            st.doc.canvas.toggle_shape_filled();
-            DeferredAction::None
-        }
-        EditorControl::StyleMosaicRect => {
-            st.doc.canvas.mosaic_mode = StrokeMode::Rect;
-            DeferredAction::None
-        }
-        EditorControl::StyleMosaicBrush => {
-            st.doc.canvas.mosaic_mode = StrokeMode::Brush;
-            DeferredAction::None
-        }
-        EditorControl::StyleMosaicPixelate => {
-            st.doc.canvas.set_mosaic_effect(MosaicEffect::Pixelate);
-            DeferredAction::None
-        }
-        EditorControl::StyleMosaicBlur => {
-            st.doc.canvas.set_mosaic_effect(MosaicEffect::Blur);
-            DeferredAction::None
-        }
-        EditorControl::StyleTextBold => {
-            st.doc.canvas.toggle_text_bold();
-            DeferredAction::None
-        }
-        EditorControl::StyleSizeMinus => {
-            st.doc.canvas.adjust_thickness(-1);
-            DeferredAction::None
-        }
-        EditorControl::StyleSizePlus => {
-            st.doc.canvas.adjust_thickness(1);
-            DeferredAction::None
-        }
-        EditorControl::StyleStripAuto => {
-            st.doc.set_strip_axis(StripAxisMode::Auto);
-            st.relayout();
-            DeferredAction::None
-        }
-        EditorControl::StyleStripRow => {
-            st.doc.set_strip_axis(StripAxisMode::Row);
-            st.relayout();
-            DeferredAction::None
-        }
-        EditorControl::StyleStripColumn => {
-            st.doc.set_strip_axis(StripAxisMode::Column);
-            st.relayout();
-            DeferredAction::None
-        }
-    }
-}
-
-fn update_drag(st: &mut EditorWinState, pt: PhysicalPoint, shift: bool) -> bool {
-    let canvas_rc = st.layout.canvas_rect;
-    let img_w = st.doc.width() as i32;
-    let img_h = st.doc.height() as i32;
-
-    match st.drag {
-        DragAction::Idle => false,
-        DragAction::Panning {
-            start_client,
-            orig_pan_x,
-            orig_pan_y,
-        } => {
-            let prev_x = st.doc.viewport.pan_x;
-            let prev_y = st.doc.viewport.pan_y;
-            st.doc.viewport.pan_x = orig_pan_x + (pt.x - start_client.x) as f32;
-            st.doc.viewport.pan_y = orig_pan_y + (pt.y - start_client.y) as f32;
-            let (iw, ih) = (st.doc.width(), st.doc.height());
-            st.doc.viewport.clamp_pan(canvas_rc, iw, ih);
-            if (st.doc.viewport.pan_x - prev_x).abs() < 1e-4
-                && (st.doc.viewport.pan_y - prev_y).abs() < 1e-4
-            {
-                return false;
-            }
-            if st.doc.strip.is_some() || st.doc.crop_rect.is_some() {
-                st.layout.sync_cut_confirm_button(&st.doc);
-            }
-            true
-        }
-        DragAction::NewStrip {
-            anchor_img,
-            anchor_client,
-            mut locked,
-            had_existing,
-        } => {
-            let dx = (pt.x - anchor_client.x).abs();
-            let dy = (pt.y - anchor_client.y).abs();
-            if locked.is_none() && (dx >= 6 || dy >= 6) {
-                locked = Some(match st.doc.strip_axis {
-                    StripAxisMode::Row => StripOrientation::Horizontal,
-                    StripAxisMode::Column => StripOrientation::Vertical,
-                    StripAxisMode::Auto => {
-                        if dx >= dy {
-                            StripOrientation::Vertical
-                        } else {
-                            StripOrientation::Horizontal
-                        }
-                    }
-                });
-                st.drag = DragAction::NewStrip {
-                    anchor_img,
-                    anchor_client,
-                    locked,
-                    had_existing,
-                };
-            }
-            if let Some(orientation) = locked {
-                let cur = st.doc.viewport.client_to_image_clamped(
-                    pt,
-                    canvas_rc,
-                    st.doc.width(),
-                    st.doc.height(),
-                );
-                let (start, end) = match orientation {
-                    StripOrientation::Vertical => (anchor_img.x, cur.x),
-                    StripOrientation::Horizontal => (anchor_img.y, cur.y),
-                };
-                let next = Some(StripSelection {
-                    orientation,
-                    start,
-                    end,
-                });
-                if st.doc.strip == next {
-                    return false;
-                }
-                st.doc.strip = next;
-                st.layout.sync_cut_confirm_button(&st.doc);
-                return true;
-            }
-            false
-        }
-        DragAction::AdjustStrip {
-            handle,
-            orig,
-            anchor_img,
-        } => {
-            let cur = st.doc.viewport.client_to_image_clamped(
-                pt,
-                canvas_rc,
-                st.doc.width(),
-                st.doc.height(),
-            );
-            let (orig_a, orig_b) = orig.normalized();
-            let limit = match orig.orientation {
-                StripOrientation::Vertical => img_w,
-                StripOrientation::Horizontal => img_h,
-            };
-            let delta = match orig.orientation {
-                StripOrientation::Vertical => cur.x - anchor_img.x,
-                StripOrientation::Horizontal => cur.y - anchor_img.y,
-            };
-            let (next_a, next_b) = match handle {
-                CropHandle::StripStart => ((orig_a + delta).clamp(0, orig_b - 4), orig_b),
-                CropHandle::StripEnd => (orig_a, (orig_b + delta).clamp(orig_a + 4, limit)),
-                CropHandle::StripMove => {
-                    let span = orig_b - orig_a;
-                    let a = (orig_a + delta).clamp(0, (limit - span).max(0));
-                    (a, a + span)
-                }
-                _ => (orig_a, orig_b),
-            };
-            let next = Some(StripSelection {
-                orientation: orig.orientation,
-                start: next_a,
-                end: next_b,
-            });
-            if st.doc.strip == next {
-                return false;
-            }
-            st.doc.strip = next;
-            st.layout.sync_cut_confirm_button(&st.doc);
-            true
-        }
-        DragAction::NewCrop { anchor_img } => {
-            let cur = st.doc.viewport.client_to_image_clamped(
-                pt,
-                canvas_rc,
-                st.doc.width(),
-                st.doc.height(),
-            );
-            let next = Some(PhysicalRect::from_points(anchor_img, cur));
-            if st.doc.crop_rect == next {
-                return false;
-            }
-            st.doc.crop_rect = next;
-            st.layout.sync_cut_confirm_button(&st.doc);
-            true
-        }
-        DragAction::AdjustCrop {
-            handle,
-            orig,
-            anchor_img,
-        } => {
-            let cur = st.doc.viewport.client_to_image_clamped(
-                pt,
-                canvas_rc,
-                st.doc.width(),
-                st.doc.height(),
-            );
-            let dx = cur.x - anchor_img.x;
-            let dy = cur.y - anchor_img.y;
-            let min_sz = 12;
-            let mut l = orig.x;
-            let mut t = orig.y;
-            let mut r = orig.right();
-            let mut b = orig.bottom();
-            match handle {
-                CropHandle::Move => {
-                    let w = orig.width as i32;
-                    let h = orig.height as i32;
-                    l = (orig.x + dx).clamp(0, (img_w - w).max(0));
-                    t = (orig.y + dy).clamp(0, (img_h - h).max(0));
-                    r = l + w;
-                    b = t + h;
-                }
-                CropHandle::Left => l = (orig.x + dx).clamp(0, r - min_sz),
-                CropHandle::Right => r = (orig.right() + dx).clamp(l + min_sz, img_w),
-                CropHandle::Top => t = (orig.y + dy).clamp(0, b - min_sz),
-                CropHandle::Bottom => b = (orig.bottom() + dy).clamp(t + min_sz, img_h),
-                CropHandle::TopLeft => {
-                    l = (orig.x + dx).clamp(0, r - min_sz);
-                    t = (orig.y + dy).clamp(0, b - min_sz);
-                }
-                CropHandle::TopRight => {
-                    r = (orig.right() + dx).clamp(l + min_sz, img_w);
-                    t = (orig.y + dy).clamp(0, b - min_sz);
-                }
-                CropHandle::BottomRight => {
-                    r = (orig.right() + dx).clamp(l + min_sz, img_w);
-                    b = (orig.bottom() + dy).clamp(t + min_sz, img_h);
-                }
-                CropHandle::BottomLeft => {
-                    l = (orig.x + dx).clamp(0, r - min_sz);
-                    b = (orig.bottom() + dy).clamp(t + min_sz, img_h);
-                }
-                _ => {}
-            }
-            let next = Some(PhysicalRect::new(
-                l,
-                t,
-                (r - l).max(min_sz) as u32,
-                (b - t).max(min_sz) as u32,
-            ));
-            if st.doc.crop_rect == next {
-                return false;
-            }
-            st.doc.crop_rect = next;
-            st.layout.sync_cut_confirm_button(&st.doc);
-            true
-        }
-        DragAction::Annotating { anchor_img } => {
-            let mut cur = st.doc.viewport.client_to_image_clamped(
-                pt,
-                canvas_rc,
-                st.doc.width(),
-                st.doc.height(),
-            );
-            if shift && st.doc.canvas.active_tool == Some(ToolKind::Arrow) {
-                cur = crate::canvas::snap_45_degrees(anchor_img, cur);
-            }
-            st.doc.canvas.update_draw(anchor_img, cur);
-            true
-        }
-    }
-}
-
-fn finish_drag(st: &mut EditorWinState) -> Option<RenderScope> {
-    let scope = match st.drag {
-        DragAction::Idle => None,
-        DragAction::Panning { .. } => None,
-        DragAction::Annotating { .. } => {
-            st.doc.canvas.finish_draw();
-            // 标注落笔后底部「撤销/重做」图标可用态可能变化，刷新整窗状态栏。
-            Some(RenderScope::Full)
-        }
-        DragAction::NewStrip {
-            anchor_img,
-            had_existing,
-            ..
-        } => {
-            if !st
-                .doc
-                .strip
-                .is_some_and(|s| s.is_valid(st.doc.width(), st.doc.height()))
-            {
-                st.doc.strip = None;
-                // 若原先无选区且用户直接单击画布，在点击处立即落下一个可拖拽调节的裁切行/列
-                if !had_existing {
-                    st.doc.select_default_strip_at(anchor_img);
-                }
-            }
-            st.layout.sync_cut_confirm_button(&st.doc);
-            Some(RenderScope::CanvasOnly)
-        }
-        DragAction::NewCrop { .. } => {
-            if !st
-                .doc
-                .crop_rect
-                .is_some_and(|r| r.width >= 8 && r.height >= 8)
-            {
-                st.doc.crop_rect = None;
-            }
-            st.layout.sync_cut_confirm_button(&st.doc);
-            Some(RenderScope::CanvasOnly)
-        }
-        DragAction::AdjustStrip { .. } | DragAction::AdjustCrop { .. } => None,
-    };
-    st.drag = DragAction::Idle;
-    scope
-}
-
 fn cursor_for_handle(handle: CropHandle, strip_orient: Option<StripOrientation>) -> PCWSTR {
     match handle {
         CropHandle::StripStart | CropHandle::StripEnd => match strip_orient {
@@ -841,8 +372,8 @@ unsafe extern "system" fn editor_wnd_proc(
         WM_GETMINMAXINFO => {
             if let Ok(st) = cell.try_borrow() {
                 let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
-                mmi.ptMinTrackSize.x = (720.0 * st.scale).round() as i32;
-                mmi.ptMinTrackSize.y = (480.0 * st.scale).round() as i32;
+                mmi.ptMinTrackSize.x = (720.0 * st.ui.scale).round() as i32;
+                mmi.ptMinTrackSize.y = (480.0 * st.ui.scale).round() as i32;
             }
             LRESULT(0)
         }
@@ -857,7 +388,7 @@ unsafe extern "system" fn editor_wnd_proc(
                     let w = rc.right - rc.left;
                     let h = rc.bottom - rc.top;
                     if !IsZoomed(hwnd).as_bool() {
-                        let b = (6.0 * st.scale).round().max(5.0) as i32;
+                        let b = (6.0 * st.ui.scale).round().max(5.0) as i32;
                         let left = lx < b;
                         let right = lx >= w - b;
                         let top = ly < b;
@@ -887,7 +418,11 @@ unsafe extern "system" fn editor_wnd_proc(
                             return LRESULT(HTBOTTOM as isize);
                         }
                     }
-                    if st.layout.is_titlebar_drag_area(PhysicalPoint::new(lx, ly)) {
+                    if st
+                        .ui
+                        .layout
+                        .is_titlebar_drag_area(PhysicalPoint::new(lx, ly))
+                    {
                         return LRESULT(HTCAPTION as isize);
                     }
                 }
@@ -899,14 +434,14 @@ unsafe extern "system" fn editor_wnd_proc(
             let ch = ((lparam.0 >> 16) & 0xFFFF) as i32;
             if cw > 0 && ch > 0 {
                 if let Ok(mut st) = cell.try_borrow_mut() {
-                    st.width = cw;
-                    st.height = ch;
+                    st.ui.width = cw;
+                    st.ui.height = ch;
                     st.ensure_backbuffer();
-                    st.relayout();
-                    let canvas_rc = st.layout.canvas_rect;
-                    let (iw, ih) = (st.doc.width(), st.doc.height());
-                    st.doc.viewport.clamp_pan(canvas_rc, iw, ih);
-                    st.relayout();
+                    st.ui.relayout();
+                    let canvas_rc = st.ui.layout.canvas_rect;
+                    let (iw, ih) = (st.ui.doc.width(), st.ui.doc.height());
+                    st.ui.doc.viewport.clamp_pan(canvas_rc, iw, ih);
+                    st.ui.relayout();
                     st.request_full_repaint(hwnd);
                 }
             }
@@ -936,16 +471,19 @@ unsafe extern "system" fn editor_wnd_proc(
                         let EditorWinState {
                             backbuffer,
                             fonts,
-                            layout,
-                            doc,
+                            ui,
                             cache,
-                            topmost,
-                            hovered,
                             ..
                         } = &mut *st;
                         if let Some(bb) = backbuffer.as_mut() {
-                            render_editor_to_backbuffer(
-                                bb, fonts, layout, doc, cache, *topmost, *hovered, scope,
+                            render_editor(
+                                &mut EditorPaintTarget { buffer: bb, fonts },
+                                &ui.layout,
+                                &ui.doc,
+                                cache,
+                                ui.topmost,
+                                ui.hovered,
+                                scope,
                             );
                             st.chrome_dirty = false;
                             st.canvas_dirty = false;
@@ -968,32 +506,37 @@ unsafe extern "system" fn editor_wnd_proc(
                     track_mouse_leave(hwnd);
                     st.tracking = true;
                 }
-                if !matches!(st.drag, DragAction::Idle) {
-                    if update_drag(&mut st, pt, shift) {
+                if !matches!(st.ui.drag, DragAction::Idle) {
+                    if st.ui.update_drag(pt, shift) {
                         st.request_canvas_repaint(hwnd);
                     }
                 } else {
-                    let next_hov = st.layout.hit_test(pt).map(|h| h.id);
-                    let next_handle = if next_hov.is_none() && st.layout.canvas_rect.contains(pt) {
-                        match st.doc.active_tool {
-                            Some(EditorTool::StripCut) => {
-                                st.doc.hit_strip_handle(pt, st.layout.canvas_rect, st.scale)
-                            }
+                    let next_hov = st.ui.layout.hit_test(pt).map(|h| h.id);
+                    let next_handle = if next_hov.is_none() && st.ui.layout.canvas_rect.contains(pt)
+                    {
+                        match st.ui.doc.active_tool {
+                            Some(EditorTool::StripCut) => st.ui.doc.hit_strip_handle(
+                                pt,
+                                st.ui.layout.canvas_rect,
+                                st.ui.scale,
+                            ),
                             Some(EditorTool::RectCrop) => {
-                                st.doc.hit_crop_handle(pt, st.layout.canvas_rect, st.scale)
+                                st.ui
+                                    .doc
+                                    .hit_crop_handle(pt, st.ui.layout.canvas_rect, st.ui.scale)
                             }
                             Some(EditorTool::Annotate(_)) | None => None,
                         }
                     } else {
                         None
                     };
-                    if next_hov != st.hovered {
-                        st.hovered = next_hov;
-                        st.hovered_handle = next_handle;
+                    if next_hov != st.ui.hovered {
+                        st.ui.hovered = next_hov;
+                        st.ui.hovered_handle = next_handle;
                         st.request_full_repaint(hwnd);
-                    } else if next_handle != st.hovered_handle {
+                    } else if next_handle != st.ui.hovered_handle {
                         // 仅改变裁剪控点光标样式，不涉及像素变化，避免多余整窗重绘。
-                        st.hovered_handle = next_handle;
+                        st.ui.hovered_handle = next_handle;
                     }
                 }
             }
@@ -1002,8 +545,8 @@ unsafe extern "system" fn editor_wnd_proc(
         WM_MOUSELEAVE => {
             if let Ok(mut st) = cell.try_borrow_mut() {
                 st.tracking = false;
-                st.hovered_handle = None;
-                if st.hovered.take().is_some() {
+                st.ui.hovered_handle = None;
+                if st.ui.hovered.take().is_some() {
                     st.request_full_repaint(hwnd);
                 }
             }
@@ -1018,21 +561,21 @@ unsafe extern "system" fn editor_wnd_proc(
                 .try_borrow()
                 .ok()
                 .map(|st| {
-                    if st.hovered.is_some() {
+                    if st.ui.hovered.is_some() {
                         return IDC_HAND;
                     }
-                    if matches!(st.drag, DragAction::Panning { .. }) {
+                    if matches!(st.ui.drag, DragAction::Panning { .. }) {
                         return IDC_SIZEALL;
                     }
-                    if let Some(h) = st.hovered_handle {
-                        return cursor_for_handle(h, st.doc.strip.map(|s| s.orientation));
+                    if let Some(h) = st.ui.hovered_handle {
+                        return cursor_for_handle(h, st.ui.doc.strip.map(|s| s.orientation));
                     }
                     let mut pt = POINT::default();
                     let _ = GetCursorPos(&mut pt);
                     let _ = ScreenToClient(hwnd, &mut pt);
                     let client_pt = PhysicalPoint::new(pt.x, pt.y);
-                    if st.layout.canvas_rect.contains(client_pt) {
-                        return match st.doc.active_tool {
+                    if st.ui.layout.canvas_rect.contains(client_pt) {
+                        return match st.ui.doc.active_tool {
                             None => IDC_SIZEALL,
                             Some(EditorTool::Annotate(ToolKind::Text)) => IDC_IBEAM,
                             Some(
@@ -1054,14 +597,14 @@ unsafe extern "system" fn editor_wnd_proc(
         WM_MBUTTONDOWN => {
             let pt = mouse_point(lparam);
             if let Ok(mut st) = cell.try_borrow_mut() {
-                if st.layout.canvas_rect.contains(pt) {
-                    if st.hovered.take().is_some() {
+                if st.ui.layout.canvas_rect.contains(pt) {
+                    if st.ui.hovered.take().is_some() {
                         st.request_full_repaint(hwnd);
                     }
-                    st.drag = DragAction::Panning {
+                    st.ui.drag = DragAction::Panning {
                         start_client: pt,
-                        orig_pan_x: st.doc.viewport.pan_x,
-                        orig_pan_y: st.doc.viewport.pan_y,
+                        orig_pan_x: st.ui.doc.viewport.pan_x,
+                        orig_pan_y: st.ui.doc.viewport.pan_y,
                     };
                     SetCapture(hwnd);
                 }
@@ -1070,8 +613,8 @@ unsafe extern "system" fn editor_wnd_proc(
         }
         WM_MBUTTONUP => {
             if let Ok(mut st) = cell.try_borrow_mut() {
-                if matches!(st.drag, DragAction::Panning { .. }) {
-                    st.drag = DragAction::Idle;
+                if matches!(st.ui.drag, DragAction::Panning { .. }) {
+                    st.ui.drag = DragAction::Idle;
                     let _ = ReleaseCapture();
                 }
             }
@@ -1084,18 +627,18 @@ unsafe extern "system" fn editor_wnd_proc(
             let mut capture = false;
 
             if let Ok(mut st) = cell.try_borrow_mut() {
-                if let Some(hit) = st.layout.hit_test(pt) {
-                    deferred = handle_control_click(&mut st, hit.id);
+                if let Some(hit) = st.ui.layout.hit_test(pt) {
+                    deferred = st.ui.handle_control_click(hit.id);
                     st.request_full_repaint(hwnd);
-                } else if st.layout.canvas_rect.contains(pt) {
-                    let cleared_hover = st.hovered.take().is_some();
-                    let canvas_rc = st.layout.canvas_rect;
-                    match st.doc.active_tool {
+                } else if st.ui.layout.canvas_rect.contains(pt) {
+                    let cleared_hover = st.ui.hovered.take().is_some();
+                    let canvas_rc = st.ui.layout.canvas_rect;
+                    match st.ui.doc.active_tool {
                         None => {
-                            st.drag = DragAction::Panning {
+                            st.ui.drag = DragAction::Panning {
                                 start_client: pt,
-                                orig_pan_x: st.doc.viewport.pan_x,
-                                orig_pan_y: st.doc.viewport.pan_y,
+                                orig_pan_x: st.ui.doc.viewport.pan_x,
+                                orig_pan_y: st.ui.doc.viewport.pan_y,
                             };
                             capture = true;
                             if cleared_hover {
@@ -1103,26 +646,26 @@ unsafe extern "system" fn editor_wnd_proc(
                             }
                         }
                         Some(tool) => {
-                            let img_pt = st.doc.viewport.client_to_image_clamped(
+                            let img_pt = st.ui.doc.viewport.client_to_image_clamped(
                                 pt,
                                 canvas_rc,
-                                st.doc.width(),
-                                st.doc.height(),
+                                st.ui.doc.width(),
+                                st.ui.doc.height(),
                             );
                             match tool {
                                 EditorTool::StripCut => {
                                     if let (Some(h), Some(orig)) = (
-                                        st.doc.hit_strip_handle(pt, canvas_rc, st.scale),
-                                        st.doc.strip,
+                                        st.ui.doc.hit_strip_handle(pt, canvas_rc, st.ui.scale),
+                                        st.ui.doc.strip,
                                     ) {
-                                        st.drag = DragAction::AdjustStrip {
+                                        st.ui.drag = DragAction::AdjustStrip {
                                             handle: h,
                                             orig,
                                             anchor_img: img_pt,
                                         };
                                     } else {
-                                        let had_existing = st.doc.strip.take().is_some();
-                                        let initial_orient = match st.doc.strip_axis {
+                                        let had_existing = st.ui.doc.strip.take().is_some();
+                                        let initial_orient = match st.ui.doc.strip_axis {
                                             StripAxisMode::Row => {
                                                 Some(StripOrientation::Horizontal)
                                             }
@@ -1131,14 +674,14 @@ unsafe extern "system" fn editor_wnd_proc(
                                             }
                                             StripAxisMode::Auto => None,
                                         };
-                                        st.drag = DragAction::NewStrip {
+                                        st.ui.drag = DragAction::NewStrip {
                                             anchor_img: img_pt,
                                             anchor_client: pt,
                                             locked: initial_orient,
                                             had_existing,
                                         };
                                     }
-                                    st.sync_cut_confirm_button();
+                                    st.ui.sync_cut_confirm_button();
                                     capture = true;
                                     if cleared_hover {
                                         st.request_full_repaint(hwnd);
@@ -1148,19 +691,19 @@ unsafe extern "system" fn editor_wnd_proc(
                                 }
                                 EditorTool::RectCrop => {
                                     if let (Some(h), Some(orig)) = (
-                                        st.doc.hit_crop_handle(pt, canvas_rc, st.scale),
-                                        st.doc.crop_rect,
+                                        st.ui.doc.hit_crop_handle(pt, canvas_rc, st.ui.scale),
+                                        st.ui.doc.crop_rect,
                                     ) {
-                                        st.drag = DragAction::AdjustCrop {
+                                        st.ui.drag = DragAction::AdjustCrop {
                                             handle: h,
                                             orig,
                                             anchor_img: img_pt,
                                         };
                                     } else {
-                                        st.doc.crop_rect = None;
-                                        st.drag = DragAction::NewCrop { anchor_img: img_pt };
+                                        st.ui.doc.crop_rect = None;
+                                        st.ui.drag = DragAction::NewCrop { anchor_img: img_pt };
                                     }
-                                    st.sync_cut_confirm_button();
+                                    st.ui.sync_cut_confirm_button();
                                     capture = true;
                                     if cleared_hover {
                                         st.request_full_repaint(hwnd);
@@ -1169,9 +712,9 @@ unsafe extern "system" fn editor_wnd_proc(
                                     }
                                 }
                                 EditorTool::Annotate(kind) => {
-                                    st.doc.canvas.begin_draw(img_pt);
+                                    st.ui.doc.canvas.begin_draw(img_pt);
                                     if !matches!(kind, ToolKind::Text | ToolKind::Step) {
-                                        st.drag = DragAction::Annotating { anchor_img: img_pt };
+                                        st.ui.drag = DragAction::Annotating { anchor_img: img_pt };
                                         capture = true;
                                     }
                                     st.request_full_repaint(hwnd);
@@ -1191,9 +734,9 @@ unsafe extern "system" fn editor_wnd_proc(
         WM_LBUTTONUP => {
             let mut had_drag = false;
             if let Ok(mut st) = cell.try_borrow_mut() {
-                if !matches!(st.drag, DragAction::Idle) {
+                if !matches!(st.ui.drag, DragAction::Idle) {
                     had_drag = true;
-                    match finish_drag(&mut st) {
+                    match st.ui.finish_drag() {
                         Some(RenderScope::Full) => st.request_full_repaint(hwnd),
                         Some(RenderScope::CanvasOnly) => st.request_canvas_repaint(hwnd),
                         None => {}
@@ -1208,16 +751,16 @@ unsafe extern "system" fn editor_wnd_proc(
         WM_LBUTTONDBLCLK => {
             let pt = mouse_point(lparam);
             if let Ok(mut st) = cell.try_borrow_mut() {
-                if st.layout.hit_test(pt).is_none()
-                    && st.layout.canvas_rect.contains(pt)
-                    && st.doc.active_tool.is_none()
+                if st.ui.layout.hit_test(pt).is_none()
+                    && st.ui.layout.canvas_rect.contains(pt)
+                    && st.ui.doc.active_tool.is_none()
                 {
-                    if (st.doc.viewport.zoom - 1.0).abs() < 0.02 {
-                        st.fit_to_canvas();
+                    if (st.ui.doc.viewport.zoom - 1.0).abs() < 0.02 {
+                        st.ui.fit_to_canvas();
                     } else {
-                        st.doc.viewport.reset_actual_size();
+                        st.ui.doc.viewport.reset_actual_size();
                     }
-                    st.relayout();
+                    st.ui.relayout();
                     st.request_full_repaint(hwnd);
                 }
             }
@@ -1225,11 +768,11 @@ unsafe extern "system" fn editor_wnd_proc(
         }
         WM_RBUTTONUP => {
             if let Ok(mut st) = cell.try_borrow_mut() {
-                if st.doc.canvas.is_editing_text() {
-                    st.doc.canvas.commit_text();
+                if st.ui.doc.canvas.is_editing_text() {
+                    st.ui.doc.canvas.commit_text();
                     st.request_full_repaint(hwnd);
-                } else if st.doc.cancel_pending_cut() {
-                    st.relayout();
+                } else if st.ui.doc.cancel_pending_cut() {
+                    st.ui.relayout();
                     st.request_full_repaint(hwnd);
                 }
             }
@@ -1245,13 +788,14 @@ unsafe extern "system" fn editor_wnd_proc(
             let anchor = PhysicalPoint::new(pt.x, pt.y);
             if let Ok(mut st) = cell.try_borrow_mut() {
                 let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
-                if shift && matches!(st.doc.active_tool, Some(EditorTool::Annotate(_))) {
+                if shift && matches!(st.ui.doc.active_tool, Some(EditorTool::Annotate(_))) {
                     if st
+                        .ui
                         .doc
                         .canvas
                         .adjust_thickness(if delta > 0 { 1 } else { -1 })
                     {
-                        if st.hovered.is_some() {
+                        if st.ui.hovered.is_some() {
                             st.request_full_repaint(hwnd);
                         } else {
                             st.request_canvas_repaint(hwnd);
@@ -1264,7 +808,7 @@ unsafe extern "system" fn editor_wnd_proc(
                     } else {
                         (1.0 / 1.12f32).powf(steps)
                     };
-                    let canvas_rc = st.layout.canvas_rect;
+                    let canvas_rc = st.ui.layout.canvas_rect;
                     let center = if canvas_rc.contains(anchor) {
                         anchor
                     } else {
@@ -1273,13 +817,14 @@ unsafe extern "system" fn editor_wnd_proc(
                             canvas_rc.y + canvas_rc.height as i32 / 2,
                         )
                     };
-                    let (iw, ih) = (st.doc.width(), st.doc.height());
+                    let (iw, ih) = (st.ui.doc.width(), st.ui.doc.height());
                     if st
+                        .ui
                         .doc
                         .viewport
                         .zoom_around_point(factor, center, canvas_rc, iw, ih)
                     {
-                        st.relayout();
+                        st.ui.relayout();
                         st.request_full_repaint(hwnd);
                     }
                 }
@@ -1295,66 +840,71 @@ unsafe extern "system" fn editor_wnd_proc(
             if let Ok(mut st) = cell.try_borrow_mut() {
                 let mut dirty = false;
                 if vk == VK_RETURN.0 {
-                    if st.doc.canvas.is_editing_text() {
-                        st.doc.canvas.commit_text();
+                    if st.ui.doc.canvas.is_editing_text() {
+                        st.ui.doc.canvas.commit_text();
                         dirty = true;
-                    } else if st.doc.apply_pending_cut() {
-                        st.relayout();
+                    } else if st.ui.doc.apply_pending_cut() {
+                        st.ui.relayout();
                         dirty = true;
                     }
                 } else if vk == VK_ESCAPE.0 {
-                    if st.doc.canvas.is_editing_text() {
-                        st.doc.canvas.commit_text();
+                    if st.ui.doc.canvas.is_editing_text() {
+                        st.ui.doc.canvas.commit_text();
                         dirty = true;
-                    } else if st.doc.cancel_pending_cut() {
-                        st.relayout();
+                    } else if st.ui.doc.cancel_pending_cut() {
+                        st.ui.relayout();
                         dirty = true;
                     } else {
                         deferred = DeferredAction::Close;
                     }
                 } else if ctrl && vk == b'Z' as u16 && shift {
-                    if st.doc.redo() {
-                        st.relayout();
+                    if st.ui.doc.redo() {
+                        st.ui.relayout();
                         dirty = true;
                     }
                 } else if ctrl && vk == b'Z' as u16 {
-                    if st.doc.undo() {
-                        st.relayout();
+                    if st.ui.doc.undo() {
+                        st.ui.relayout();
                         dirty = true;
                     }
                 } else if ctrl && vk == b'Y' as u16 {
-                    if st.doc.redo() {
-                        st.relayout();
+                    if st.ui.doc.redo() {
+                        st.ui.relayout();
                         dirty = true;
                     }
                 } else if ctrl && vk == b'C' as u16 {
-                    deferred = DeferredAction::Copy(st.doc.export_frame());
+                    deferred = DeferredAction::Copy(st.ui.doc.export_frame());
                 } else if ctrl && vk == b'S' as u16 {
-                    deferred = DeferredAction::Save(st.doc.export_frame());
+                    deferred = DeferredAction::Save(st.ui.doc.export_frame());
                 } else if ctrl && vk == b'0' as u16 {
-                    st.fit_to_canvas();
-                    st.relayout();
+                    st.ui.fit_to_canvas();
+                    st.ui.relayout();
                     dirty = true;
                 } else if ctrl && vk == b'1' as u16 {
-                    st.doc.viewport.reset_actual_size();
-                    st.relayout();
+                    st.ui.doc.viewport.reset_actual_size();
+                    st.ui.relayout();
                     dirty = true;
                 } else if ctrl && (vk == VK_OEM_PLUS.0 || vk == VK_ADD.0) {
-                    let rc = st.layout.canvas_rect;
+                    let rc = st.ui.layout.canvas_rect;
                     let c =
                         PhysicalPoint::new(rc.x + rc.width as i32 / 2, rc.y + rc.height as i32 / 2);
-                    let (iw, ih) = (st.doc.width(), st.doc.height());
-                    if st.doc.viewport.zoom_around_point(1.2, c, rc, iw, ih) {
-                        st.relayout();
+                    let (iw, ih) = (st.ui.doc.width(), st.ui.doc.height());
+                    if st.ui.doc.viewport.zoom_around_point(1.2, c, rc, iw, ih) {
+                        st.ui.relayout();
                         dirty = true;
                     }
                 } else if ctrl && (vk == VK_OEM_MINUS.0 || vk == VK_SUBTRACT.0) {
-                    let rc = st.layout.canvas_rect;
+                    let rc = st.ui.layout.canvas_rect;
                     let c =
                         PhysicalPoint::new(rc.x + rc.width as i32 / 2, rc.y + rc.height as i32 / 2);
-                    let (iw, ih) = (st.doc.width(), st.doc.height());
-                    if st.doc.viewport.zoom_around_point(1.0 / 1.2, c, rc, iw, ih) {
-                        st.relayout();
+                    let (iw, ih) = (st.ui.doc.width(), st.ui.doc.height());
+                    if st
+                        .ui
+                        .doc
+                        .viewport
+                        .zoom_around_point(1.0 / 1.2, c, rc, iw, ih)
+                    {
+                        st.ui.relayout();
                         dirty = true;
                     }
                 }
@@ -1369,8 +919,8 @@ unsafe extern "system" fn editor_wnd_proc(
         WM_CHAR => {
             if let Some(ch) = char::from_u32(wparam.0 as u32) {
                 if let Ok(mut st) = cell.try_borrow_mut() {
-                    if st.doc.canvas.is_editing_text() && st.doc.canvas.push_text_char(ch) {
-                        if st.hovered.is_some() {
+                    if st.ui.doc.canvas.is_editing_text() && st.ui.doc.canvas.push_text_char(ch) {
+                        if st.ui.hovered.is_some() {
                             st.request_full_repaint(hwnd);
                         } else {
                             st.request_canvas_repaint(hwnd);
@@ -1382,13 +932,13 @@ unsafe extern "system" fn editor_wnd_proc(
         }
         WM_IME_STARTCOMPOSITION => {
             if let Ok(st) = cell.try_borrow() {
-                if let Some(edit) = &st.doc.canvas.editing_text {
-                    let (cx, cy) = st.doc.viewport.image_to_client(
+                if let Some(edit) = &st.ui.doc.canvas.editing_text {
+                    let (cx, cy) = st.ui.doc.viewport.image_to_client(
                         edit.pos.x as f32,
                         edit.pos.y as f32 + edit.font_size as f32,
-                        st.layout.canvas_rect,
-                        st.doc.width(),
-                        st.doc.height(),
+                        st.ui.layout.canvas_rect,
+                        st.ui.doc.width(),
+                        st.ui.doc.height(),
                     );
                     let himc = ImmGetContext(hwnd);
                     if !himc.is_invalid() {
