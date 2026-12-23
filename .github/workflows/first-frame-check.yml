@@ -1,0 +1,19 @@
+# 临时：开 PR 之前先跑一遍完整检查，合并前删除。
+name: first-frame-check (temp)
+on:
+  push:
+    branches: [ claude/first-frame ]
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
