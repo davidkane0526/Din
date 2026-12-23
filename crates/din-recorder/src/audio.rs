@@ -1,3 +1,4 @@
+use din_core::tr;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,12 +32,12 @@ pub enum AudioSource {
 impl AudioSource {
     pub const ALL: [Self; 4] = [Self::None, Self::System, Self::Microphone, Self::Both];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::None => "不录制声音",
-            Self::System => "系统声音",
-            Self::Microphone => "麦克风",
-            Self::Both => "系统 + 麦克风",
+            Self::None => tr!("不录制声音", "No sound"),
+            Self::System => tr!("系统声音", "System sound"),
+            Self::Microphone => tr!("麦克风", "Microphone"),
+            Self::Both => tr!("系统 + 麦克风", "System + microphone"),
         }
     }
 }

@@ -6,12 +6,12 @@
 //! - [`draw_overlay_layer`]：在第二阶段覆盖绘制吸顶标题栏、分色自动淡出提示胶囊、
 //!   现代半透明滚动条及全部下拉浮层菜单，彻底杜绝滚动文字穿透。
 
-use din_core::{PhysicalRect, Rgba};
+use din_core::{tr, trf, PhysicalRect, Rgba};
 
 use crate::config::AppConfig;
 use crate::floating_ui::{
-    draw_modern_button_themed, draw_modern_dropdown_themed, draw_modern_input_themed, ButtonStyle,
-    ButtonVariant,
+    button_width, draw_modern_button_themed, draw_modern_dropdown_themed, draw_modern_input_themed,
+    ButtonStyle, ButtonVariant,
 };
 use crate::icons::{draw_eye_icon, draw_file_icon, draw_folder_icon};
 use crate::render::Surface;
@@ -19,9 +19,9 @@ use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{PanelTheme, UiPalette, ACCENT, ACCENT_HOVER, DANGER, WHITE};
 
 use super::{
-    draw_tab_icon, ControlId, DropdownId, HitItem, InputId, NoticeKind, SettingsTab,
-    AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
-    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
+    draw_tab_icon, language_index, ControlId, DropdownId, HitItem, InputId, NoticeKind,
+    SettingsTab, AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
+    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, LANGUAGE_OPTIONS,
     MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
     MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LIGHT_OPTIONS,
     MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_GLASS_TONE_OPTIONS, MATERIAL_KIND_OPTIONS,
@@ -309,7 +309,7 @@ impl PageCtx<'_, '_> {
     ) {
         let s = self.scale();
         let ix = self.inner_x();
-        let btn_w = (btn_width_dp * s).round() as i32;
+        let btn_w = button_width(btn_width_dp, &[btn_label], s);
         let btn_x = self.content_x + self.content_w - self.pt.card_pad_x - btn_w;
         let btn_rc = PhysicalRect::new(
             btn_x,
@@ -372,7 +372,7 @@ impl PageCtx<'_, '_> {
             if i > 0 {
                 total_btns_w += btn_gap;
             }
-            total_btns_w += (act.width_dp * s).round() as i32;
+            total_btns_w += button_width(act.width_dp, &[act.label], s);
         }
         let header_y = row_y + top_pad;
         let btns_start_x = ix + iw - total_btns_w;
@@ -395,7 +395,7 @@ impl PageCtx<'_, '_> {
 
         let mut bx = btns_start_x;
         for act in actions {
-            let bw = (act.width_dp * s).round() as i32;
+            let bw = button_width(act.width_dp, &[act.label], s);
             let brc = PhysicalRect::new(bx, header_y, bw as u32, header_h as u32);
             draw_modern_button_themed(
                 self.surface,
@@ -667,7 +667,8 @@ impl PageCtx<'_, '_> {
         divider_below: bool,
     ) {
         let s = self.scale();
-        let val_w = (56.0 * s).round() as i32;
+        // 数值列固定宽度，换档时滑轨不会左右跳；英文的方位名更长，留宽一些。
+        let val_w = (if din_core::is_english() { 90.0 } else { 56.0 } * s).round() as i32;
         let track_w = (190.0 * s).round() as i32;
         let right = self.content_x + self.content_w - self.pt.card_pad_x;
         let track_x = right - val_w - track_w;
@@ -895,7 +896,10 @@ pub(super) fn draw_overlay_layer(
         DropdownId::MaterialKind(dark) => {
             let cur = cfg.material_set(dark).kind;
             (
-                MATERIAL_KIND_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_KIND_OPTIONS
+                    .iter()
+                    .map(|(_, l)| l.text())
+                    .collect(),
                 MATERIAL_KIND_OPTIONS
                     .iter()
                     .position(|(k, _)| *k == cur)
@@ -905,15 +909,22 @@ pub(super) fn draw_overlay_layer(
         DropdownId::MaterialTint(dark) => {
             let cur = cfg.material_set(dark).tint;
             (
-                MATERIAL_TINT_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_TINT_OPTIONS
+                    .iter()
+                    .map(|(_, l)| l.text())
+                    .collect(),
                 MATERIAL_TINT_OPTIONS
                     .iter()
                     .position(|(k, _)| *k == cur)
                     .unwrap_or(0),
             )
         }
+        DropdownId::Language => (
+            LANGUAGE_OPTIONS.iter().map(|(_, l)| l.text()).collect(),
+            language_index(cfg),
+        ),
         DropdownId::ThemeMode => (
-            THEME_MODE_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            THEME_MODE_OPTIONS.iter().map(|(_, l)| l.text()).collect(),
             THEME_MODE_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.theme_mode)
@@ -1029,7 +1040,7 @@ pub(super) fn draw_overlay_layer(
             (
                 MATERIAL_EDGE_THICKNESS_OPTIONS
                     .iter()
-                    .map(|(_, l)| *l)
+                    .map(|(_, l)| l.text())
                     .collect(),
                 MATERIAL_EDGE_THICKNESS_OPTIONS
                     .iter()
@@ -1040,7 +1051,10 @@ pub(super) fn draw_overlay_layer(
         DropdownId::MaterialStyle(dark) => {
             let cur = cfg.material_set(dark).style_new;
             (
-                MATERIAL_STYLE_OPTIONS.iter().map(|(_, l)| *l).collect(),
+                MATERIAL_STYLE_OPTIONS
+                    .iter()
+                    .map(|(_, l)| l.text())
+                    .collect(),
                 MATERIAL_STYLE_OPTIONS
                     .iter()
                     .position(|(v, _)| *v == cur)
@@ -1052,7 +1066,7 @@ pub(super) fn draw_overlay_layer(
             (
                 MATERIAL_STYLE_THICKNESS_OPTIONS
                     .iter()
-                    .map(|(_, l)| *l)
+                    .map(|(_, l)| l.text())
                     .collect(),
                 MATERIAL_STYLE_THICKNESS_OPTIONS
                     .iter()
@@ -1065,7 +1079,7 @@ pub(super) fn draw_overlay_layer(
             (
                 MATERIAL_STYLE_PERCENT_OPTIONS
                     .iter()
-                    .map(|(_, l)| *l)
+                    .map(|(_, l)| l.text())
                     .collect(),
                 MATERIAL_STYLE_PERCENT_OPTIONS
                     .iter()
@@ -1078,7 +1092,7 @@ pub(super) fn draw_overlay_layer(
             (
                 MATERIAL_STYLE_PERCENT_OPTIONS
                     .iter()
-                    .map(|(_, l)| *l)
+                    .map(|(_, l)| l.text())
                     .collect(),
                 MATERIAL_STYLE_PERCENT_OPTIONS
                     .iter()
@@ -1091,7 +1105,7 @@ pub(super) fn draw_overlay_layer(
             (
                 MATERIAL_EDGE_LIGHT_OPTIONS
                     .iter()
-                    .map(|(_, l)| *l)
+                    .map(|(_, l)| l.text())
                     .collect(),
                 MATERIAL_EDGE_LIGHT_OPTIONS
                     .iter()
@@ -1117,7 +1131,7 @@ pub(super) fn draw_overlay_layer(
             (
                 MATERIAL_GLASS_TONE_OPTIONS
                     .iter()
-                    .map(|(_, l)| *l)
+                    .map(|(_, l)| l.text())
                     .collect(),
                 MATERIAL_GLASS_TONE_OPTIONS
                     .iter()
@@ -1130,7 +1144,7 @@ pub(super) fn draw_overlay_layer(
             (
                 MATERIAL_BLEND_POLICY_OPTIONS
                     .iter()
-                    .map(|(_, l)| *l)
+                    .map(|(_, l)| l.text())
                     .collect(),
                 MATERIAL_BLEND_POLICY_OPTIONS
                     .iter()
@@ -1141,7 +1155,7 @@ pub(super) fn draw_overlay_layer(
         DropdownId::FloatingDockLayout => (
             FLOATING_DOCK_LAYOUT_OPTIONS
                 .iter()
-                .map(|(_, l)| *l)
+                .map(|(_, l)| l.text())
                 .collect(),
             FLOATING_DOCK_LAYOUT_OPTIONS
                 .iter()
@@ -1149,32 +1163,44 @@ pub(super) fn draw_overlay_layer(
                 .unwrap_or(0),
         ),
         DropdownId::HistoryLimit => (
-            HISTORY_LIMIT_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            HISTORY_LIMIT_OPTIONS
+                .iter()
+                .map(|(_, l)| l.text())
+                .collect(),
             HISTORY_LIMIT_OPTIONS
                 .iter()
                 .position(|(v, _)| *v == cfg.history_limit)
                 .unwrap_or(1),
         ),
         DropdownId::SnapMode => (
-            SNAP_MODE_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            SNAP_MODE_OPTIONS.iter().map(|(_, l)| l.text()).collect(),
             usize::from(cfg.default_window_snap),
         ),
         DropdownId::PinCardStyle => (
-            PIN_CARD_STYLE_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            PIN_CARD_STYLE_OPTIONS
+                .iter()
+                .map(|(_, l)| l.text())
+                .collect(),
             PIN_CARD_STYLE_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.pin_card_style)
                 .unwrap_or(0),
         ),
         DropdownId::PinGlowColor => (
-            PIN_GLOW_COLOR_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            PIN_GLOW_COLOR_OPTIONS
+                .iter()
+                .map(|(_, l)| l.text())
+                .collect(),
             PIN_GLOW_COLOR_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.pin_glow_color)
                 .unwrap_or(0),
         ),
         DropdownId::PinGlowThickness => (
-            PIN_GLOW_THICKNESS_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            PIN_GLOW_THICKNESS_OPTIONS
+                .iter()
+                .map(|(_, l)| l.text())
+                .collect(),
             PIN_GLOW_THICKNESS_OPTIONS
                 .iter()
                 .position(|(v, _)| *v == cfg.pin_glow_thickness)
@@ -1183,7 +1209,7 @@ pub(super) fn draw_overlay_layer(
         DropdownId::PinGlowBrightness => (
             PIN_GLOW_BRIGHTNESS_OPTIONS
                 .iter()
-                .map(|(_, l)| *l)
+                .map(|(_, l)| l.text())
                 .collect(),
             PIN_GLOW_BRIGHTNESS_OPTIONS
                 .iter()
@@ -1191,21 +1217,27 @@ pub(super) fn draw_overlay_layer(
                 .unwrap_or(2),
         ),
         DropdownId::PinGlowDisplay => (
-            PIN_GLOW_DISPLAY_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            PIN_GLOW_DISPLAY_OPTIONS
+                .iter()
+                .map(|(_, l)| l.text())
+                .collect(),
             PIN_GLOW_DISPLAY_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.pin_glow_display)
                 .unwrap_or(0),
         ),
         DropdownId::PinDoubleClick => (
-            PIN_DBLCLK_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            PIN_DBLCLK_OPTIONS.iter().map(|(_, l)| l.text()).collect(),
             PIN_DBLCLK_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.pin_double_click)
                 .unwrap_or(0),
         ),
         DropdownId::SaveNameFormat => (
-            SAVE_NAME_FORMAT_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            SAVE_NAME_FORMAT_OPTIONS
+                .iter()
+                .map(|(_, l)| l.text())
+                .collect(),
             SAVE_NAME_FORMAT_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.save_name_format)
@@ -1247,14 +1279,14 @@ pub(super) fn draw_overlay_layer(
                 .unwrap_or(1),
         ),
         DropdownId::OcrEngine => (
-            OCR_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            OCR_OPTIONS.iter().map(|(_, l)| l.text()).collect(),
             OCR_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.ocr_engine)
                 .unwrap_or(0),
         ),
         DropdownId::AiProtocol => (
-            AI_PROTOCOL_OPTIONS.iter().map(|(_, l)| *l).collect(),
+            AI_PROTOCOL_OPTIONS.iter().map(|(_, l)| l.text()).collect(),
             AI_PROTOCOL_OPTIONS
                 .iter()
                 .position(|(k, _)| *k == cfg.ai_ocr_protocol)
@@ -1413,7 +1445,7 @@ fn draw_sidebar(
     } else if snap.search_focused {
         "▏".to_string()
     } else {
-        "搜索设置".to_string()
+        tr!("搜索设置", "Search settings").to_string()
     };
     texts.push(TextRun {
         x: search_rc.x + (30.0 * s).round() as i32,
@@ -1519,8 +1551,8 @@ fn draw_sidebar(
         color: p.text_muted,
     });
     let status = match &snap.update_available {
-        Some(latest) => format!("可更新至 {latest}"),
-        None => "已是最新版本".to_string(),
+        Some(latest) => trf!("可更新至 {latest}", "{latest} available"),
+        None => tr!("已是最新版本", "Up to date").to_string(),
     };
     texts.push(TextRun {
         x: pad_x + (2.0 * s).round() as i32,

@@ -1,6 +1,6 @@
 //! Epic Pen 风格桌面悬浮图标与双方向（竖向/横向）展开工具坞布局及自绘渲染。
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, PhysicalPoint, PhysicalRect, Rgba};
 
 use crate::canvas::ToolKind;
 use crate::icons::{
@@ -318,69 +318,172 @@ pub fn toolbar_tooltip_spec(
     match btn {
         ToolbarBtn::ToggleExpand => {
             if expanded {
-                ("收起画笔面板（按住可拖动）", &[])
+                (
+                    tr!(
+                        "收起画笔面板（按住可拖动）",
+                        "Collapse pen panel (hold to drag)"
+                    ),
+                    &[],
+                )
             } else {
-                ("展开 Din 桌面画笔（按住可拖动）", &["Shift+F1"])
+                (
+                    tr!(
+                        "展开 Din 桌面画笔（按住可拖动）",
+                        "Open Din screen pen (hold to drag)"
+                    ),
+                    &["Shift+F1"],
+                )
             }
         }
         ToolbarBtn::ToggleOrientation => match orientation {
-            DockOrientation::Vertical => ("切换为横向工具栏", &[]),
-            DockOrientation::Horizontal => ("切换为竖向工具坞", &[]),
+            DockOrientation::Vertical => {
+                (tr!("切换为横向工具栏", "Switch to horizontal toolbar"), &[])
+            }
+            DockOrientation::Horizontal => {
+                (tr!("切换为竖向工具坞", "Switch to vertical dock"), &[])
+            }
         },
         ToolbarBtn::ClickThrough => {
             if state.click_through {
-                ("光标：正在操作桌面（选一支笔继续画）", &["Esc"])
+                (
+                    tr!(
+                        "光标：正在操作桌面（选一支笔继续画）",
+                        "Pointer: using the desktop (pick a pen to draw)"
+                    ),
+                    &["Esc"],
+                )
             } else {
-                ("光标：操作桌面，标注保留", &["Esc"])
+                (
+                    tr!(
+                        "光标：操作桌面，标注保留",
+                        "Pointer: use the desktop, keep drawings"
+                    ),
+                    &["Esc"],
+                )
             }
         }
-        ToolbarBtn::Tool(DrawTool::Pen) => ("画笔（再按 1 回到光标）", &["1"]),
-        ToolbarBtn::Tool(DrawTool::Highlighter) => ("荧光笔", &["2"]),
-        ToolbarBtn::Tool(DrawTool::Laser) => ("激光渐隐笔", &["3"]),
+        ToolbarBtn::Tool(DrawTool::Pen) => (
+            tr!(
+                "画笔（再按 1 回到光标）",
+                "Pen (press 1 again for the pointer)"
+            ),
+            &["1"],
+        ),
+        ToolbarBtn::Tool(DrawTool::Highlighter) => (tr!("荧光笔", "Highlighter"), &["2"]),
+        ToolbarBtn::Tool(DrawTool::Laser) => (tr!("激光渐隐笔", "Fading laser pen"), &["3"]),
         ToolbarBtn::Tool(DrawTool::Shape) => match state.shape_kind {
-            DrawShapeKind::Line => ("图形：直线（再点或右键切换）", &["4"]),
-            DrawShapeKind::Arrow => ("图形：箭头（再点或右键切换）", &["4"]),
-            DrawShapeKind::Circle => ("图形：圆形（再点或右键切换）", &["4"]),
-            DrawShapeKind::Ellipse => ("图形：椭圆（再点或右键切换）", &["4"]),
-            DrawShapeKind::Rect => ("图形：矩形（再点或右键切换）", &["4"]),
+            DrawShapeKind::Line => (
+                tr!(
+                    "图形：直线（再点或右键切换）",
+                    "Shape: line (click again or right-click to change)"
+                ),
+                &["4"],
+            ),
+            DrawShapeKind::Arrow => (
+                tr!(
+                    "图形：箭头（再点或右键切换）",
+                    "Shape: arrow (click again or right-click to change)"
+                ),
+                &["4"],
+            ),
+            DrawShapeKind::Circle => (
+                tr!(
+                    "图形：圆形（再点或右键切换）",
+                    "Shape: circle (click again or right-click to change)"
+                ),
+                &["4"],
+            ),
+            DrawShapeKind::Ellipse => (
+                tr!(
+                    "图形：椭圆（再点或右键切换）",
+                    "Shape: ellipse (click again or right-click to change)"
+                ),
+                &["4"],
+            ),
+            DrawShapeKind::Rect => (
+                tr!(
+                    "图形：矩形（再点或右键切换）",
+                    "Shape: rectangle (click again or right-click to change)"
+                ),
+                &["4"],
+            ),
         },
-        ToolbarBtn::Tool(DrawTool::Text) => ("文字（支持中文 IME）", &["5"]),
-        ToolbarBtn::Tool(DrawTool::Eraser) => ("橡皮擦（点击图元擦除）", &["6"]),
-        ToolbarBtn::Size(0) => ("线宽：细", &[]),
-        ToolbarBtn::Size(1) => ("线宽：中", &[]),
-        ToolbarBtn::Size(_) => ("线宽：粗", &[]),
+        ToolbarBtn::Tool(DrawTool::Text) => (tr!("文字（支持中文 IME）", "Text"), &["5"]),
+        ToolbarBtn::Tool(DrawTool::Eraser) => (
+            tr!(
+                "橡皮擦（点击图元擦除）",
+                "Eraser (click a drawing to erase it)"
+            ),
+            &["6"],
+        ),
+        ToolbarBtn::Size(0) => (tr!("线宽：细", "Line width: thin"), &[]),
+        ToolbarBtn::Size(1) => (tr!("线宽：中", "Line width: medium"), &[]),
+        ToolbarBtn::Size(_) => (tr!("线宽：粗", "Line width: thick"), &[]),
         ToolbarBtn::Color(idx) => {
             if state.hidden_colors.get(idx).copied().unwrap_or(false) {
-                ("该颜色图层已隐藏（点击恢复显示）", &[])
+                (
+                    tr!(
+                        "该颜色图层已隐藏（点击恢复显示）",
+                        "This color is hidden (click to show it)"
+                    ),
+                    &[],
+                )
             } else if state.color_idx == idx {
-                ("当前画笔颜色（再点或右键隐藏该色标注）", &[])
+                (
+                    tr!(
+                        "当前画笔颜色（再点或右键隐藏该色标注）",
+                        "Current pen color (click again or right-click to hide it)"
+                    ),
+                    &[],
+                )
             } else {
-                ("切换画笔颜色（右键可单独隐藏/显示该色标注）", &[])
+                (
+                    tr!(
+                        "切换画笔颜色（右键可单独隐藏/显示该色标注）",
+                        "Change pen color (right-click to hide or show it)"
+                    ),
+                    &[],
+                )
             }
         }
         ToolbarBtn::BoardCycle => match state.board {
-            BoardMode::Transparent => ("切换至白板", &["B"]),
-            BoardMode::Whiteboard => ("切换至黑板", &["B"]),
-            BoardMode::Blackboard => ("恢复透明桌面", &["B"]),
+            BoardMode::Transparent => (tr!("切换至白板", "Switch to whiteboard"), &["B"]),
+            BoardMode::Whiteboard => (tr!("切换至黑板", "Switch to blackboard"), &["B"]),
+            BoardMode::Blackboard => (tr!("恢复透明桌面", "Back to transparent desktop"), &["B"]),
         },
         ToolbarBtn::ToggleInkVisible => {
             if state.ink_visible {
-                ("隐藏所有标注（不擦除）", &["H"])
+                (
+                    tr!("隐藏所有标注（不擦除）", "Hide all drawings (keeps them)"),
+                    &["H"],
+                )
             } else {
-                ("显示已隐藏标注", &["H"])
+                (tr!("显示已隐藏标注", "Show hidden drawings"), &["H"])
             }
         }
         ToolbarBtn::Spotlight => {
             if state.spotlight.enabled {
-                ("关闭聚光灯（滚轮调半径）", &["S"])
+                (
+                    tr!(
+                        "关闭聚光灯（滚轮调半径）",
+                        "Turn off spotlight (wheel changes size)"
+                    ),
+                    &["S"],
+                )
             } else {
-                ("开启聚光灯", &["S"])
+                (tr!("开启聚光灯", "Turn on spotlight"), &["S"])
             }
         }
-        ToolbarBtn::Undo => ("撤销", &["Ctrl+Z"]),
-        ToolbarBtn::Redo => ("重做", &["Ctrl+Y"]),
-        ToolbarBtn::Clear => ("清空画布", &["C"]),
-        ToolbarBtn::Collapse => ("收起面板并隐藏屏幕标注（不删除，展开恢复）", &[]),
+        ToolbarBtn::Undo => (tr!("撤销", "Undo"), &["Ctrl+Z"]),
+        ToolbarBtn::Redo => (tr!("重做", "Redo"), &["Ctrl+Y"]),
+        ToolbarBtn::Clear => (tr!("清空画布", "Clear canvas"), &["C"]),
+        ToolbarBtn::Collapse => (
+            tr!(
+                "收起面板并隐藏屏幕标注（不删除，展开恢复）",
+                "Collapse panel and hide drawings (reopen to restore)"
+            ),
+            &[],
+        ),
     }
 }
 

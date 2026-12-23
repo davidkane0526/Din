@@ -5,11 +5,12 @@
 //! - 各标注工具专属的二级样式条与滑块/下拉弹层布局；
 //! - 悬浮自动展开滑块、过渡安全区判定与滑块拖拽数值同步。
 
-use din_core::{PhysicalPoint, PhysicalRect};
+use din_core::{tr, PhysicalPoint, PhysicalRect};
 
 use crate::canvas::{
     ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode, ToolKind,
 };
+use crate::floating_ui::fit_width;
 use crate::text::{measure_text_width, TextStyle};
 use crate::theme::ToolbarTheme;
 
@@ -167,7 +168,18 @@ impl CaptureSession {
         let pad = (6.0 * scale).round() as i32;
         let row_h = (30.0 * scale).round() as i32;
         let row_gap = (2.0 * scale).round() as i32;
-        let item_w = (158.0 * scale).round() as i32;
+        // 图标 36 + 快捷键 54 + 右边距 8 之外留给文字。
+        let labels = match self.toolbar_menu {
+            ToolbarMenu::ArrowGroup => [tr!("箭头", "Arrow"), tr!("折线", "Polyline")],
+            _ => [tr!("文本", "Text"), tr!("水印", "Watermark")],
+        };
+        let item_w = fit_width(
+            (158.0 * scale).round() as i32,
+            &labels,
+            TextStyle::UiRegular,
+            102.0,
+            scale,
+        );
         let menu_w = item_w + pad * 2;
         let menu_h = pad * 2 + row_h * 2 + row_gap;
         let gap_y = (8.0 * scale).round() as i32;
@@ -194,12 +206,12 @@ impl CaptureSession {
         );
         let items = match self.toolbar_menu {
             ToolbarMenu::ArrowGroup => [
-                (ToolKind::Arrow, "箭头", "Shift+3", r0),
-                (ToolKind::Polyline, "折线", "Shift+2", r1),
+                (ToolKind::Arrow, tr!("箭头", "Arrow"), "Shift+3", r0),
+                (ToolKind::Polyline, tr!("折线", "Polyline"), "Shift+2", r1),
             ],
             ToolbarMenu::TextGroup => [
-                (ToolKind::Text, "文本", "Shift+8", r0),
-                (ToolKind::Watermark, "水印", "Shift+-", r1),
+                (ToolKind::Text, tr!("文本", "Text"), "Shift+8", r0),
+                (ToolKind::Watermark, tr!("水印", "Watermark"), "Shift+-", r1),
             ],
             ToolbarMenu::None | ToolbarMenu::ShapeGroup | ToolbarMenu::Qr => return None,
         };
@@ -223,7 +235,13 @@ impl CaptureSession {
         let pad = (6.0 * scale).round() as i32;
         let row_h = (30.0 * scale).round() as i32;
         let row_gap = (2.0 * scale).round() as i32;
-        let item_w = (128.0 * scale).round() as i32;
+        let item_w = fit_width(
+            (128.0 * scale).round() as i32,
+            &ShapeKind::ALL.map(ShapeKind::label),
+            TextStyle::UiRegular,
+            62.0,
+            scale,
+        );
         let menu_w = item_w + pad * 2;
         let menu_h = pad * 2 + row_h * 4 + row_gap * 3;
         let gap_y = (8.0 * scale).round() as i32;
@@ -413,7 +431,13 @@ impl CaptureSession {
                 if self.canvas.shape_kind != ShapeKind::Line {
                     specs.push(Some((
                         StyleWidget::ShapeFill,
-                        (62.0 * scale).round() as i32,
+                        fit_width(
+                            (62.0 * scale).round() as i32,
+                            &[tr!("填充", "Fill")],
+                            TextStyle::UiCaption,
+                            26.0,
+                            scale,
+                        ),
                     )));
                 }
                 specs.push(Some((
@@ -519,7 +543,13 @@ impl CaptureSession {
                 specs.push(None);
                 specs.push(Some((
                     StyleWidget::MosaicEffectPill,
-                    (92.0 * scale).round() as i32,
+                    fit_width(
+                        (92.0 * scale).round() as i32,
+                        &MosaicEffect::ALL.map(MosaicEffect::label),
+                        TextStyle::UiCaption,
+                        28.0,
+                        scale,
+                    ),
                 )));
                 specs.push(Some((
                     StyleWidget::InlineMosaicSlider,
@@ -536,7 +566,13 @@ impl CaptureSession {
                 specs.push(None);
                 specs.push(Some((
                     StyleWidget::ClearAllBtn,
-                    (88.0 * scale).round() as i32,
+                    fit_width(
+                        (88.0 * scale).round() as i32,
+                        &[tr!("全部清除", "Clear all")],
+                        TextStyle::UiCaption,
+                        16.0,
+                        scale,
+                    ),
                 )));
             }
         }
@@ -686,7 +722,13 @@ impl CaptureSession {
             }
             StylePopover::MosaicEffect => {
                 let pad = (6.0 * scale).round() as i32;
-                let iw = (108.0 * scale).round() as i32;
+                let iw = fit_width(
+                    (108.0 * scale).round() as i32,
+                    &MosaicEffect::ALL.map(MosaicEffect::label),
+                    TextStyle::UiCaption,
+                    20.0,
+                    scale,
+                );
                 let ih = (28.0 * scale).round() as i32;
                 let pw = iw + pad * 2;
                 let ph = ih * 2 + pad * 2;
@@ -706,28 +748,28 @@ impl CaptureSession {
             StylePopover::Slider(target) => {
                 let (title, min, max, value, anchor_widget) = match target {
                     SliderTarget::CornerRadius => (
-                        "圆角",
+                        tr!("圆角", "Radius"),
                         0,
                         100,
                         self.canvas.shape_corner_radius.min(100),
                         StyleWidget::CornerRadiusBtn,
                     ),
                     SliderTarget::MosaicStrength => (
-                        "强度",
+                        tr!("强度", "Strength"),
                         4,
                         48,
                         self.canvas.mosaic_strength,
                         StyleWidget::InlineMosaicSlider,
                     ),
                     SliderTarget::WatermarkOpacity => (
-                        "透明",
+                        tr!("透明", "Opacity"),
                         5,
                         100,
                         self.canvas.watermark_opacity as u32,
                         StyleWidget::WatermarkOpacityBtn,
                     ),
                     SliderTarget::WatermarkSpacing => (
-                        "间距",
+                        tr!("间距", "Spacing"),
                         36,
                         240,
                         self.canvas.watermark_spacing,
@@ -735,63 +777,63 @@ impl CaptureSession {
                     ),
                     SliderTarget::MainSize => match self.canvas.active_tool {
                         Some(ToolKind::Text) => (
-                            "字号",
+                            tr!("字号", "Size"),
                             12,
                             80,
                             self.canvas.text_size,
                             StyleWidget::FontSizeBtn,
                         ),
                         Some(ToolKind::Watermark) => (
-                            "字号",
+                            tr!("字号", "Size"),
                             12,
                             64,
                             self.canvas.watermark_size,
                             StyleWidget::FontSizeBtn,
                         ),
                         Some(ToolKind::Step) => (
-                            "大小",
+                            tr!("大小", "Size"),
                             18,
                             90,
                             self.canvas.step_size,
                             StyleWidget::StepSizeBtn,
                         ),
                         Some(ToolKind::Mosaic) => (
-                            "画笔",
+                            tr!("画笔", "Brush"),
                             6,
                             100,
                             self.canvas.mosaic_brush_size,
                             StyleWidget::ThicknessBtn,
                         ),
                         Some(ToolKind::Eraser) => (
-                            "橡皮",
+                            tr!("橡皮", "Eraser"),
                             6,
                             100,
                             self.canvas.eraser_size,
                             StyleWidget::ThicknessBtn,
                         ),
                         Some(ToolKind::Shape) => (
-                            "边框",
+                            tr!("边框", "Border"),
                             1,
                             100,
                             self.canvas.thickness.round() as u32,
                             StyleWidget::ThicknessBtn,
                         ),
                         Some(ToolKind::Arrow) => (
-                            "箭头",
+                            tr!("箭头", "Arrow"),
                             1,
                             100,
                             self.canvas.thickness.round() as u32,
                             StyleWidget::ThicknessBtn,
                         ),
                         Some(ToolKind::Polyline) => (
-                            "折线",
+                            tr!("折线", "Polyline"),
                             1,
                             100,
                             self.canvas.thickness.round() as u32,
                             StyleWidget::ThicknessBtn,
                         ),
                         _ => (
-                            "画笔",
+                            tr!("画笔", "Pen"),
                             1,
                             100,
                             self.canvas.thickness.round() as u32,
@@ -811,7 +853,13 @@ impl CaptureSession {
                     0
                 };
                 let hint_h = (20.0 * scale).round() as i32;
-                let label_w = (42.0 * scale).round() as i32;
+                let label_w = fit_width(
+                    (42.0 * scale).round() as i32,
+                    &[title],
+                    TextStyle::UiCaption,
+                    4.0,
+                    scale,
+                );
                 let track_w = (126.0 * scale).round() as i32;
                 let val_w = (36.0 * scale).round() as i32;
                 let pw = pad_x * 2 + label_w + track_w + val_w + (16.0 * scale).round() as i32;
@@ -847,10 +895,10 @@ impl CaptureSession {
                     let chip_w = (inner_w - chip_gap * 3) / 4;
                     let cy = row_y + row_h + (8.0 * scale).round() as i32;
                     let defs = [
-                        ("直角", Some(0)),
+                        (tr!("直角", "Square"), Some(0)),
                         ("8", Some(8)),
                         ("24", Some(24)),
-                        ("胶囊", None),
+                        (tr!("胶囊", "Pill"), None),
                     ];
                     for (i, (label, val)) in defs.into_iter().enumerate() {
                         let cx = px + pad_x + i as i32 * (chip_w + chip_gap);

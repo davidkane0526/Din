@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use din_capture::gdi::capture_gdi;
-use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect, Tr};
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError, SurfaceRole};
 use din_stitch::{ScrollStitcher, StitchDirection, StitchUpdate};
 use tracing::{error, info, warn};
@@ -35,10 +35,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::floating_ui::{
     apply_cursor, begin_window_drag, blit_surface_with_texts, compute_floating_bar_pos,
     compute_popover_placement, draw_toolbar_button_bg_themed, draw_toolbar_divider_themed,
-    draw_toolbar_shell_themed, exclude_window_from_capture, mouse_point,
-    present_layered_premultiplied, render_popover_menu_layered, toolbar_icon_color_themed,
-    track_mouse_leave, window_scale_factor, CursorKind, FloatingTooltip, GlobalEscGuard,
-    HollowFrameWindow, PopoverMenuSpec, PopoverPlacement, WM_MOUSELEAVE,
+    draw_toolbar_shell_themed, exclude_window_from_capture, fit_width, mouse_point,
+    popover_card_width, present_layered_premultiplied, render_popover_menu_layered,
+    toolbar_icon_color_themed, track_mouse_leave, window_scale_factor, CursorKind, FloatingTooltip,
+    GlobalEscGuard, HollowFrameWindow, PopoverMenuSpec, PopoverPlacement, WM_MOUSELEAVE,
 };
 use crate::icons::{
     draw_autoscroll_icon, draw_chevron_icon, draw_horizontal_resize_icon, draw_image_edit_icon,
@@ -58,7 +58,10 @@ const STITCH_POPUP_CLASS: windows::core::PCWSTR = w!("Din.StitchPopupWindow");
 
 const DIRECTION_OPTIONS: [StitchDirection; 2] =
     [StitchDirection::Vertical, StitchDirection::Horizontal];
-const DIRECTION_MENU_ITEMS: [&str; 2] = ["纵向（向下）", "横向（向右）"];
+const DIRECTION_MENU_ITEMS: [Tr; 2] = [
+    Tr("纵向（向下）", "Vertical (down)"),
+    Tr("横向（向右）", "Horizontal (right)"),
+];
 const DIRECTION_POPUP_WIDTH_BASE: f32 = 136.0;
 
 const TIMER_CAPTURE: usize = 1;
@@ -354,28 +357,30 @@ enum StitchBtn {
 }
 
 impl StitchBtn {
-    const fn tooltip_parts(
+    fn tooltip_parts(
         self,
         direction: StitchDirection,
         auto_scrolling: bool,
     ) -> (&'static str, &'static [&'static str]) {
         match self {
-            Self::Direction => ("切换拼接方向", &[]),
+            Self::Direction => (tr!("切换拼接方向", "Change stitching direction"), &[]),
             Self::AutoScroll => {
                 if auto_scrolling {
-                    ("停止滚动", &[])
+                    (tr!("停止滚动", "Stop scrolling"), &[])
                 } else {
                     match direction {
-                        StitchDirection::Vertical => ("自动向下滚动", &[]),
-                        StitchDirection::Horizontal => ("自动向右滚动", &[]),
+                        StitchDirection::Vertical => (tr!("自动向下滚动", "Auto-scroll down"), &[]),
+                        StitchDirection::Horizontal => {
+                            (tr!("自动向右滚动", "Auto-scroll right"), &[])
+                        }
                     }
                 }
             }
-            Self::Annotate => ("编辑图片", &[]),
-            Self::Pin => ("贴图", &[]),
-            Self::Save => ("保存", &[]),
-            Self::Cancel => ("取消", &["Esc"]),
-            Self::Copy => ("复制", &[]),
+            Self::Annotate => (tr!("编辑图片", "Edit image"), &[]),
+            Self::Pin => (tr!("贴图", "Pin"), &[]),
+            Self::Save => (tr!("保存", "Save"), &[]),
+            Self::Cancel => (tr!("取消", "Cancel"), &["Esc"]),
+            Self::Copy => (tr!("复制", "Copy"), &[]),
         }
     }
 }
@@ -404,7 +409,13 @@ impl StitchBarLayout {
         let div_w = m.divider_w;
         let size_w = (114.0 * s).round() as i32;
         let arrow_w = (22.0 * s).round() as i32;
-        let dir_w = (76.0 * s).round() as i32;
+        let dir_w = fit_width(
+            (76.0 * s).round() as i32,
+            &DIRECTION_OPTIONS.map(StitchDirection::label),
+            TextStyle::UiRegular,
+            38.0,
+            s,
+        );
         let dir_h = (32.0 * s).round() as i32;
         let by = m.pad_y;
 
@@ -690,7 +701,7 @@ pub fn spawn_stitch_session(rect: PhysicalRect) -> Result<(), PlatformError> {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             STITCH_BAR_CLASS,
-            w!("Din 长截图"),
+            trw!("Din 长截图", "Din scrolling capture"),
             WS_POPUP | WS_VISIBLE,
             bar_x,
             bar_y,
@@ -843,7 +854,7 @@ fn render_direction_popup(state: &StitchSessionState) {
         return;
     };
     let spec = PopoverMenuSpec {
-        title: "拼接方向",
+        title: tr!("拼接方向", "Direction"),
         items: &DIRECTION_MENU_ITEMS,
         selected: direction_index(state.direction),
         hovered: state.popup_hovered,
@@ -863,7 +874,12 @@ fn update_direction_popup_placement(state: &mut StitchSessionState) -> bool {
         return false;
     }
     let scale = state.layout.m.scale;
-    let card_w = (DIRECTION_POPUP_WIDTH_BASE * scale).round() as i32;
+    let card_w = popover_card_width(
+        DIRECTION_POPUP_WIDTH_BASE,
+        tr!("拼接方向", "Direction"),
+        &DIRECTION_MENU_ITEMS,
+        scale,
+    );
     state.popup_placement = compute_popover_placement(
         state.bar_hwnd,
         state.layout.dir_pill_rect,
@@ -872,6 +888,15 @@ fn update_direction_popup_placement(state: &mut StitchSessionState) -> bool {
         scale,
     );
     state.popup_placement.is_some()
+}
+
+/// 界面快照脚本用：展开长截图条上的方向菜单。
+pub fn debug_open_popup() {
+    ACTIVE_STITCH.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            set_popup_open(state, true);
+        }
+    });
 }
 
 fn set_popup_open(state: &mut StitchSessionState, open: bool) {

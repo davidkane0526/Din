@@ -128,7 +128,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $env:DIN_UI_SNAPSHOT_DIR = $dir
           $p = Start-Process -FilePath target/release/din.exe -PassThru
-          if (-not $p.WaitForExit(300000)) {
+          if (-not $p.WaitForExit(600000)) {
             Write-Host 'snapshot script timed out'
             Stop-Process -Id $p.Id -Force
           }
@@ -137,6 +137,14 @@ jobs:
             Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | Copy-Item -Destination $dir
           }
           Write-Host ("snapshots: " + (Get-ChildItem $dir -Filter *.png).Count)
+          # 文字比留给它的位置宽时列出来，不用下载截图也能看到哪里会被截断。
+          $overflow = Join-Path $dir 'text-overflow.txt'
+          $lines = if (Test-Path $overflow) { @(Get-Content -LiteralPath $overflow -Encoding utf8) } else { @() }
+          $done = Join-Path $dir 'text-checked.txt'
+          $checked = if (Test-Path $done) { Get-Content -LiteralPath $done } else { 'script did not finish' }
+          $shots = @(Get-ChildItem $dir -Filter *.png).Count
+          $shotsEn = @(Get-ChildItem $dir -Filter en_*.png).Count
+          Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English), exit code $($p.ExitCode)%0A" + ($lines -join '%0A'))
 
       - name: Upload UI snapshots
         continue-on-error: true

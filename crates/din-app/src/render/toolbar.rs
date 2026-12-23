@@ -3,7 +3,7 @@
 //! 每个绘图组件同时提供对应的 collect_*_bounds 外包脏区计算函数，与增量渲染器严格对齐，
 //! 保证悬浮气泡、投影与弹层三角箭头在局部 BitBlt 刷新时零残影、零裁剪。
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, trf, PhysicalPoint, PhysicalRect, Rgba};
 
 use crate::canvas::{ArrowStyle, LineStyle, ShapeKind, StrokeMode, ToolKind};
 use crate::floating_ui::{draw_tooltip_card, measure_tooltip};
@@ -88,9 +88,9 @@ pub(super) fn collect_active_shape_bounds(
                 let max_r = (rect.width.min(rect.height) / 2).min(200);
                 let cur_r = corner_radius.round() as u32;
                 let badge = if cur_r >= max_r && max_r > 0 {
-                    format!("圆角 {cur_r}px · 最大")
+                    trf!("圆角 {cur_r}px · 最大", "Radius {cur_r}px · max")
                 } else {
-                    format!("圆角 {cur_r}px")
+                    trf!("圆角 {cur_r}px", "Radius {cur_r}px")
                 };
                 let bw = (measure_text_width(&badge, TextStyle::UiCaption, scale).ceil() as i32
                     + (16.0 * scale).round() as i32)
@@ -894,7 +894,7 @@ pub(crate) fn draw_toolbar_menu_only(
                     y: hl.y,
                     width: (pl.x - hl.x - 4).max(32),
                     height: hl.height as i32,
-                    text: "识别到二维码".into(),
+                    text: tr!("识别到二维码", "QR code found").into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Left,
                     color: ov().text_hint,
@@ -986,11 +986,23 @@ pub(crate) fn draw_toolbar_menu_only(
                 );
             }
             let (copy_text, copy_fg, copy_style) = if session.qr_copied {
-                ("已复制", SUCCESS_GREEN, TextStyle::UiSemibold)
+                (
+                    tr!("已复制", "Copied"),
+                    SUCCESS_GREEN,
+                    TextStyle::UiSemibold,
+                )
             } else if qr.is_url {
-                ("复制链接", ov().icon, TextStyle::UiRegular)
+                (
+                    tr!("复制链接", "Copy link"),
+                    ov().icon,
+                    TextStyle::UiRegular,
+                )
             } else {
-                ("复制内容", ov().icon, TextStyle::UiRegular)
+                (
+                    tr!("复制内容", "Copy content"),
+                    ov().icon,
+                    TextStyle::UiRegular,
+                )
             };
             texts.push(TextRun {
                 x: copy_l.x + label_off_x,
@@ -1023,7 +1035,7 @@ pub(crate) fn draw_toolbar_menu_only(
                     width: (open_l.width as i32 - label_off_x - (8.0 * scale).round() as i32)
                         .max(40),
                     height: open_l.height as i32,
-                    text: "打开链接".into(),
+                    text: tr!("打开链接", "Open link").into(),
                     style: TextStyle::UiRegular,
                     align: TextAlign::Left,
                     color: ACCENT,
@@ -1042,10 +1054,22 @@ fn toolbar_action_tooltip(
 ) -> (&'static str, &'static [&'static str]) {
     if action == ToolbarAction::Tool(ToolKind::Shape) {
         let label = match session.canvas.shape_kind {
-            ShapeKind::Line => "图形：直线（再点循环 / 右键选单）",
-            ShapeKind::Circle => "图形：圆形（再点循环 / 右键选单）",
-            ShapeKind::Ellipse => "图形：椭圆（再点循环 / 右键选单）",
-            ShapeKind::Rect => "图形：矩形（再点循环 / 右键选单）",
+            ShapeKind::Line => tr!(
+                "图形：直线（再点循环 / 右键选单）",
+                "Shape: line (click to cycle / right-click for menu)"
+            ),
+            ShapeKind::Circle => tr!(
+                "图形：圆形（再点循环 / 右键选单）",
+                "Shape: circle (click to cycle / right-click for menu)"
+            ),
+            ShapeKind::Ellipse => tr!(
+                "图形：椭圆（再点循环 / 右键选单）",
+                "Shape: ellipse (click to cycle / right-click for menu)"
+            ),
+            ShapeKind::Rect => tr!(
+                "图形：矩形（再点循环 / 右键选单）",
+                "Shape: rectangle (click to cycle / right-click for menu)"
+            ),
         };
         (label, &[])
     } else {
@@ -1207,7 +1231,7 @@ pub(crate) fn draw_style_bar_only(
                     width: (local.width as i32 - box_sz as i32 - (6.0 * scale).round() as i32)
                         .max(20),
                     height: local.height as i32,
-                    text: "填充".into(),
+                    text: tr!("填充", "Fill").into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Left,
                     color: if filled { ACCENT } else { ov().icon },
@@ -1416,7 +1440,7 @@ pub(crate) fn draw_style_bar_only(
                 let display = if editing {
                     format!("{}|", session.canvas.watermark_text)
                 } else if session.canvas.watermark_text.is_empty() {
-                    "点击输入水印".into()
+                    tr!("点击输入水印", "Enter watermark text").into()
                 } else {
                     session.canvas.watermark_text.clone()
                 };
@@ -1688,7 +1712,7 @@ pub(crate) fn draw_style_bar_only(
                     y: local.y,
                     width: local.width as i32,
                     height: local.height as i32,
-                    text: "全部清除".into(),
+                    text: tr!("全部清除", "Clear all").into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
                     color: DANGER,
@@ -2149,7 +2173,7 @@ pub(crate) fn draw_style_popup(
                 y: hint_rect.y - mb.y,
                 width: hint_rect.width as i32,
                 height: hint_rect.height as i32,
-                text: "也可以用滚轮调整。".into(),
+                text: tr!("也可以用滚轮调整。", "You can also use the mouse wheel.").into(),
                 style: TextStyle::UiCaption,
                 align: TextAlign::Left,
                 color: ov().text_hint,
@@ -2330,9 +2354,9 @@ pub(super) fn draw_active_shape_handles(
                 let max_r = (rect.width.min(rect.height) / 2).min(200);
                 let cur_r = corner_radius.round() as u32;
                 let badge = if cur_r >= max_r && max_r > 0 {
-                    format!("圆角 {cur_r}px · 最大")
+                    trf!("圆角 {cur_r}px · 最大", "Radius {cur_r}px · max")
                 } else {
-                    format!("圆角 {cur_r}px")
+                    trf!("圆角 {cur_r}px", "Radius {cur_r}px")
                 };
                 let bw = (measure_text_width(&badge, TextStyle::UiCaption, scale).ceil() as i32
                     + (16.0 * scale).round() as i32)

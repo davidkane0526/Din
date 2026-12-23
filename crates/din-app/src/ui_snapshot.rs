@@ -8,6 +8,7 @@
 //! 未设置该环境变量时所有入口都是空操作。
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
@@ -15,6 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
 
 static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 static SCENE: Mutex<String> = Mutex::new(String::new());
+/// 核对过宽度的文字段数，用来确认检查真的跑过。
+static CHECKED: AtomicUsize = AtomicUsize::new(0);
 
 fn dir() -> Option<&'static PathBuf> {
     DIR.get_or_init(|| {
@@ -128,6 +131,37 @@ pub fn dump(hwnd: HWND, width: i32, height: i32, bgra: &[u8], premultiplied: boo
     enc.set_depth(png::BitDepth::Eight);
     if let Ok(mut writer) = enc.write_header() {
         let _ = writer.write_image_data(&rgb);
+    }
+}
+
+/// 检查一段文字放不放得下：比绘制区域宽的记进 `text-overflow.txt`，截断和溢出不用只靠肉眼找。
+pub fn check_text_fit(text: &str, width: i32, needed: f32) {
+    CHECKED.fetch_add(1, Ordering::Relaxed);
+    if needed <= width as f32 + 0.5 {
+        return;
+    }
+    let Some(dir) = dir() else {
+        return;
+    };
+    let scene = match SCENE.lock() {
+        Ok(s) if !s.is_empty() => s.clone(),
+        _ => return,
+    };
+    let line = format!("{scene}\t{needed:.0} > {width}\t{text}\n");
+    let path = dir.join("text-overflow.txt");
+    let known = std::fs::read_to_string(&path).unwrap_or_default();
+    if !known.contains(&line) {
+        let _ = std::fs::write(&path, known + &line);
+    }
+}
+
+/// 脚本走完时记下核对过多少段文字；没有这个文件说明中途超时或退出了。
+pub fn write_summary() {
+    if let Some(dir) = dir() {
+        let _ = std::fs::write(
+            dir.join("text-checked.txt"),
+            CHECKED.load(Ordering::Relaxed).to_string(),
+        );
     }
 }
 

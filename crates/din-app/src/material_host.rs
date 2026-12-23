@@ -6,6 +6,7 @@
 //! - 同步 DWM 深浅标题栏属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`）、透明客户区扩展（`DwmExtendFrameIntoClientArea`）
 //!   以及屏蔽截屏属性（`WDA_EXCLUDEFROMCAPTURE` 透传至 `DKMaterial.BackdropHost`）。
 
+use din_core::{tr, trf};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::sync::Once;
@@ -529,40 +530,41 @@ impl WindowMaterial {
         self.translucent
     }
 
-    /// 返回适合设置页展示的材质引擎运行状态摘要。
-    pub fn status_summary(&self) -> String {
+    /// 设置页一行放得下的材质引擎状态：「已激活 · 持久亚克力」；第二项表示是否正常。
+    pub fn status_brief(&self) -> (String, bool) {
         let cfg = active_config();
         if !cfg.kind.is_enabled() {
-            return "已关闭背景材质（纯色模式）".to_string();
+            return (tr!("已关闭 · 纯色", "Off · solid color").to_string(), true);
         }
         match self.last_result {
             Some(res) if res.is_active() => {
                 if res.fallback_reason == MaterialFallbackReason::None {
-                    format!(
-                        "已激活：{}（{}）",
-                        res.requested.label(),
-                        res.actual.label()
+                    (
+                        trf!("已激活 · {}", "Active · {}", res.requested.label()),
+                        true,
                     )
                 } else {
-                    format!(
-                        "已降级：{}（{}，原因：{}）",
-                        res.actual.label(),
-                        res.requested.label(),
-                        res.fallback_reason.label()
+                    (
+                        trf!("已降级 · {}", "Reduced · {}", res.actual.label()),
+                        false,
                     )
                 }
             }
-            Some(res) => format!(
-                "未激活，已回退纯色（原因：{}）",
-                res.fallback_reason.label()
+            Some(_) => (
+                tr!("未激活，已回退纯色", "Not active, using a solid color").to_string(),
+                false,
             ),
-            None => {
-                if self.translucent {
-                    format!("已激活：{}", cfg.kind.label())
-                } else {
-                    "当前环境未启用透明合成，已使用纯色渲染".to_string()
-                }
+            None if self.translucent => {
+                (trf!("已激活 · {}", "Active · {}", cfg.kind.label()), true)
             }
+            None => (
+                tr!(
+                    "当前环境未启用透明合成，已使用纯色渲染",
+                    "Transparency isn't available, using a solid color"
+                )
+                .to_string(),
+                false,
+            ),
         }
     }
 
@@ -703,14 +705,14 @@ mod tests {
     }
 
     #[test]
-    fn status_summary_handles_disabled_state() {
+    fn status_brief_handles_disabled_state() {
         set_active_config(MaterialConfig {
             kind: MaterialKind::Solid,
             ..MaterialConfig::default()
         });
         let mat = WindowMaterial::new_panel(HWND::default(), SurfaceRole::MainPanel);
         assert!(!mat.is_translucent());
-        assert!(mat.status_summary().contains("纯色"));
+        assert!(mat.status_brief().0.contains("纯色"));
         set_active_config(MaterialConfig::default());
     }
 }

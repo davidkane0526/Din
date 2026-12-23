@@ -1,6 +1,6 @@
 //! 区域录屏浮动工具栏与选项弹层的布局与自绘渲染模块。
 
-use din_core::{PhysicalPoint, PhysicalRect};
+use din_core::{tr, PhysicalPoint, PhysicalRect, Tr};
 use din_recorder::{AudioSource, RecordFormat};
 use windows::Win32::Foundation::HWND;
 
@@ -19,11 +19,28 @@ use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::{ToolbarTheme, UiPalette, ACCENT, DANGER};
 
 pub(super) const DELAY_PRESETS: [u32; 6] = [0, 1, 2, 3, 5, 10];
-pub(super) const DELAY_LABELS: [&str; 6] = ["无延迟", "-1s", "-2s", "-3s", "-5s", "-10s"];
-pub(super) const FORMAT_LABELS: [&str; 2] = ["MP4 (H.264)", "GIF 动图"];
+pub(super) const DELAY_LABELS: [Tr; 6] = [
+    Tr("无延迟", "No delay"),
+    Tr::same("-1s"),
+    Tr::same("-2s"),
+    Tr::same("-3s"),
+    Tr::same("-5s"),
+    Tr::same("-10s"),
+];
+pub(super) const FORMAT_LABELS: [Tr; 2] = [Tr::same("MP4 (H.264)"), Tr("GIF 动图", "GIF")];
 pub(super) const FPS_PRESETS: [u32; 4] = [15, 24, 30, 60];
-pub(super) const FPS_LABELS: [&str; 4] = ["15FPS", "24FPS", "30FPS", "60FPS"];
-pub(super) const AUDIO_LABELS: [&str; 4] = ["不录制声音", "系统声音", "麦克风", "系统 + 麦克风"];
+pub(super) const FPS_LABELS: [Tr; 4] = [
+    Tr::same("15FPS"),
+    Tr::same("24FPS"),
+    Tr::same("30FPS"),
+    Tr::same("60FPS"),
+];
+pub(super) const AUDIO_LABELS: [Tr; 4] = [
+    Tr("不录制声音", "No sound"),
+    Tr("系统声音", "System sound"),
+    Tr("麦克风", "Microphone"),
+    Tr("系统 + 麦克风", "System + microphone"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RecordPopupKind {
@@ -34,16 +51,16 @@ pub(super) enum RecordPopupKind {
 }
 
 impl RecordPopupKind {
-    pub(super) const fn title(self) -> &'static str {
+    pub(super) fn title(self) -> &'static str {
         match self {
-            Self::Delay => "录制延迟",
-            Self::Format => "导出格式",
-            Self::Fps => "录制帧率",
-            Self::Audio => "声音采集",
+            Self::Delay => tr!("录制延迟", "Start delay"),
+            Self::Format => tr!("导出格式", "Format"),
+            Self::Fps => tr!("录制帧率", "Frame rate"),
+            Self::Audio => tr!("声音采集", "Audio"),
         }
     }
 
-    pub(super) const fn items(self) -> &'static [&'static str] {
+    pub(super) const fn items(self) -> &'static [Tr] {
         match self {
             Self::Delay => &DELAY_LABELS,
             Self::Format => &FORMAT_LABELS,
@@ -99,33 +116,41 @@ impl RecordBtn {
         show_input_hud: bool,
     ) -> (&'static str, &'static [&'static str]) {
         match self {
-            Self::TimerDelay => ("录制延迟", &[]),
-            Self::Format => ("导出格式 (MP4 / GIF)", &[]),
-            Self::Fps => ("切换帧率", &[]),
+            Self::TimerDelay => (tr!("录制延迟", "Start delay"), &[]),
+            Self::Format => (tr!("导出格式 (MP4 / GIF)", "Format (MP4 / GIF)"), &[]),
+            Self::Fps => (tr!("切换帧率", "Change frame rate"), &[]),
             Self::Audio => {
                 if format == RecordFormat::Gif {
-                    ("声音仅支持 MP4 格式", &[])
+                    (
+                        tr!("声音仅支持 MP4 格式", "Sound is only available for MP4"),
+                        &[],
+                    )
                 } else {
                     (audio.label(), &[])
                 }
             }
             Self::KeyMouseHud => {
                 if show_input_hud {
-                    ("键鼠实时提示：已开启", &[])
+                    (tr!("键鼠实时提示：已开启", "Show keys and clicks: on"), &[])
                 } else {
-                    ("键鼠实时提示：已关闭", &[])
+                    (
+                        tr!("键鼠实时提示：已关闭", "Show keys and clicks: off"),
+                        &[],
+                    )
                 }
             }
             Self::RecordToggle => match phase {
-                RecordPhase::Idle => ("开始录制", &[]),
-                RecordPhase::Countdown(_) => ("取消倒计时", &[]),
-                RecordPhase::Recording | RecordPhase::Paused => ("停止并保存", &[]),
+                RecordPhase::Idle => (tr!("开始录制", "Start recording"), &[]),
+                RecordPhase::Countdown(_) => (tr!("取消倒计时", "Cancel countdown"), &[]),
+                RecordPhase::Recording | RecordPhase::Paused => {
+                    (tr!("停止并保存", "Stop and save"), &[])
+                }
             },
             Self::PauseToggle => match phase {
-                RecordPhase::Paused => ("继续录制", &[]),
-                _ => ("暂停录制", &[]),
+                RecordPhase::Paused => (tr!("继续录制", "Resume recording"), &[]),
+                _ => (tr!("暂停录制", "Pause recording"), &[]),
             },
-            Self::Cancel => ("取消", &["Esc"]),
+            Self::Cancel => (tr!("取消", "Cancel"), &["Esc"]),
         }
     }
 }

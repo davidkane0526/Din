@@ -6,7 +6,7 @@ pub mod qr;
 pub mod translate;
 pub mod windows_native;
 
-use din_core::{CapturedFrame, PhysicalRect};
+use din_core::{tr, trf, CapturedFrame, PhysicalRect};
 use thiserror::Error;
 
 pub use ai_ocr::{AiApiProtocol, AiVisionOcrConfig, AiVisionOcrEngine};
@@ -24,13 +24,13 @@ pub use windows_native::{WindowsOcrConfig, WindowsOcrEngine};
 
 #[derive(Debug, Error)]
 pub enum OcrError {
-    #[error("无效的图像数据：{0}")]
+    #[error("{}", trf!("无效的图像数据：{}", "Invalid image data: {}", .0))]
     InvalidImage(String),
-    #[error("OCR 引擎不可用：{0}")]
+    #[error("{}", trf!("OCR 引擎不可用：{}", "OCR engine unavailable: {}", .0))]
     Unavailable(String),
-    #[error("OCR 识别失败：{0}")]
+    #[error("{}", trf!("OCR 识别失败：{}", "OCR failed: {}", .0))]
     Failed(String),
-    #[error("该引擎尚未完成本地组件配置：{0}")]
+    #[error("{}", trf!("该引擎尚未完成本地组件配置：{}", "This engine isn't set up yet: {}", .0))]
     NotConfigured(String),
 }
 
@@ -176,7 +176,9 @@ impl OcrManager {
         F: FnOnce(&CapturedFrame) -> Option<(&'static str, Result<OcrResult, OcrError>)>,
     {
         if frame.width() == 0 || frame.height() == 0 || frame.bgra.is_empty() {
-            return Err(OcrError::InvalidImage("图像尺寸为空".into()));
+            return Err(OcrError::InvalidImage(
+                tr!("图像尺寸为空", "The image is empty").into(),
+            ));
         }
 
         let can_fallback =
@@ -191,7 +193,7 @@ impl OcrManager {
                 Ok(empty) => {
                     if let Some((fb_name, Ok(r))) = try_windows(frame) {
                         if !r.is_empty() {
-                            return Ok((r, format!("{fb_name}（已回退）")));
+                            return Ok((r, trf!("{fb_name}（已回退）", "{fb_name} (fallback)")));
                         }
                     }
                     return Ok((empty, self.engine.name().to_string()));
@@ -204,7 +206,7 @@ impl OcrManager {
 
         if can_fallback {
             if let Some((fb_name, Ok(r))) = try_windows(frame) {
-                return Ok((r, format!("{fb_name}（已回退）")));
+                return Ok((r, trf!("{fb_name}（已回退）", "{fb_name} (fallback)")));
             }
         }
 
@@ -212,8 +214,7 @@ impl OcrManager {
             return Err(err);
         }
 
-        Err(OcrError::NotConfigured(format!(
-            "{} 当前未配置或不可用，请在设置中心「文字识别」页面填写对应参数",
+        Err(OcrError::NotConfigured(trf!("{} 当前未配置或不可用，请在设置中心「文字识别」页面填写对应参数", "{} isn't set up or available. Fill in its details in Settings, under \"Text recognition\".",
             self.engine.name()
         )))
     }

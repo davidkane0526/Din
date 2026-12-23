@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use din_core::{PhysicalPoint, PhysicalRect};
+use din_core::{tr, PhysicalPoint, PhysicalRect};
 use din_platform::{PlatformError, SurfaceRole};
 use din_recorder::{AudioSource, RecordFormat};
 use tracing::info;
@@ -36,8 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::floating_ui::{
     apply_cursor, begin_window_drag, compute_floating_bar_pos, compute_popover_placement,
-    mouse_point, track_mouse_leave, window_scale_factor, CursorKind, FloatingTooltip,
-    GlobalEscGuard, HollowFrameWindow, PopoverPlacement, WM_MOUSELEAVE,
+    mouse_point, popover_card_width, track_mouse_leave, window_scale_factor, CursorKind,
+    FloatingTooltip, GlobalEscGuard, HollowFrameWindow, PopoverPlacement, WM_MOUSELEAVE,
 };
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::FontSet;
@@ -183,7 +183,7 @@ pub fn spawn_record_session(rect: PhysicalRect) -> Result<(), PlatformError> {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             RECORD_BAR_CLASS,
-            w!("Din 区域录屏"),
+            trw!("Din 区域录屏", "Din region recording"),
             WS_POPUP | WS_VISIBLE,
             bar_x,
             bar_y,
@@ -383,7 +383,7 @@ fn update_active_popup_placement(state: &mut RecordSessionState) -> bool {
         return false;
     };
     let scale = state.layout.m.scale;
-    let card_w = (kind.card_width_base() * scale).round() as i32;
+    let card_w = popover_card_width(kind.card_width_base(), kind.title(), kind.items(), scale);
     let anchor = state.layout.button_rect(kind.trigger_button());
     state.popup_placement =
         compute_popover_placement(state.bar_hwnd, anchor, card_w, kind.items().len(), scale);
@@ -412,6 +412,21 @@ fn set_active_popup(state: &mut RecordSessionState, next: Option<RecordPopupKind
     }
     state.sync_hud_exclusions();
     state.present_bar(None);
+}
+
+/// 界面快照脚本用：依次展开录制条上的四个选项菜单。
+pub fn debug_open_popup(nth: usize) {
+    const KINDS: [RecordPopupKind; 4] = [
+        RecordPopupKind::Delay,
+        RecordPopupKind::Format,
+        RecordPopupKind::Fps,
+        RecordPopupKind::Audio,
+    ];
+    ACTIVE_RECORD.with(|slot| {
+        if let (Some(state), Some(&kind)) = (slot.borrow_mut().as_mut(), KINDS.get(nth)) {
+            set_active_popup(state, Some(kind));
+        }
+    });
 }
 
 fn begin_recording_now(state: &mut RecordSessionState) {
@@ -751,7 +766,7 @@ fn handle_bar_click(hwnd: HWND, pt: din_core::PhysicalPoint) {
             if let Some(worker) = stopping_worker {
                 // 立刻关闭录屏框与工具栏，后台线程无阻塞封装落盘并通过 WM_RECORD_FINISHED 弹完成卡片。
                 close_active_record();
-                crate::toast::show_pill_toast_ms("正在保存…".into(), 15_000);
+                crate::toast::show_pill_toast_ms(tr!("正在保存…", "Saving…").into(), 15_000);
                 worker.stop_and_save();
             }
         }

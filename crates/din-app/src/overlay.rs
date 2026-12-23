@@ -561,6 +561,15 @@ impl ActiveOverlay {
     }
 
     /// 确认复制当前选区（或当前悬停吸附区域 / 全屏）到剪贴板并结束蒙层。
+    /// 界面快照脚本用：直接改截图会话的状态（选中工具、展开菜单等）并重绘。
+    pub fn debug_with_session(&self, f: impl FnOnce(&mut CaptureSession)) {
+        if let Some(inner) = &self.inner {
+            let mut shared = inner.shared.borrow_mut();
+            f(&mut shared.session);
+            shared.invalidate_all();
+        }
+    }
+
     pub fn confirm_copy(&self) -> bool {
         let Some(inner) = &self.inner else {
             return false;
