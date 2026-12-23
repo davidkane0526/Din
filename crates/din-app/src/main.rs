@@ -42,7 +42,7 @@ mod ui_snapshot;
 mod updater;
 
 use din_ui_core::{
-    canvas, color_picker, config, history, icons, render, session, size_editor, text, theme,
+    canvas, color_picker, config, history, render, session, size_editor, text, theme,
 };
 
 use std::cell::RefCell;
@@ -90,9 +90,10 @@ const WM_LANGUAGE_CHANGED: u32 = WM_USER + 144;
 
 use crate::config::AppConfig;
 use crate::history::HistoryStore;
-use crate::overlay::{ActiveOverlay, OverlayOptions, PinViewport, WM_CAPTURE_DONE};
+use crate::overlay::{ActiveOverlay, OverlayOptions, WM_CAPTURE_DONE};
 use crate::session::CaptureOutcome;
 use crate::settings_ui::ActiveHotkeys;
+use din_ui_core::pin_viewport::PinViewport;
 
 struct AppController {
     hwnd: HWND,

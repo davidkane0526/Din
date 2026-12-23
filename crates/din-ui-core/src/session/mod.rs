@@ -474,6 +474,20 @@ pub enum SizeEditorClickResult {
 }
 
 impl CaptureSession {
+    /// 矩形中心所在显示器的缩放，找不到时用第一台。
+    pub fn scale_for_rect(&self, rect: PhysicalRect) -> f32 {
+        let center = PhysicalPoint::new(
+            rect.x + rect.width as i32 / 2,
+            rect.y + rect.height as i32 / 2,
+        );
+        self.monitors
+            .iter()
+            .find(|m| m.bounds.contains(center))
+            .or_else(|| self.monitors.first())
+            .map(|m| m.scale_factor().clamp(1.0, 3.0))
+            .unwrap_or(1.0)
+    }
+
     pub fn new(
         snapshot: CapturedFrame,
         monitors: Vec<MonitorInfo>,

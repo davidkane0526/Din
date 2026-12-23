@@ -42,7 +42,6 @@ use crate::render::Surface;
 use crate::text::{FontSet, TextRun};
 use crate::theme::{ToolbarTheme, TOOLBAR_BORDER};
 
-pub(crate) use din_ui_core::controls::*;
 pub(crate) use din_ui_core::popover::{
     compute_popover_placement_in_bounds, popover_card_width, rasterize_popover_menu,
     PopoverMenuSpec, PopoverPlacement,

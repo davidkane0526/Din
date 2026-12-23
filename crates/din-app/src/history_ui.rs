@@ -1,7 +1,8 @@
 use std::cell::RefCell;
 
-use din_core::{tr, trf, CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
+use din_core::tr;
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError, SurfaceRole};
+use din_ui_core::history_view::{HistoryControl, HistoryModel};
 use tracing::error;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -16,59 +17,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, button_width,
-    draw_modern_button_themed, draw_panel_card_themed, fit_width, mouse_point, track_mouse_leave,
-    window_scale_factor, ButtonStyle, ButtonVariant, CursorKind, WM_MOUSELEAVE,
+    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, mouse_point,
+    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
 };
 use crate::history::HistoryStore;
-use crate::material_host::{active_palette, WindowMaterial};
+use crate::material_host::WindowMaterial;
 use crate::pin;
-use crate::render::Surface;
-use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::{PanelTheme, ACCENT};
+use crate::text::FontSet;
 
 const HISTORY_CLASS: windows::core::PCWSTR = w!("Din.HistoryWindow");
-
-struct ThumbImage {
-    w: usize,
-    h: usize,
-    bgra: Vec<u8>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HistoryControl {
-    Card(usize),
-    Refresh,
-    ClearAll,
-    Pin,
-    Copy,
-    Save,
-    Delete,
-}
-
-#[derive(Clone, Copy)]
-struct HistoryHit {
-    id: HistoryControl,
-    rect: PhysicalRect,
-}
 
 struct HistoryWinState {
     hwnd: HWND,
     material: WindowMaterial,
-    scale: f32,
-    width: i32,
-    height: i32,
     fonts: FontSet,
     bgra: Vec<u8>,
-    store: HistoryStore,
-    thumbs: Vec<Option<ThumbImage>>,
-    selected: Option<usize>,
-    hovered: Option<HistoryControl>,
-    scroll_y: i32,
-    max_scroll: i32,
     tracking: bool,
-    toast: Option<&'static str>,
-    hits: Vec<HistoryHit>,
+    ui: HistoryModel,
 }
 
 thread_local! {
@@ -76,16 +41,6 @@ thread_local! {
 }
 
 /// 当前历史记录窗口是否处于打开状态。
-/// 历史记录里存的来源固定为中文（旧记录也是），显示时再换成当前语言。
-fn kind_label(kind: &str) -> &str {
-    match kind {
-        "复制" => tr!("复制", "Copy"),
-        "保存" => tr!("保存", "Save"),
-        "贴图" => tr!("贴图", "Pin"),
-        other => other,
-    }
-}
-
 pub fn is_open() -> bool {
     HISTORY_WIN.with(|slot| slot.borrow().is_some())
 }
@@ -121,9 +76,9 @@ pub fn refresh_if_open() {
     let hwnd_opt = HISTORY_WIN.with(|slot| {
         let mut guard = slot.borrow_mut();
         let st = guard.as_mut()?;
-        st.store = HistoryStore::open_default();
-        reload_store_and_thumbs(st);
-        st.toast = None;
+        st.ui.store = HistoryStore::open_default();
+        st.ui.reload();
+        st.ui.toast = None;
         Some(st.hwnd)
     });
     if let Some(hwnd) = hwnd_opt {
@@ -133,58 +88,14 @@ pub fn refresh_if_open() {
     }
 }
 
-fn build_thumbnail(frame: &CapturedFrame, max_w: usize, max_h: usize) -> ThumbImage {
-    let sw = frame.width() as usize;
-    let sh = frame.height() as usize;
-    let ratio = (max_w as f32 / sw.max(1) as f32)
-        .min(max_h as f32 / sh.max(1) as f32)
-        .min(1.0);
-    let tw = ((sw as f32 * ratio).round() as usize).max(1);
-    let th = ((sh as f32 * ratio).round() as usize).max(1);
-    let mut bgra = vec![0u8; tw * th * 4];
-    for y in 0..th {
-        let sy = (y * sh / th).min(sh - 1);
-        let src_row = sy * sw * 4;
-        let dst_row = y * tw * 4;
-        for x in 0..tw {
-            let sx = (x * sw / tw).min(sw - 1);
-            let s_off = src_row + sx * 4;
-            let d_off = dst_row + x * 4;
-            bgra[d_off..d_off + 4].copy_from_slice(&frame.bgra[s_off..s_off + 4]);
-        }
-    }
-    ThumbImage { w: tw, h: th, bgra }
-}
-
-fn reload_store_and_thumbs(st: &mut HistoryWinState) {
-    st.store.reload();
-    let max_w = (260.0 * st.scale).round() as usize;
-    let max_h = (150.0 * st.scale).round() as usize;
-    st.thumbs = st
-        .store
-        .entries()
-        .iter()
-        .map(|e| HistoryStore::load_frame(&e.path).map(|f| build_thumbnail(&f, max_w, max_h)))
-        .collect();
-    if st.store.entries().is_empty() {
-        st.selected = None;
-    } else if st
-        .selected
-        .is_none_or(|idx| idx >= st.store.entries().len())
-    {
-        st.selected = Some(0);
-    }
-    st.scroll_y = 0;
-}
-
 /// 打开或前置统一主题自绘的现代化缩略图截图历史中心。
 pub fn open_history_window() -> Result<(), PlatformError> {
     let existing = HISTORY_WIN.with(|slot| slot.borrow().as_ref().map(|s| s.hwnd));
     if let Some(hwnd) = existing {
         HISTORY_WIN.with(|slot| {
             if let Some(st) = slot.borrow_mut().as_mut() {
-                reload_store_and_thumbs(st);
-                st.toast = None;
+                st.ui.reload();
+                st.ui.toast = None;
             }
         });
         unsafe {
@@ -243,25 +154,14 @@ pub fn open_history_window() -> Result<(), PlatformError> {
     let ch = (rc.bottom - rc.top).max(1);
 
     let material = WindowMaterial::new_panel(hwnd, SurfaceRole::MainPanel);
-    let mut state = HistoryWinState {
+    let state = HistoryWinState {
         hwnd,
         material,
-        scale,
-        width: cw,
-        height: ch,
         fonts: FontSet::new(scale),
         bgra: vec![0u8; (cw as usize) * (ch as usize) * 4],
-        store: HistoryStore::open_default(),
-        thumbs: Vec::new(),
-        selected: None,
-        hovered: None,
-        scroll_y: 0,
-        max_scroll: 0,
         tracking: false,
-        toast: None,
-        hits: Vec::with_capacity(32),
+        ui: HistoryModel::new(HistoryStore::open_default(), scale, cw, ch),
     };
-    reload_store_and_thumbs(&mut state);
 
     HISTORY_WIN.with(|slot| {
         *slot.borrow_mut() = Some(state);
@@ -273,7 +173,7 @@ pub fn open_history_window() -> Result<(), PlatformError> {
     }
     HISTORY_WIN.with(|slot| {
         if let Some(st) = slot.borrow_mut().as_mut() {
-            st.material.on_shown(st.width, st.height, st.scale);
+            st.material.on_shown(st.ui.width, st.ui.height, st.ui.scale);
         }
     });
     unsafe {
@@ -282,494 +182,15 @@ pub fn open_history_window() -> Result<(), PlatformError> {
     Ok(())
 }
 
-fn blit_thumb_clipped(
-    dst: &mut [u8],
-    dst_size: (usize, usize),
-    thumb: &ThumbImage,
-    pos: PhysicalPoint,
-    clip_y: (i32, i32),
-) {
-    let (dst_w, dst_h) = dst_size;
-    let (clip_top, clip_bottom) = clip_y;
-    for ty in 0..thumb.h {
-        let py = pos.y + ty as i32;
-        if py < clip_top || py >= clip_bottom || py < 0 || py >= dst_h as i32 {
-            continue;
-        }
-        let src_row = ty * thumb.w * 4;
-        let dst_row = py as usize * dst_w * 4;
-        for tx in 0..thumb.w {
-            let px = pos.x + tx as i32;
-            if px < 0 || px >= dst_w as i32 {
-                continue;
-            }
-            let s_off = src_row + tx * 4;
-            let d_off = dst_row + px as usize * 4;
-            dst[d_off] = thumb.bgra[s_off];
-            dst[d_off + 1] = thumb.bgra[s_off + 1];
-            dst[d_off + 2] = thumb.bgra[s_off + 2];
-            dst[d_off + 3] = 255;
-        }
-    }
-}
-
 fn render_history(st: &mut HistoryWinState, hdc: HDC) {
-    let w = st.width;
-    let h = st.height;
+    let (w, h) = (st.ui.width, st.ui.height);
     if w <= 0 || h <= 0 {
         return;
     }
-    let need = (w as usize) * (h as usize) * 4;
-    if st.bgra.len() != need {
-        st.bgra.resize(need, 0);
-    }
-
-    let pt = PanelTheme::for_scale(st.scale);
-    let s = pt.scale;
+    st.bgra.resize((w as usize) * (h as usize) * 4, 0);
     let translucent = st.material.is_translucent();
-    let palette = active_palette(translucent);
-    let header_h = (60.0 * s).round() as i32;
-    let footer_h = (66.0 * s).round() as i32;
-    let pad = (22.0 * s).round() as i32;
-    st.hits.clear();
-    let mut texts = Vec::with_capacity(48);
-
-    // 1. 画布主体背景 + 缩略图卡片网格
-    let cols = if w >= (760.0 * s).round() as i32 {
-        3
-    } else {
-        2
-    };
-    let gap = (16.0 * s).round() as i32;
-    let card_w = ((w - pad * 2 - gap * (cols - 1)) / cols).max(160);
-    let thumb_stage_h = (138.0 * s).round() as i32;
-    let card_meta_h = (42.0 * s).round() as i32;
-    let card_h = thumb_stage_h + card_meta_h;
-    let mut thumb_blits: Vec<(usize, i32, i32)> = Vec::new();
-
-    {
-        let mut surface = if translucent {
-            let mut surf = Surface::new_premultiplied(w as usize, h as usize, &mut st.bgra);
-            surf.clear_transparent();
-            surf
-        } else {
-            Surface::new(w as usize, h as usize, &mut st.bgra)
-        };
-        surface.fill_rect(0, 0, w, h, palette.canvas_bg);
-
-        let entries = st.store.entries();
-        if entries.is_empty() {
-            let empty_rc = PhysicalRect::new(
-                pad,
-                header_h + pad,
-                (w - pad * 2).max(200) as u32,
-                (h - header_h - footer_h - pad * 2).max(120) as u32,
-            );
-            draw_panel_card_themed(&mut surface, empty_rc, pt, &palette);
-            texts.push(TextRun {
-                x: empty_rc.x,
-                y: empty_rc.y,
-                width: empty_rc.width as i32,
-                height: empty_rc.height as i32,
-                text: tr!(
-                    "暂无截图历史记录（按 F1 完成复制、保存或贴图后会自动归档）",
-                    "No screenshots yet. Press F1, then copy, save or pin to add one here."
-                )
-                .into(),
-                style: TextStyle::UiBody,
-                align: TextAlign::Center,
-                color: palette.text_hint,
-            });
-            st.max_scroll = 0;
-        } else {
-            let rows = (entries.len() as i32 + cols - 1) / cols;
-            let total_h = pad * 2 + rows * card_h + (rows - 1).max(0) * gap;
-            let view_h = (h - header_h - footer_h).max(1);
-            st.max_scroll = (total_h - view_h).max(0);
-            st.scroll_y = st.scroll_y.clamp(0, st.max_scroll);
-
-            for (i, entry) in entries.iter().enumerate() {
-                let col = (i as i32) % cols;
-                let row = (i as i32) / cols;
-                let cx = pad + col * (card_w + gap);
-                let cy = header_h + pad + row * (card_h + gap) - st.scroll_y;
-                if cy + card_h < header_h || cy > h - footer_h {
-                    continue;
-                }
-
-                let card_rc = PhysicalRect::new(cx, cy, card_w as u32, card_h as u32);
-                let is_sel = st.selected == Some(i);
-                let is_hov = st.hovered == Some(HistoryControl::Card(i));
-                surface.fill_rounded_rect(card_rc, 10.0 * s, palette.card_bg);
-
-                let stage_pad = (8.0 * s).round() as i32;
-                let stage_rc = PhysicalRect::new(
-                    cx + stage_pad,
-                    cy + stage_pad,
-                    (card_w - stage_pad * 2).max(40) as u32,
-                    (thumb_stage_h - stage_pad).max(40) as u32,
-                );
-                surface.fill_rounded_rect(stage_rc, 7.0 * s, palette.hover);
-
-                if let Some(Some(thumb)) = st.thumbs.get(i) {
-                    let tx = stage_rc.x + (stage_rc.width as i32 - thumb.w as i32) / 2;
-                    let ty = stage_rc.y + (stage_rc.height as i32 - thumb.h as i32) / 2;
-                    thumb_blits.push((i, tx, ty));
-                }
-
-                let border_c = if is_sel {
-                    ACCENT
-                } else if is_hov {
-                    Rgba::new(0x9E, 0xC2, 0xF5, 0xFF)
-                } else {
-                    palette.border
-                };
-                surface.stroke_rounded_rect(
-                    card_rc,
-                    10.0 * s,
-                    if is_sel { 2.0 * s } else { 1.0 },
-                    border_c,
-                );
-
-                // 卡片底部来源标签 + 尺寸
-                let meta_y = cy + thumb_stage_h;
-                let badge_w = (46.0 * s).round() as i32;
-                let badge_h = (22.0 * s).round() as i32;
-                let badge_rc = PhysicalRect::new(
-                    cx + stage_pad + (2.0 * s).round() as i32,
-                    meta_y + (card_meta_h - badge_h) / 2,
-                    badge_w as u32,
-                    badge_h as u32,
-                );
-                surface.fill_rounded_rect(badge_rc, 5.0 * s, palette.active_bg);
-                if meta_y >= header_h && meta_y + card_meta_h <= h - footer_h {
-                    texts.push(TextRun {
-                        x: badge_rc.x,
-                        y: badge_rc.y,
-                        width: badge_w,
-                        height: badge_h,
-                        text: kind_label(&entry.kind).into(),
-                        style: TextStyle::UiCaption,
-                        align: TextAlign::Center,
-                        color: ACCENT,
-                    });
-                    texts.push(TextRun {
-                        x: badge_rc.right() + (8.0 * s).round() as i32,
-                        y: meta_y,
-                        width: (cx + card_w
-                            - stage_pad
-                            - badge_rc.right()
-                            - (8.0 * s).round() as i32)
-                            .max(60),
-                        height: card_meta_h,
-                        text: format!("{} × {}", entry.width, entry.height),
-                        style: TextStyle::UiSemibold,
-                        align: TextAlign::LeftEllipsis,
-                        color: palette.text_primary,
-                    });
-                }
-
-                // 仅在可视区域内注册卡片命中
-                let vis_top = cy.max(header_h);
-                let vis_bot = (cy + card_h).min(h - footer_h);
-                if vis_bot > vis_top {
-                    st.hits.push(HistoryHit {
-                        id: HistoryControl::Card(i),
-                        rect: PhysicalRect::new(
-                            cx,
-                            vis_top,
-                            card_w as u32,
-                            (vis_bot - vis_top) as u32,
-                        ),
-                    });
-                }
-            }
-        }
-    }
-
-    // 2. 将真实缩略图像素贴入各预览槽位（自动裁剪在顶栏与底栏之间）
-    for (idx, tx, ty) in thumb_blits {
-        if let Some(Some(thumb)) = st.thumbs.get(idx) {
-            blit_thumb_clipped(
-                &mut st.bgra,
-                (w as usize, h as usize),
-                thumb,
-                PhysicalPoint::new(tx, ty),
-                (header_h, h - footer_h),
-            );
-        }
-    }
-
-    // 3. 绘制固定顶栏与底栏（覆盖滚出视口的卡片边缘）
-    {
-        let mut surface = if translucent {
-            Surface::new_premultiplied(w as usize, h as usize, &mut st.bgra)
-        } else {
-            Surface::new(w as usize, h as usize, &mut st.bgra)
-        };
-
-        // 顶栏
-        surface.replace_rect(0, 0, w, header_h, palette.header_bg);
-        surface.fill_rect(0, header_h - 1, w, 1, palette.border);
-        let title = tr!("截图历史", "Screenshot history");
-        // 标题后面紧跟条数胶囊：中文固定在 108 DIP 处，英文标题更长，跟着标题宽度走。
-        let count_x = fit_width(
-            (108.0 * s).round() as i32,
-            &[title],
-            TextStyle::UiTitle,
-            14.0,
-            s,
-        );
-        let title_w = count_x.max((130.0 * s).round() as i32);
-        texts.push(TextRun {
-            x: pad,
-            y: 0,
-            width: title_w,
-            height: header_h,
-            text: title.into(),
-            style: TextStyle::UiTitle,
-            align: TextAlign::Left,
-            color: palette.text_primary,
-        });
-
-        let count_text = trf!("共 {} 条", "{} items", st.store.entries().len());
-        let cnt_w = fit_width(
-            (72.0 * s).round() as i32,
-            &[&count_text],
-            TextStyle::UiCaption,
-            20.0,
-            s,
-        );
-        let cnt_h = (24.0 * s).round() as i32;
-        let cnt_rc = PhysicalRect::new(
-            pad + count_x,
-            (header_h - cnt_h) / 2,
-            cnt_w as u32,
-            cnt_h as u32,
-        );
-        surface.fill_rounded_rect(cnt_rc, cnt_h as f32 * 0.5, palette.hover);
-        texts.push(TextRun {
-            x: cnt_rc.x,
-            y: cnt_rc.y,
-            width: cnt_w,
-            height: cnt_h,
-            text: count_text,
-            style: TextStyle::UiCaption,
-            align: TextAlign::Center,
-            color: palette.text_hint,
-        });
-
-        if let Some(toast) = st.toast {
-            let toast = format!("✓ {toast}");
-            let tw = fit_width(
-                (138.0 * s).round() as i32,
-                &[&toast],
-                TextStyle::UiCaption,
-                20.0,
-                s,
-            );
-            let th = (24.0 * s).round() as i32;
-            let tr = PhysicalRect::new(
-                cnt_rc.right() + (12.0 * s).round() as i32,
-                (header_h - th) / 2,
-                tw as u32,
-                th as u32,
-            );
-            surface.fill_rounded_rect(tr, th as f32 * 0.5, palette.success_soft);
-            texts.push(TextRun {
-                x: tr.x,
-                y: tr.y,
-                width: tw,
-                height: th,
-                text: toast,
-                style: TextStyle::UiCaption,
-                align: TextAlign::Center,
-                color: palette.success_text,
-            });
-        }
-
-        let clear_w = button_width(96.0, &[tr!("清空全部", "Clear all")], s);
-        let ref_w = button_width(76.0, &[tr!("刷新", "Refresh")], s);
-        let btn_y = (header_h - pt.btn_h) / 2;
-        let clear_rc = PhysicalRect::new(w - pad - clear_w, btn_y, clear_w as u32, pt.btn_h as u32);
-        let ref_rc = PhysicalRect::new(
-            clear_rc.x - (10.0 * s).round() as i32 - ref_w,
-            btn_y,
-            ref_w as u32,
-            pt.btn_h as u32,
-        );
-        draw_modern_button_themed(
-            &mut surface,
-            ref_rc,
-            tr!("刷新", "Refresh"),
-            ButtonStyle {
-                variant: ButtonVariant::Secondary,
-                hovered: st.hovered == Some(HistoryControl::Refresh),
-                disabled: false,
-            },
-            pt,
-            &palette,
-            &mut texts,
-        );
-        draw_modern_button_themed(
-            &mut surface,
-            clear_rc,
-            tr!("清空全部", "Clear all"),
-            ButtonStyle {
-                variant: ButtonVariant::Danger,
-                hovered: st.hovered == Some(HistoryControl::ClearAll),
-                disabled: st.store.entries().is_empty(),
-            },
-            pt,
-            &palette,
-            &mut texts,
-        );
-        st.hits.push(HistoryHit {
-            id: HistoryControl::Refresh,
-            rect: ref_rc,
-        });
-        st.hits.push(HistoryHit {
-            id: HistoryControl::ClearAll,
-            rect: clear_rc,
-        });
-
-        // 底栏
-        let fy = h - footer_h;
-        surface.replace_rect(0, fy, w, footer_h, palette.header_bg);
-        surface.fill_rect(0, fy, w, 1, palette.border);
-
-        let has_sel = st.selected.is_some_and(|i| i < st.store.entries().len());
-        let info_str = if let Some(entry) = st.selected.and_then(|i| st.store.entries().get(i)) {
-            trf!(
-                "已选 [{}] {} × {} · 双击缩略图可快速贴图",
-                "Selected [{}] {} × {} · Double-click to pin",
-                kind_label(&entry.kind),
-                entry.width,
-                entry.height
-            )
-        } else {
-            tr!("点击缩略图选中记录", "Click a thumbnail to select it").to_string()
-        };
-
-        let del_w = button_width(76.0, &[tr!("删除", "Delete")], s);
-        let save_w = button_width(108.0, &[tr!("另存为 PNG", "Save as PNG")], s);
-        let copy_w = button_width(96.0, &[tr!("复制图片", "Copy image")], s);
-        let pin_w = button_width(104.0, &[tr!("重新贴图", "Pin again")], s);
-        let b_gap = (10.0 * s).round() as i32;
-        let by = fy + (footer_h - pt.btn_h) / 2;
-
-        let del_rc = PhysicalRect::new(w - pad - del_w, by, del_w as u32, pt.btn_h as u32);
-        let save_rc = PhysicalRect::new(
-            del_rc.x - b_gap - save_w,
-            by,
-            save_w as u32,
-            pt.btn_h as u32,
-        );
-        let copy_rc = PhysicalRect::new(
-            save_rc.x - b_gap - copy_w,
-            by,
-            copy_w as u32,
-            pt.btn_h as u32,
-        );
-        let pin_rc =
-            PhysicalRect::new(copy_rc.x - b_gap - pin_w, by, pin_w as u32, pt.btn_h as u32);
-
-        texts.push(TextRun {
-            x: pad,
-            y: fy,
-            width: (pin_rc.x - pad - (14.0 * s).round() as i32).max(80),
-            height: footer_h,
-            text: info_str,
-            style: TextStyle::UiCaption,
-            align: TextAlign::LeftEllipsis,
-            color: palette.text_hint,
-        });
-
-        draw_modern_button_themed(
-            &mut surface,
-            pin_rc,
-            tr!("重新贴图", "Pin again"),
-            ButtonStyle {
-                variant: ButtonVariant::Primary,
-                hovered: st.hovered == Some(HistoryControl::Pin),
-                disabled: !has_sel,
-            },
-            pt,
-            &palette,
-            &mut texts,
-        );
-        draw_modern_button_themed(
-            &mut surface,
-            copy_rc,
-            tr!("复制图片", "Copy image"),
-            ButtonStyle {
-                variant: ButtonVariant::Secondary,
-                hovered: st.hovered == Some(HistoryControl::Copy),
-                disabled: !has_sel,
-            },
-            pt,
-            &palette,
-            &mut texts,
-        );
-        draw_modern_button_themed(
-            &mut surface,
-            save_rc,
-            tr!("另存为 PNG", "Save as PNG"),
-            ButtonStyle {
-                variant: ButtonVariant::Secondary,
-                hovered: st.hovered == Some(HistoryControl::Save),
-                disabled: !has_sel,
-            },
-            pt,
-            &palette,
-            &mut texts,
-        );
-        draw_modern_button_themed(
-            &mut surface,
-            del_rc,
-            tr!("删除", "Delete"),
-            ButtonStyle {
-                variant: ButtonVariant::Danger,
-                hovered: st.hovered == Some(HistoryControl::Delete),
-                disabled: !has_sel,
-            },
-            pt,
-            &palette,
-            &mut texts,
-        );
-
-        st.hits.push(HistoryHit {
-            id: HistoryControl::Pin,
-            rect: pin_rc,
-        });
-        st.hits.push(HistoryHit {
-            id: HistoryControl::Copy,
-            rect: copy_rc,
-        });
-        st.hits.push(HistoryHit {
-            id: HistoryControl::Save,
-            rect: save_rc,
-        });
-        st.hits.push(HistoryHit {
-            id: HistoryControl::Delete,
-            rect: del_rc,
-        });
-    }
-
+    let texts = st.ui.render(&mut st.bgra, translucent);
     blit_surface_with_texts_mode(hdc, w, h, &st.bgra, &st.fonts, &texts, translucent);
-}
-
-fn hit_history(hits: &[HistoryHit], pt: PhysicalPoint) -> Option<HistoryControl> {
-    hits.iter()
-        .rev()
-        .find(|h| h.rect.contains(pt))
-        .map(|h| h.id)
-}
-
-fn load_selected_frame(st: &HistoryWinState) -> Option<CapturedFrame> {
-    let idx = st.selected?;
-    let entry = st.store.entries().get(idx)?;
-    HistoryStore::load_frame(&entry.path)
 }
 
 unsafe extern "system" fn history_wnd_proc(
@@ -783,7 +204,7 @@ unsafe extern "system" fn history_wnd_proc(
         WM_GETMINMAXINFO => {
             let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
             let s = HISTORY_WIN
-                .with(|slot| slot.borrow().as_ref().map(|st| st.scale))
+                .with(|slot| slot.borrow().as_ref().map(|st| st.ui.scale))
                 .unwrap_or(1.0);
             mmi.ptMinTrackSize.x = (680.0 * s).round() as i32;
             mmi.ptMinTrackSize.y = (460.0 * s).round() as i32;
@@ -795,9 +216,10 @@ unsafe extern "system" fn history_wnd_proc(
             HISTORY_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     if nw > 0 && nh > 0 {
-                        st.width = nw;
-                        st.height = nh;
-                        st.material.on_resize(nw as u32, nh as u32, 96.0 * st.scale);
+                        st.ui.width = nw;
+                        st.ui.height = nh;
+                        st.material
+                            .on_resize(nw as u32, nh as u32, 96.0 * st.ui.scale);
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
@@ -838,9 +260,9 @@ unsafe extern "system" fn history_wnd_proc(
                         track_mouse_leave(hwnd);
                         st.tracking = true;
                     }
-                    let next = hit_history(&st.hits, pt);
-                    if next != st.hovered {
-                        st.hovered = next;
+                    let next = st.ui.hit(pt);
+                    if next != st.ui.hovered {
+                        st.ui.hovered = next;
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
@@ -851,7 +273,7 @@ unsafe extern "system" fn history_wnd_proc(
             HISTORY_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     st.tracking = false;
-                    if st.hovered.take().is_some() {
+                    if st.ui.hovered.take().is_some() {
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
@@ -862,7 +284,7 @@ unsafe extern "system" fn history_wnd_proc(
             let over = HISTORY_WIN.with(|slot| {
                 slot.borrow()
                     .as_ref()
-                    .is_some_and(|st| st.hovered.is_some())
+                    .is_some_and(|st| st.ui.hovered.is_some())
             });
             if apply_cursor(if over {
                 CursorKind::Hand
@@ -877,10 +299,10 @@ unsafe extern "system" fn history_wnd_proc(
             let delta = ((wparam.0 >> 16) as i16) as i32;
             HISTORY_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
-                    let step = (56.0 * st.scale).round() as i32;
-                    let next = (st.scroll_y - delta.signum() * step).clamp(0, st.max_scroll);
-                    if next != st.scroll_y {
-                        st.scroll_y = next;
+                    let step = (56.0 * st.ui.scale).round() as i32;
+                    let next = (st.ui.scroll_y - delta.signum() * step).clamp(0, st.ui.max_scroll);
+                    if next != st.ui.scroll_y {
+                        st.ui.scroll_y = next;
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
@@ -892,9 +314,9 @@ unsafe extern "system" fn history_wnd_proc(
             let frame = HISTORY_WIN.with(|slot| {
                 let mut borrow = slot.borrow_mut();
                 let st = borrow.as_mut()?;
-                if let Some(HistoryControl::Card(i)) = hit_history(&st.hits, pt) {
-                    st.selected = Some(i);
-                    return load_selected_frame(st);
+                if let Some(HistoryControl::Card(i)) = st.ui.hit(pt) {
+                    st.ui.selected = Some(i);
+                    return st.ui.selected_frame();
                 }
                 None
             });
@@ -910,48 +332,48 @@ unsafe extern "system" fn history_wnd_proc(
             let action = HISTORY_WIN.with(|slot| {
                 let mut borrow = slot.borrow_mut();
                 let st = borrow.as_mut()?;
-                let hit = hit_history(&st.hits, pt)?;
+                let hit = st.ui.hit(pt)?;
                 match hit {
                     HistoryControl::Card(i) => {
-                        st.selected = Some(i);
-                        st.toast = None;
+                        st.ui.selected = Some(i);
+                        st.ui.toast = None;
                         let _ = InvalidateRect(hwnd, None, false);
                         None
                     }
                     HistoryControl::Refresh => {
-                        reload_store_and_thumbs(st);
-                        st.toast = Some(tr!("已刷新历史列表", "History refreshed"));
+                        st.ui.reload();
+                        st.ui.toast = Some(tr!("已刷新历史列表", "History refreshed"));
                         let _ = InvalidateRect(hwnd, None, false);
                         None
                     }
                     HistoryControl::ClearAll => {
-                        st.store.clear();
-                        st.thumbs.clear();
-                        st.selected = None;
-                        st.toast = Some(tr!("已清空历史记录", "History cleared"));
+                        st.ui.store.clear();
+                        st.ui.thumbs.clear();
+                        st.ui.selected = None;
+                        st.ui.toast = Some(tr!("已清空历史记录", "History cleared"));
                         let _ = InvalidateRect(hwnd, None, false);
                         None
                     }
                     HistoryControl::Delete => {
-                        if let Some(idx) = st.selected {
-                            if let Some(id) = st.store.entries().get(idx).map(|e| e.id) {
-                                st.store.delete(id);
-                                if idx < st.thumbs.len() {
-                                    st.thumbs.remove(idx);
+                        if let Some(idx) = st.ui.selected {
+                            if let Some(id) = st.ui.store.entries().get(idx).map(|e| e.id) {
+                                st.ui.store.delete(id);
+                                if idx < st.ui.thumbs.len() {
+                                    st.ui.thumbs.remove(idx);
                                 }
-                                if st.store.entries().is_empty() {
-                                    st.selected = None;
+                                if st.ui.store.entries().is_empty() {
+                                    st.ui.selected = None;
                                 } else {
-                                    st.selected = Some(idx.min(st.store.entries().len() - 1));
+                                    st.ui.selected = Some(idx.min(st.ui.store.entries().len() - 1));
                                 }
-                                st.toast = Some(tr!("已删除选中记录", "Screenshot deleted"));
+                                st.ui.toast = Some(tr!("已删除选中记录", "Screenshot deleted"));
                                 let _ = InvalidateRect(hwnd, None, false);
                             }
                         }
                         None
                     }
                     HistoryControl::Pin | HistoryControl::Copy | HistoryControl::Save => {
-                        load_selected_frame(st).map(|f| (hit, f))
+                        st.ui.selected_frame().map(|f| (hit, f))
                     }
                 }
             });
@@ -969,7 +391,8 @@ unsafe extern "system" fn history_wnd_proc(
                         } else {
                             HISTORY_WIN.with(|slot| {
                                 if let Some(st) = slot.borrow_mut().as_mut() {
-                                    st.toast = Some(tr!("已复制到剪贴板", "Copied to clipboard"));
+                                    st.ui.toast =
+                                        Some(tr!("已复制到剪贴板", "Copied to clipboard"));
                                     let _ = InvalidateRect(hwnd, None, false);
                                 }
                             });

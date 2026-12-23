@@ -9,6 +9,7 @@ use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect};
 use din_platform::{
     read_clipboard_content, write_text_to_clipboard, ClipboardContent, SnapTracker,
 };
+use din_ui_core::pin_viewport::PinViewport;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -141,49 +142,6 @@ struct SharedState {
     pending_qr: PendingQrResult,
 }
 
-pub struct PinViewport {
-    frame: CapturedFrame,
-    screen_rect: PhysicalRect,
-}
-
-impl PinViewport {
-    pub fn new(mut frame: CapturedFrame, monitor: &MonitorInfo) -> Self {
-        let mb = monitor.bounds;
-        let scale = monitor.scale_factor().clamp(1.0, 3.0);
-        let side = ((16.0 * scale).round() as u32).min(mb.width / 8);
-        let top = ((34.0 * scale).round() as u32).min(mb.height / 8);
-        let bottom = ((124.0 * scale).round() as u32).min(mb.height / 3);
-        let available_w = mb.width - side * 2;
-        let available_h = mb.height - top - bottom;
-        let width = frame.width().min(available_w);
-        let height = frame.height().min(available_h);
-        let x = mb.x + (side + (available_w - width) / 2) as i32;
-        let y = mb.y + (top + (available_h - height) / 2) as i32;
-        frame.bounds.x = x;
-        frame.bounds.y = y;
-        Self {
-            frame,
-            screen_rect: PhysicalRect::new(x, y, width, height),
-        }
-    }
-
-    fn copy_visible_pixels(&self, snapshot: &mut CapturedFrame, visible: PhysicalRect) {
-        let source_x = (visible.x - self.frame.bounds.x) as usize * 4;
-        let source_y = (visible.y - self.frame.bounds.y) as usize;
-        let dest_x = (visible.x - snapshot.bounds.x) as usize * 4;
-        let dest_y = (visible.y - snapshot.bounds.y) as usize;
-        let source_stride = self.frame.width() as usize * 4;
-        let dest_stride = snapshot.width() as usize * 4;
-        let row_bytes = visible.width as usize * 4;
-        for row in 0..visible.height as usize {
-            let src = (source_y + row) * source_stride + source_x;
-            let dst = (dest_y + row) * dest_stride + dest_x;
-            snapshot.bgra[dst..dst + row_bytes]
-                .copy_from_slice(&self.frame.bgra[src..src + row_bytes]);
-        }
-    }
-}
-
 impl SharedState {
     fn finish(&mut self, outcome: CaptureOutcome) {
         if self.outcome.is_none() {
@@ -224,36 +182,12 @@ impl SharedState {
     }
 
     fn scroll_pin_view(&mut self, dx: i32, dy: i32) {
-        if self.session.drag != DragMode::Idle || self.session.color_picker.is_some() {
-            return;
-        }
-        let Some((viewport, visible)) = self.pin_viewport.as_ref().zip(self.session.selection)
-        else {
+        let Some(viewport) = self.pin_viewport.as_ref() else {
             return;
         };
-        let target = PhysicalRect::new(
-            visible.x.saturating_add(dx),
-            visible.y.saturating_add(dy),
-            visible.width,
-            visible.height,
-        )
-        .clamp_within(&viewport.frame.bounds);
-        if visible == target {
-            return;
+        if viewport.scroll(&mut self.session, dx, dy) {
+            self.invalidate_all();
         }
-
-        // 保留画布坐标，只移动显示器的绘制原点和视口，标注在滚动前后始终指向同一原图像素。
-        let (dx, dy) = (target.x - visible.x, target.y - visible.y);
-        let session = &mut self.session;
-        session.monitors[0].bounds = session.monitors[0].bounds.translated(dx, dy);
-        session.snapshot.bounds = session.snapshot.bounds.translated(dx, dy);
-        session.selection = Some(target);
-        viewport.copy_visible_pixels(&mut session.snapshot, target);
-        session.on_mouse_move(PhysicalPoint::new(
-            session.cursor.x + dx,
-            session.cursor.y + dy,
-        ));
-        self.invalidate_all();
     }
 
     /// 选区定型后异步裁剪选区像素并在后台线程扫描二维码，旧请求通过 `qr_epoch` 自动丢弃。
