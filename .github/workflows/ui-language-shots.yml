@@ -17,18 +17,8 @@ jobs:
           submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
-      - name: snapshots
+      - run: New-Item -ItemType Directory shots | Out-Null
         shell: pwsh
-        run: |
-          $dir = Join-Path $PWD 'shots'
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $env:DIN_UI_SNAPSHOT_DIR = $dir
-          # 收起运行器自己的控制台窗口，截图里只留桌面和 Din。
-          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
-          $p = Start-Process -FilePath target/release/din.exe -PassThru -RedirectStandardError (Join-Path $dir stderr-snapshot.txt)
-          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; 'timed out' | Set-Content (Join-Path $dir timed-out.txt) }
-          "exit $($p.ExitCode)" | Set-Content (Join-Path $dir exit.txt)
       - name: real update, v0.6.25 to v0.6.26, old and new code
         shell: pwsh
         run: |
@@ -49,11 +39,21 @@ jobs:
           function Grab { $b = New-Object Drawing.Bitmap 1024, 768; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose(); $b }
           Get-Process SystemPropertiesAdvanced, rundll32 -ErrorAction SilentlyContinue | Out-Null
           New-Item -ItemType Directory upd-old, upd-new | Out-Null
-          Invoke-WebRequest https://github.com/davidkane0526/Din/releases/download/v0.6.25/din.exe -OutFile upd-old/din.exe
           # 用本分支代码编一个自称 v0.6.25 的版本，让它走真实的更新流程。
           (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "0\.6\.26"', 'version = "0.6.25"' | Set-Content Cargo.toml -NoNewline
-          cargo build --release
+          # 真实退出只有几十毫秒，拍不到中间状态；这里在解除材质后停 1.5 秒，看窗口那一刻的样子。
+          # old = 去掉"先关窗口"，与改之前的顺序一致；new = 本分支的顺序。
+          $m = 'crates/din-app/src/main.rs'; $src = Get-Content $m -Raw
+          $slow = $src.Replace("    din_platform::detach_thread_sessions();`n", "    din_platform::detach_thread_sessions();`n    std::thread::sleep(std::time::Duration::from_millis(1500));`n")
+          if ($slow -eq $src) { throw 'pause not inserted' }
+          $slow | Set-Content $m -NoNewline
+          cargo build --release; if ($LASTEXITCODE) { throw 'build new' }
           Copy-Item target/release/din.exe upd-new/din.exe
+          $old = $slow.Replace("        close_remaining_windows();`n", '')
+          if ($old -eq $slow) { throw 'call not removed' }
+          $old | Set-Content $m -NoNewline
+          cargo build --release; if ($LASTEXITCODE) { throw 'build old' }
+          Copy-Item target/release/din.exe upd-old/din.exe
           foreach ($name in 'old', 'new') {
             $p = Start-Process -FilePath "$PWD/upd-$name/din.exe" -WorkingDirectory "$PWD/upd-$name" -PassThru -RedirectStandardError "shots/stderr-update-$name.txt"
             Start-Sleep 6
