@@ -9,7 +9,9 @@
 pub mod appearance;
 pub mod canvas;
 pub mod color_picker;
+pub mod config;
 pub mod controls;
+pub mod host;
 pub mod icons;
 pub mod image_editor;
 pub mod paint;
@@ -17,6 +19,7 @@ pub mod popover;
 pub mod render;
 pub mod screen_draw;
 pub mod session;
+pub mod settings;
 pub mod size_editor;
 pub mod surface;
 pub mod text;

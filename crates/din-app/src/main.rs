@@ -12,19 +12,20 @@ macro_rules! trw {
 }
 
 mod admin_autostart;
-mod config;
 mod countdown;
 mod first_frame;
 mod floating_ui;
 mod glass_host;
 mod history;
 mod history_ui;
+mod host;
 mod image_editor;
 mod logging;
 mod material_host;
 mod memory;
 #[cfg(test)]
 mod native_ocr_test;
+mod ocr_config;
 mod overlay;
 mod overlay_panels;
 mod pin;
@@ -41,9 +42,7 @@ mod tray_menu;
 mod ui_snapshot;
 mod updater;
 
-use din_ui_core::{
-    appearance, canvas, color_picker, icons, render, session, size_editor, text, theme,
-};
+use din_ui_core::{canvas, color_picker, config, icons, render, session, size_editor, text, theme};
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -641,7 +640,7 @@ impl AppController {
                 let Some(cropped) = capture_image(snapshot, rect) else {
                     return;
                 };
-                let ocr_cfg = self.config.to_ocr_config();
+                let ocr_cfg = crate::ocr_config::ocr_config(&self.config);
                 match translate_ui::spawn_translate_window(cropped, ocr_cfg) {
                     Ok(()) => info!("opened screenshot translation window"),
                     Err(err) => error!("failed to open translation window: {err}"),
@@ -674,7 +673,7 @@ impl AppController {
 
 fn main() {
     // 界面核心不直接访问系统，需要的查询在这里接上；必须早于读取主题和绘制文字。
-    theme::set_system_dark_query(din_platform::is_system_dark_mode);
+    din_ui_core::host::install(&host::WindowsHost);
     if ui_snapshot::enabled() {
         text::set_text_audit(ui_snapshot::check_text_fit);
     }

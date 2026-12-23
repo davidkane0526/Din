@@ -12,18 +12,18 @@
 
 use din_core::MAX_EXTRA_CAPTURE_HOTKEYS;
 use din_core::{tr, trf, PhysicalRect, Tr};
-use din_ocr::create_engine;
 
+use super::CURRENT_VERSION;
 use crate::canvas::COLOR_PALETTE;
 use crate::config::{AnnotationPrefs, AppConfig};
-use crate::floating_ui::{
+use crate::controls::{
     button_width, draw_modern_button_themed, draw_modern_input_themed, draw_panel_card_themed,
-    draw_progress_button, fit_width, ButtonStyle, ButtonVariant,
+    draw_progress_button, ButtonStyle, ButtonVariant,
 };
 use crate::icons::draw_app_icon;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{MaterialTint, DANGER};
-use crate::updater::CURRENT_VERSION;
+use crate::widgets::fit_width;
 
 use super::controls::{draw_mini_checkerboard, InputAccessory, PageCtx, PathAction, PathKind};
 use super::{
@@ -41,8 +41,16 @@ use super::{
     SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
+/// 当前 OCR 引擎能不能用，由宿主探测。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OcrEngineStatus {
+    pub ready: bool,
+    /// 直接调用本机已安装的 OCR 组件，不经过外部桥接程序。
+    pub native_direct: bool,
+}
+
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
-pub(super) struct TabView<'a> {
+pub struct TabView<'a> {
     pub config: &'a AppConfig,
     pub active_hotkeys: &'a ActiveHotkeys,
     pub recording_hotkey: Option<HotkeyTarget>,
@@ -52,9 +60,10 @@ pub(super) struct TabView<'a> {
     pub update_checking: bool,
     pub update_installing: bool,
     pub update_available: Option<&'a str>,
-    pub download_progress: Option<crate::updater::DownloadProgress>,
+    pub download_progress: Option<super::DownloadProgress>,
     pub update_anim: super::UpdateAnim,
     pub update_status: Option<&'a (bool, String, Option<String>)>,
+    pub ocr: OcrEngineStatus,
     /// 一行短状态 + 是否正常。
     pub material_status: (&'a str, bool),
     pub confirm_reset: bool,
@@ -72,7 +81,7 @@ const GLOW_SWATCH_COLORS: [din_core::Rgba; 7] = [
 ];
 
 /// 分发绘制当前激活的设置分页，返回内容区底部的逻辑 Y 坐标（用于计算滚动高度）。
-pub(super) fn render_active_tab(
+pub fn render_active_tab(
     tab: SettingsTab,
     ctx: &mut PageCtx<'_, '_>,
     view: &TabView<'_>,
@@ -300,7 +309,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     cy += card_h + group_gap;
 
     // 分组 5：只显示当前主题那一套材质；切换主题后这里跟着换成另一套。
-    let active_dark = crate::material_host::active_config().is_dark();
+    let active_dark = crate::appearance::active_config().is_dark();
     render_material_set_card(ctx, cfg, active_dark, cy)
 }
 
@@ -1144,13 +1153,8 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
     );
     ry += pt.row_h;
 
-    let ocr_cfg = cfg.to_ocr_config();
-    let engine_ready = create_engine(&ocr_cfg).is_available();
-    let is_native_direct = cfg.ocr_engine == "local"
-        && cfg.local_ocr_bridge.trim().is_empty()
-        && din_ocr::LocalOcrEngine::new(ocr_cfg.local.clone())
-            .native_launch_spec()
-            .is_some();
+    let engine_ready = view.ocr.ready;
+    let is_native_direct = view.ocr.native_direct;
     let status_text = if is_native_direct {
         tr!("已就绪 · 内置直连", "Ready · Built-in connection")
     } else if engine_ready {
@@ -2742,7 +2746,7 @@ const SEARCH_INDEX: &[SearchEntry] = &[
 ];
 
 /// 跨页搜索结果：按标题/说明/关键词过滤，点击结果跳到对应分页。
-pub(super) fn render_search_results(ctx: &mut PageCtx<'_, '_>, query: &str, cy: i32) -> i32 {
+pub fn render_search_results(ctx: &mut PageCtx<'_, '_>, query: &str, cy: i32) -> i32 {
     let pt = ctx.pt;
     let s = ctx.scale();
     let q = query.to_lowercase();

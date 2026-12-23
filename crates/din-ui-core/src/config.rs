@@ -6,18 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::canvas::{ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode};
 use din_core::{parse_hotkey, DEFAULT_CAPTURE_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS};
 use din_core::{tr, trf, BlendPolicy, GlassStyle, Lang, MaterialKind, PhysicalRect, Rgba};
-use din_ocr::{
-    AiApiProtocol, AiVisionOcrConfig, LocalOcrConfig, OcrConfig, OcrProviderKind, PpOcrConfig,
-    WindowsOcrConfig,
-};
-use din_platform::{local_datetime_stamp, read_custom_data_dir, write_custom_data_dir};
 
-pub use din_ui_core::appearance::{
-    DEFAULT_EDGE_INTENSITY, DEFAULT_EDGE_LIGHT, DEFAULT_EDGE_THICKNESS,
-};
-pub use din_ui_core::canvas::AnnotationPrefs;
+pub use crate::appearance::{DEFAULT_EDGE_INTENSITY, DEFAULT_EDGE_LIGHT, DEFAULT_EDGE_THICKNESS};
+pub use crate::canvas::AnnotationPrefs;
 
 use crate::appearance::{uses_style, MaterialConfig};
+use crate::host::host;
 use crate::theme::{MaterialTint, ThemeMode};
 
 static ACTIVE_DATA_DIR: OnceLock<RwLock<PathBuf>> = OnceLock::new();
@@ -533,7 +527,7 @@ impl AppConfig {
             } else {
                 Some(new_dir.as_path())
             };
-        write_custom_data_dir(custom_reg).map_err(|e| {
+        host().set_custom_data_dir(custom_reg).map_err(|e| {
             trf!(
                 "保存数据目录路径失败：{e}",
                 "Couldn't save the data folder path: {e}"
@@ -583,7 +577,7 @@ impl AppConfig {
         din_core::set_lang(match self.language.as_str() {
             "zh" => Lang::Zh,
             "en" => Lang::En,
-            _ if din_platform::system_ui_is_chinese() => Lang::Zh,
+            _ if host().ui_is_chinese() => Lang::Zh,
             _ => Lang::En,
         });
         let watermark = &mut self.annotation.watermark_text;
@@ -616,42 +610,6 @@ impl AppConfig {
         self.recent_colors.truncate(10);
     }
 
-    /// 将应用持久化配置转换为 `din-ocr` 运行时配置。
-    pub fn to_ocr_config(&self) -> OcrConfig {
-        let provider = match self.ocr_engine.as_str() {
-            "windows" => OcrProviderKind::WindowsNative,
-            "pp_ocr" => OcrProviderKind::PpOcr,
-            "ai" => OcrProviderKind::AiVision,
-            _ => OcrProviderKind::LocalOcr,
-        };
-        let opt_path = |s: &str| {
-            let trimmed = s.trim();
-            (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
-        };
-        OcrConfig {
-            provider,
-            fallback_to_windows: self.ocr_fallback_windows,
-            local: LocalOcrConfig {
-                ocr_exe_path: opt_path(&self.local_ocr_exe),
-                runtime_dir: opt_path(&self.local_ocr_dir),
-                bridge_exe: opt_path(&self.local_ocr_bridge),
-            },
-            windows: WindowsOcrConfig::default(),
-            pp_ocr: PpOcrConfig {
-                worker_exe: opt_path(&self.pp_ocr_worker),
-                model_dir: opt_path(&self.pp_ocr_models),
-                ..PpOcrConfig::default()
-            },
-            ai_vision: AiVisionOcrConfig {
-                protocol: AiApiProtocol::from_key(&self.ai_ocr_protocol),
-                endpoint: self.ai_ocr_endpoint.trim().to_string(),
-                api_key: self.ai_ocr_api_key.trim().to_string(),
-                model: self.ai_ocr_model.trim().to_string(),
-                ..AiVisionOcrConfig::default()
-            },
-        }
-    }
-
     /// 按当前命名格式生成自动保存截图的文件名（不含目录）。
     pub fn format_auto_save_filename(&self) -> String {
         let prefix = if self.file_prefix.trim().is_empty() {
@@ -666,7 +624,7 @@ impl AppConfig {
                 .unwrap_or(0);
             format!("{prefix}_{ts}.png")
         } else {
-            format!("{prefix}_{}.png", local_datetime_stamp())
+            format!("{prefix}_{}.png", host().local_datetime_stamp())
         }
     }
 
@@ -1705,7 +1663,7 @@ fn normalize_dir_key(path: &Path) -> String {
 }
 
 fn resolve_initial_data_dir() -> PathBuf {
-    if let Some(custom) = read_custom_data_dir() {
+    if let Some(custom) = host().custom_data_dir() {
         if !custom.as_os_str().is_empty() {
             return custom;
         }

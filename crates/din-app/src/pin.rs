@@ -910,7 +910,7 @@ unsafe fn handle_pin_command(hwnd: HWND, state: &mut PinState, cmd: u32) {
 }
 
 fn ocr_pin(state: &PinState) {
-    let ocr_cfg = crate::config::AppConfig::load().to_ocr_config();
+    let ocr_cfg = crate::ocr_config::ocr_config(&crate::config::AppConfig::load());
     match crate::translate_ui::spawn_translate_window(state.frame.clone(), ocr_cfg) {
         Ok(()) => info!("opened OCR window from pinned image"),
         Err(err) => error!("failed to open OCR window for pin: {err}"),

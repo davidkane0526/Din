@@ -32,7 +32,7 @@ use crate::floating_ui::exclude_window_from_capture;
 use crate::glass_host::{set_panel_frame, PANEL_CORNER_DIP};
 
 pub use din_ui_core::appearance::{
-    active_config, active_palette, set_active_config, uses_style, MaterialConfig,
+    active_config, active_palette, set_active_config, MaterialConfig,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);

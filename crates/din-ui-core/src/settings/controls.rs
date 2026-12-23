@@ -9,12 +9,12 @@
 use din_core::{tr, trf, PhysicalRect, Rgba};
 
 use crate::config::AppConfig;
-use crate::floating_ui::{
+use crate::controls::{
     button_width, draw_modern_button_themed, draw_modern_dropdown_themed, draw_modern_input_themed,
     ButtonStyle, ButtonVariant,
 };
 use crate::icons::{draw_eye_icon, draw_file_icon, draw_folder_icon};
-use crate::render::Surface;
+use crate::surface::Surface;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{PanelTheme, UiPalette, ACCENT, ACCENT_HOVER, DANGER, WHITE};
 
@@ -35,21 +35,21 @@ use super::{
 
 /// 输入框行右侧可选附属控件（目前仅用于 API Key 明文显示/隐藏切换）。
 #[derive(Debug, Clone, Copy)]
-pub(super) enum InputAccessory {
+pub enum InputAccessory {
     None,
     EyeToggle { visible: bool, id: ControlId },
 }
 
 /// 路径预览控件对应的目标类型（区分目录与文件图标）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PathKind {
+pub enum PathKind {
     Folder,
     File,
 }
 
 /// 路径预览行右上角操作按钮描述。
 #[derive(Debug, Clone, Copy)]
-pub(super) struct PathAction {
+pub struct PathAction {
     pub label: &'static str,
     pub id: ControlId,
     pub variant: ButtonVariant,
@@ -58,7 +58,7 @@ pub(super) struct PathAction {
 }
 
 /// 表单行共享上下文，消除各分页重复传递 10+ 绘图参数的样板代码。
-pub(super) struct PageCtx<'a, 'b> {
+pub struct PageCtx<'a, 'b> {
     pub surface: &'a mut Surface<'b>,
     pub texts: &'a mut Vec<TextRun>,
     pub hits: &'a mut Vec<HitItem>,
@@ -792,7 +792,7 @@ impl PageCtx<'_, '_> {
 }
 
 /// 顶层覆盖合成所需快照参数（供 `blit_surface_with_overlay` 回调安全读取）。
-pub(super) struct OverlaySnapshot<'a> {
+pub struct OverlaySnapshot<'a> {
     pub width: i32,
     pub height: i32,
     pub sidebar_w: i32,
@@ -813,7 +813,7 @@ pub(super) struct OverlaySnapshot<'a> {
 }
 
 /// 第二阶段顶层合成：依次绘制左侧边栏、保存提示、现代半透明滚动条与悬浮下拉菜单。
-pub(super) fn draw_overlay_layer(
+pub fn draw_overlay_layer(
     snap: &OverlaySnapshot<'_>,
     overlay_surface: &mut Surface<'_>,
     overlay_texts: &mut Vec<TextRun>,
@@ -1317,7 +1317,7 @@ pub(super) fn draw_overlay_layer(
 
 /// 在圆角小色块底部绘制轻量棋盘格（用于展示半透明自定义色板颜色）。
 /// 拨动开关：开为强调色轨道 + 右侧白色圆钮，关为描边轨道 + 左侧灰色圆钮。
-pub(super) fn draw_toggle_switch(
+pub fn draw_toggle_switch(
     surface: &mut Surface<'_>,
     r: PhysicalRect,
     on: bool,
@@ -1505,7 +1505,7 @@ fn draw_sidebar(
         y: foot_y,
         width: (sw - pad_x * 2).max(40),
         height: line_h,
-        text: format!("Din v{}", crate::updater::CURRENT_VERSION),
+        text: format!("Din v{}", super::CURRENT_VERSION),
         style: TextStyle::UiRegular,
         align: TextAlign::Left,
         color: p.text_muted,
@@ -1530,7 +1530,7 @@ fn draw_sidebar(
     });
 }
 
-pub(super) fn draw_mini_checkerboard(surface: &mut Surface<'_>, rect: PhysicalRect, scale: f32) {
+pub fn draw_mini_checkerboard(surface: &mut Surface<'_>, rect: PhysicalRect, scale: f32) {
     let cell = (4.0 * scale).round().max(3.0) as i32;
     let dark = Rgba::new(0xD4, 0xD8, 0xE2, 0xFF);
     let mut y = rect.y;

@@ -1,15 +1,6 @@
 //! 主题色板、字号与工具栏、面板的尺寸规范。
 
-use std::sync::OnceLock;
-
 use din_core::Rgba;
-
-static SYSTEM_DARK_QUERY: OnceLock<fn() -> bool> = OnceLock::new();
-
-/// 注册查询系统深浅色的函数，程序启动时调用一次。没有注册时按浅色处理。
-pub fn set_system_dark_query(query: fn() -> bool) {
-    let _ = SYSTEM_DARK_QUERY.set(query);
-}
 
 /// 界面深浅外观模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +32,7 @@ impl ThemeMode {
         match self {
             Self::Light => false,
             Self::Dark => true,
-            Self::System => SYSTEM_DARK_QUERY.get().is_some_and(|query| query()),
+            Self::System => crate::host::host().is_dark_mode(),
         }
     }
 }
