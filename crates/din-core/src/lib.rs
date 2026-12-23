@@ -8,6 +8,7 @@ pub mod link;
 pub mod material;
 pub mod ocr;
 pub mod order;
+pub mod platform;
 pub mod record;
 pub mod snap;
 pub mod tray;
@@ -17,15 +18,16 @@ pub use error::CoreError;
 pub use frame::CapturedFrame;
 pub use geometry::{virtual_bounds, MonitorInfo, PhysicalPoint, PhysicalRect};
 pub use hotkey::{
-    format_hotkey, parse_hotkey, ParsedHotKey, DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY,
-    DEFAULT_QUICK_COPY_HOTKEY, DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY,
-    MAX_EXTRA_CAPTURE_HOTKEYS,
+    format_hotkey, parse_hotkey, HotkeyAction, ParsedHotKey, DEFAULT_CAPTURE_HOTKEY,
+    DEFAULT_PIN_HOTKEY, DEFAULT_QUICK_COPY_HOTKEY, DEFAULT_SCREEN_DRAW_HOTKEY,
+    DEFAULT_TOGGLE_PINS_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS,
 };
 pub use lang::{is_english, lang, pick, set_lang, Lang, Tr};
 pub use link::{is_safe_http_url, QrDetection};
 pub use material::{BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
 pub use ocr::{OcrLine, OcrResult, OcrWord};
 pub use order::insert_by_key;
+pub use platform::{HotkeyBackend, RegionCapture, ScreenCapture, Tray};
 pub use record::{AudioSource, RecordFormat};
 pub use snap::{SnapElement, SnapUpdate, SnapWindow};
 pub use tray::{

@@ -32,12 +32,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, mouse_point,
-    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
+    track_mouse_leave, CursorKind, WM_MOUSELEAVE,
 };
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::FontSet;
+use din_ui_core::window::FloatingWindow;
 
 const WM_OCR_DONE: u32 = WM_USER + 41;
 const WM_TRANS_READY: u32 = WM_USER + 42;
@@ -252,7 +254,7 @@ pub fn spawn_translate_window(
 
     let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let scale = window_scale_factor(HWND::default());
+    let scale = Win32Window(HWND::default()).scale_factor();
     let footer_h = (64.0 * scale).round() as i32;
     let compare_w = (330.0 * scale).round() as i32;
     let pad = (20.0 * scale).round() as i32;
@@ -287,7 +289,7 @@ pub fn spawn_translate_window(
     };
     apply_window_app_icon(hwnd);
 
-    let scale = window_scale_factor(hwnd);
+    let scale = Win32Window(hwnd).scale_factor();
     let mut rc = RECT::default();
     unsafe {
         let _ = GetClientRect(hwnd, &mut rc);

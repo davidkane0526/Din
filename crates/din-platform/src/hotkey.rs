@@ -1,7 +1,5 @@
 use din_core::{
-    parse_hotkey, ParsedHotKey, DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY,
-    DEFAULT_QUICK_COPY_HOTKEY, DEFAULT_SCREEN_DRAW_HOTKEY, DEFAULT_TOGGLE_PINS_HOTKEY,
-    MAX_EXTRA_CAPTURE_HOTKEYS,
+    parse_hotkey, HotkeyAction, HotkeyBackend, ParsedHotKey, MAX_EXTRA_CAPTURE_HOTKEYS,
 };
 use tracing::warn;
 use windows::Win32::Foundation::HWND;
@@ -10,19 +8,35 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_SHIFT,
 };
 
-use crate::error::PlatformError;
+const CAPTURE_EXTRA_BASE_ID: i32 = 100;
 
-pub const HOTKEY_CAPTURE_ID: i32 = 1;
-pub const HOTKEY_PIN_ID: i32 = 2;
-pub const HOTKEY_TOGGLE_PINS_ID: i32 = 3;
-pub const HOTKEY_QUICK_COPY_ID: i32 = 4;
-pub const HOTKEY_SCREEN_DRAW_ID: i32 = 5;
-pub const HOTKEY_CAPTURE_EXTRA_BASE_ID: i32 = 100;
-/// 判断给定 `WM_HOTKEY` ID 是否属于截图快捷键（主快捷键或附加自定义快捷键）。
-pub const fn is_capture_hotkey_id(id: i32) -> bool {
-    id == HOTKEY_CAPTURE_ID
-        || (id >= HOTKEY_CAPTURE_EXTRA_BASE_ID
-            && id < HOTKEY_CAPTURE_EXTRA_BASE_ID + MAX_EXTRA_CAPTURE_HOTKEYS as i32)
+fn hotkey_id(action: HotkeyAction) -> i32 {
+    match action {
+        HotkeyAction::Capture => 1,
+        HotkeyAction::Pin => 2,
+        HotkeyAction::TogglePins => 3,
+        HotkeyAction::QuickCopy => 4,
+        HotkeyAction::ScreenDraw => 5,
+        HotkeyAction::CaptureExtra(i) => CAPTURE_EXTRA_BASE_ID + i as i32,
+    }
+}
+
+/// 把 `WM_HOTKEY` 的编号换回操作，不是本模块注册的返回 `None`。
+pub fn hotkey_action(id: i32) -> Option<HotkeyAction> {
+    Some(match id {
+        1 => HotkeyAction::Capture,
+        2 => HotkeyAction::Pin,
+        3 => HotkeyAction::TogglePins,
+        4 => HotkeyAction::QuickCopy,
+        5 => HotkeyAction::ScreenDraw,
+        _ => {
+            let extra = usize::try_from(id - CAPTURE_EXTRA_BASE_ID).ok()?;
+            if extra >= MAX_EXTRA_CAPTURE_HOTKEYS {
+                return None;
+            }
+            HotkeyAction::CaptureExtra(extra)
+        }
+    })
 }
 
 fn win32_modifiers(spec: &ParsedHotKey) -> HOT_KEY_MODIFIERS {
@@ -39,110 +53,27 @@ fn win32_modifiers(spec: &ParsedHotKey) -> HOT_KEY_MODIFIERS {
     HOT_KEY_MODIFIERS(mods)
 }
 
-pub struct HotKeyRegistration {
-    hwnd: HWND,
-    id: i32,
-    label: String,
-}
+/// 向指定窗口投递 `WM_HOTKEY` 的全局快捷键。
+pub struct WindowHotkeys(pub HWND);
 
-impl HotKeyRegistration {
-    /// 注册全局截图快捷键（仅注册默认 `F1` 或用户自定义的单快捷键，不做备用回退）。
-    pub fn register_capture(hwnd: HWND, preferred: &str) -> Result<Self, PlatformError> {
-        Self::register_single(hwnd, HOTKEY_CAPTURE_ID, preferred, DEFAULT_CAPTURE_HOTKEY)
-    }
-
-    /// 注册第 `index` 个附加全局截图快捷键（不回退默认值）。
-    pub fn register_capture_extra(
-        hwnd: HWND,
-        index: usize,
-        spec: &str,
-    ) -> Result<Self, PlatformError> {
-        if index >= MAX_EXTRA_CAPTURE_HOTKEYS || spec.trim().is_empty() {
-            return Err(PlatformError::HotkeyRegistrationFailed);
-        }
-        Self::register_spec(hwnd, HOTKEY_CAPTURE_EXTRA_BASE_ID + index as i32, spec)
-    }
-
-    /// 注册全局一键选区复制到剪贴板快捷键（默认 `F4` 或用户自定义快捷键）。
-    pub fn register_quick_copy(hwnd: HWND, preferred: &str) -> Result<Self, PlatformError> {
-        Self::register_single(
-            hwnd,
-            HOTKEY_QUICK_COPY_ID,
-            preferred,
-            DEFAULT_QUICK_COPY_HOTKEY,
-        )
-    }
-
-    /// 注册全局剪贴板贴图快捷键（默认 `F3` 或用户自定义快捷键）。
-    pub fn register_pin(hwnd: HWND, preferred: &str) -> Result<Self, PlatformError> {
-        Self::register_single(hwnd, HOTKEY_PIN_ID, preferred, DEFAULT_PIN_HOTKEY)
-    }
-
-    /// 注册全局隐藏/显示全部贴图快捷键（默认 `Shift+F3` 或用户自定义快捷键）。
-    pub fn register_toggle_pins(hwnd: HWND, preferred: &str) -> Result<Self, PlatformError> {
-        Self::register_single(
-            hwnd,
-            HOTKEY_TOGGLE_PINS_ID,
-            preferred,
-            DEFAULT_TOGGLE_PINS_HOTKEY,
-        )
-    }
-
-    /// 注册全局屏幕画笔（Epic Pen）模式快捷键（默认 `Shift+F1` 或用户自定义快捷键）。
-    pub fn register_screen_draw(hwnd: HWND, preferred: &str) -> Result<Self, PlatformError> {
-        Self::register_single(
-            hwnd,
-            HOTKEY_SCREEN_DRAW_ID,
-            preferred,
-            DEFAULT_SCREEN_DRAW_HOTKEY,
-        )
-    }
-
-    fn register_single(
-        hwnd: HWND,
-        id: i32,
-        preferred: &str,
-        default_spec: &str,
-    ) -> Result<Self, PlatformError> {
-        let target = preferred.trim();
-        let spec = if target.is_empty() {
-            default_spec
-        } else {
-            target
-        };
-        Self::register_spec(hwnd, id, spec)
-    }
-
-    fn register_spec(hwnd: HWND, id: i32, spec: &str) -> Result<Self, PlatformError> {
+impl HotkeyBackend for WindowHotkeys {
+    fn register(&self, action: HotkeyAction, spec: &str) -> Option<String> {
         let Some(parsed) = parse_hotkey(spec) else {
             warn!("invalid hotkey '{spec}'");
-            return Err(PlatformError::HotkeyRegistrationFailed);
+            return None;
         };
-        let result = unsafe { RegisterHotKey(hwnd, id, win32_modifiers(&parsed), parsed.vk) };
-        if result.is_ok() {
-            return Ok(Self {
-                hwnd,
-                id,
-                label: parsed.label,
-            });
+        let id = hotkey_id(action);
+        let result = unsafe { RegisterHotKey(self.0, id, win32_modifiers(&parsed), parsed.vk) };
+        if result.is_err() {
+            warn!(?action, "hotkey {} is occupied", parsed.label);
+            return None;
         }
-        warn!("hotkey {} is occupied", parsed.label);
-        Err(PlatformError::HotkeyRegistrationFailed)
+        Some(parsed.label)
     }
 
-    pub const fn id(&self) -> i32 {
-        self.id
-    }
-
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-}
-
-impl Drop for HotKeyRegistration {
-    fn drop(&mut self) {
+    fn unregister(&self, action: HotkeyAction) {
         unsafe {
-            let _ = UnregisterHotKey(self.hwnd, self.id);
+            let _ = UnregisterHotKey(self.0, hotkey_id(action));
         }
     }
 }
@@ -162,22 +93,23 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_capture_hotkey_id_range() {
-        assert!(is_capture_hotkey_id(HOTKEY_CAPTURE_ID));
-        assert!(is_capture_hotkey_id(HOTKEY_CAPTURE_EXTRA_BASE_ID));
-        assert!(is_capture_hotkey_id(
-            HOTKEY_CAPTURE_EXTRA_BASE_ID + MAX_EXTRA_CAPTURE_HOTKEYS as i32 - 1
-        ));
-        assert!(!is_capture_hotkey_id(
-            HOTKEY_CAPTURE_EXTRA_BASE_ID + MAX_EXTRA_CAPTURE_HOTKEYS as i32
-        ));
-        assert_eq!(DEFAULT_SCREEN_DRAW_HOTKEY, "Shift+F1");
-        assert_eq!(
-            parse_hotkey(DEFAULT_SCREEN_DRAW_HOTKEY).unwrap().label,
-            "Shift+F1"
-        );
-        assert!(!is_capture_hotkey_id(HOTKEY_PIN_ID));
-        assert!(!is_capture_hotkey_id(HOTKEY_TOGGLE_PINS_ID));
-        assert!(!is_capture_hotkey_id(HOTKEY_SCREEN_DRAW_ID));
+    fn hotkey_ids_round_trip() {
+        use HotkeyAction::*;
+        let last = CaptureExtra(MAX_EXTRA_CAPTURE_HOTKEYS - 1);
+        for action in [
+            Capture,
+            QuickCopy,
+            Pin,
+            TogglePins,
+            ScreenDraw,
+            CaptureExtra(0),
+            last,
+        ] {
+            assert_eq!(hotkey_action(hotkey_id(action)), Some(action));
+        }
+        assert_eq!(hotkey_action(hotkey_id(last) + 1), None);
+        assert_eq!(hotkey_action(0), None);
+        // Esc 等临时快捷键用的编号不能被误认。
+        assert_eq!(hotkey_action(0x5100), None);
     }
 }

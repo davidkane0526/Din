@@ -1,4 +1,7 @@
-//! 与平台无关的界面核心：标注画布、截图会话状态机、图标与软件渲染。
+//! 与平台无关的界面核心：标注画布、截图会话状态机、软件渲染，以及各窗口的状态与绘制。
+//!
+//! 窗口宿主负责创建窗口、转发输入并把画好的像素上屏。移植时要实现的接口是 [`host::HostSystem`]、
+//! [`window::FloatingWindow`]、[`paint::PaintTarget`]，以及 `din-core` 的 `platform` 模块。
 //!
 //! 除文字（`text/directwrite.rs`）和标注的 Direct2D 加速（`canvas/d2d.rs`）外，不得直接调用
 //! 系统接口；这两处都有非 Windows 的替代，CI 会在 Linux 上编译本 crate 防止再次耦合。
@@ -14,6 +17,7 @@ pub mod controls;
 pub mod history;
 pub mod history_view;
 pub mod host;
+pub mod hotkeys;
 pub mod icons;
 pub mod image_editor;
 pub mod paint;
@@ -34,6 +38,7 @@ pub mod theme;
 pub mod toast;
 pub mod translate;
 pub mod widgets;
+pub mod window;
 
 /// 释放线程级的字体与绘图缓存，下次绘制时自动重建。进入托盘空闲状态时调用。
 pub fn release_caches() {

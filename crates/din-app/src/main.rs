@@ -49,20 +49,21 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use din_capture::capture_desktop;
+use crate::host::Screen;
 use din_core::{tr, trf, virtual_bounds, CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_core::{HotkeyAction, ScreenCapture, Tray};
 use din_core::{
     TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY,
     CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,
     CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
 };
 use din_platform::{
-    enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, has_elevated_handoff_arg,
-    is_capture_hotkey_id, is_elevated, relaunch_as_admin, save_png_with_dialog,
-    should_request_admin_on_startup, write_image_to_clipboard, write_text_to_clipboard,
-    HotKeyRegistration, PlatformError, SingleInstance, SnapTracker, TrayIcon, HOTKEY_PIN_ID,
-    HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
+    enable_per_monitor_v2, has_elevated_handoff_arg, hotkey_action, is_elevated, relaunch_as_admin,
+    save_png_with_dialog, should_request_admin_on_startup, write_image_to_clipboard,
+    write_text_to_clipboard, PlatformError, SingleInstance, SnapTracker, TrayIcon, WindowHotkeys,
+    WM_TRAY_ICON,
 };
+use din_ui_core::hotkeys::Hotkeys;
 use tracing::{error, info, warn};
 use windows::core::w;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -98,12 +99,7 @@ use din_ui_core::pin_viewport::PinViewport;
 struct AppController {
     hwnd: HWND,
     tray: TrayIcon,
-    capture_hotkey: Option<HotKeyRegistration>,
-    capture_extra_hotkeys: Vec<Option<HotKeyRegistration>>,
-    quick_copy_hotkey: Option<HotKeyRegistration>,
-    pin_hotkey: Option<HotKeyRegistration>,
-    toggle_pins_hotkey: Option<HotKeyRegistration>,
-    screen_draw_hotkey: Option<HotKeyRegistration>,
+    hotkeys: Hotkeys<WindowHotkeys>,
     overlay: Option<ActiveOverlay>,
     overlay_quick_copy: bool,
     editing_pin: Option<HWND>,
@@ -111,77 +107,7 @@ struct AppController {
     history: HistoryStore,
 }
 
-fn register_extra_capture_hotkeys(
-    hwnd: HWND,
-    specs: &[String],
-) -> (Vec<Option<HotKeyRegistration>>, bool) {
-    let mut regs = Vec::with_capacity(specs.len());
-    let mut conflict = false;
-    for (idx, spec) in specs.iter().enumerate() {
-        match HotKeyRegistration::register_capture_extra(hwnd, idx, spec) {
-            Ok(reg) => regs.push(Some(reg)),
-            Err(err) => {
-                warn!(index = idx, spec = %spec, "failed to bind extra capture hotkey: {err}");
-                regs.push(None);
-                conflict = true;
-            }
-        }
-    }
-    (regs, conflict)
-}
-
-fn format_capture_hotkey_summary(
-    primary: Option<&HotKeyRegistration>,
-    extras: &[Option<HotKeyRegistration>],
-) -> String {
-    let mut labels: Vec<&str> = Vec::with_capacity(1 + extras.len());
-    if let Some(p) = primary {
-        labels.push(p.label());
-    }
-    for reg in extras.iter().flatten() {
-        labels.push(reg.label());
-    }
-    match labels.as_slice() {
-        [] => tr!("未绑定", "Not set").to_string(),
-        [only] => (*only).to_string(),
-        [first, second] => format!("{first} / {second}"),
-        [first, rest @ ..] => format!("{first} (+{})", rest.len()),
-    }
-}
-
 impl AppController {
-    fn active_hotkeys(&self) -> ActiveHotkeys {
-        ActiveHotkeys {
-            capture: self
-                .capture_hotkey
-                .as_ref()
-                .map(|h| h.label().to_string())
-                .unwrap_or_else(|| tr!("未绑定", "Not set").into()),
-            capture_extra: self
-                .capture_extra_hotkeys
-                .iter()
-                .map(|reg| reg.as_ref().map(|h| h.label().to_string()))
-                .collect(),
-            quick_copy: self
-                .quick_copy_hotkey
-                .as_ref()
-                .map(|h| h.label().to_string()),
-            pin: self.pin_hotkey.as_ref().map(|h| h.label().to_string()),
-            toggle_pins: self
-                .toggle_pins_hotkey
-                .as_ref()
-                .map(|h| h.label().to_string()),
-            screen_draw: self
-                .screen_draw_hotkey
-                .as_ref()
-                .map(|h| h.label().to_string()),
-        }
-    }
-
-    fn capture_summary_label(&self) -> String {
-        format_capture_hotkey_summary(self.capture_hotkey.as_ref(), &self.capture_extra_hotkeys)
-    }
-
     fn visible_available_update(&self) -> Option<String> {
         if !self.config.auto_check_update {
             return None;
@@ -193,78 +119,17 @@ impl AppController {
         Some(info.latest)
     }
 
-    fn build_tray_tooltip(&self) -> String {
-        let cap = self.capture_summary_label();
-        let base = match self.pin_hotkey.as_ref().map(|h| h.label()) {
-            Some(p) => format!("Din ({cap} / {p})"),
-            None => format!("Din ({cap})"),
-        };
-        match self.visible_available_update() {
-            Some(latest) => trf!("{base} · 有新版本 {latest}", "{base} · {latest} available"),
-            None => base,
-        }
-    }
-
     fn refresh_tray_tooltip(&self) {
-        let tooltip = self.build_tray_tooltip();
-        self.tray.update_tooltip(&tooltip);
+        let update = self.visible_available_update();
+        self.tray
+            .set_tooltip(&self.hotkeys.tray_tooltip(update.as_deref()));
     }
 
     /// 释放旧热键并按当前配置重新注册全局热键，返回冲突提示（如有）。
     fn rebind_hotkeys(&mut self) -> Option<String> {
-        self.capture_hotkey = None;
-        self.capture_extra_hotkeys.clear();
-        self.quick_copy_hotkey = None;
-        self.pin_hotkey = None;
-        self.toggle_pins_hotkey = None;
-        self.screen_draw_hotkey = None;
-
-        let mut any_conflict = false;
-        match HotKeyRegistration::register_capture(self.hwnd, &self.config.hotkey_capture) {
-            Ok(reg) => self.capture_hotkey = Some(reg),
-            Err(err) => {
-                warn!("failed to bind capture hotkey: {err}");
-                any_conflict = true;
-            }
-        }
-        let (extra_regs, extra_conflict) =
-            register_extra_capture_hotkeys(self.hwnd, &self.config.hotkey_capture_extra);
-        self.capture_extra_hotkeys = extra_regs;
-        any_conflict |= extra_conflict;
-
-        match HotKeyRegistration::register_quick_copy(self.hwnd, &self.config.hotkey_quick_copy) {
-            Ok(reg) => self.quick_copy_hotkey = Some(reg),
-            Err(err) => {
-                warn!("failed to bind quick-copy hotkey: {err}");
-                any_conflict = true;
-            }
-        }
-        match HotKeyRegistration::register_pin(self.hwnd, &self.config.hotkey_pin) {
-            Ok(reg) => self.pin_hotkey = Some(reg),
-            Err(err) => {
-                warn!("failed to bind pin hotkey: {err}");
-                any_conflict = true;
-            }
-        }
-        match HotKeyRegistration::register_toggle_pins(self.hwnd, &self.config.hotkey_toggle_pins) {
-            Ok(reg) => self.toggle_pins_hotkey = Some(reg),
-            Err(err) => {
-                warn!("failed to bind toggle-pins hotkey: {err}");
-                any_conflict = true;
-            }
-        }
-        match HotKeyRegistration::register_screen_draw(self.hwnd, &self.config.hotkey_screen_draw) {
-            Ok(reg) => self.screen_draw_hotkey = Some(reg),
-            Err(err) => {
-                warn!("failed to bind screen-draw hotkey: {err}");
-                any_conflict = true;
-            }
-        }
-
-        let tooltip = self.build_tray_tooltip();
-        self.tray.update_tooltip(&tooltip);
-
-        any_conflict.then(|| {
+        let all_bound = self.hotkeys.rebind(&self.config);
+        self.refresh_tray_tooltip();
+        (!all_bound).then(|| {
             tr!(
                 "部分快捷键被占用，请在设置中更换",
                 "Some shortcuts are already in use. Change them in Settings."
@@ -340,7 +205,7 @@ impl AppController {
             }
             None
         };
-        (self.active_hotkeys(), warning)
+        (self.hotkeys.active(), warning)
     }
 
     fn remember_selection(&mut self, rect: PhysicalRect) {
@@ -394,7 +259,7 @@ impl AppController {
         }
 
         let started = Instant::now();
-        let monitors = match enumerate_monitors() {
+        let monitors = match Screen.monitors() {
             Ok(m) if !m.is_empty() => m,
             Ok(_) => {
                 warn!("no display monitors detected");
@@ -410,7 +275,7 @@ impl AppController {
         // 元素采集与截屏并行，利用截屏耗时取得光标下的元素，不额外拖慢首帧。
         let t_win = Instant::now();
         let snap_windows = virtual_bounds(&monitors)
-            .map(enumerate_visible_windows)
+            .map(|desktop| Screen.windows(desktop))
             .unwrap_or_default();
         let mut cursor = POINT::default();
         unsafe {
@@ -420,7 +285,7 @@ impl AppController {
             SnapTracker::start(&snap_windows, PhysicalPoint::new(cursor.x, cursor.y));
         let windows_ms = t_win.elapsed().as_millis();
         let t_cap = Instant::now();
-        let snapshot = match capture_desktop(&monitors) {
+        let snapshot = match Screen.capture_desktop(&monitors) {
             Ok(frame) => frame,
             Err(err) => {
                 error!("desktop capture failed: {err}");
@@ -465,7 +330,7 @@ impl AppController {
         if self.overlay.is_some() {
             return;
         }
-        let mut monitors = match enumerate_monitors() {
+        let mut monitors = match Screen.monitors() {
             Ok(m) if !m.is_empty() => m,
             _ => return,
         };
@@ -489,7 +354,7 @@ impl AppController {
             };
             (snapshot, None, Some(viewport))
         } else {
-            let mut snapshot = match capture_desktop(&monitors) {
+            let mut snapshot = match Screen.capture_desktop(&monitors) {
                 Ok(frame) => frame,
                 Err(err) => {
                     error!("desktop capture failed for pin annotate: {err}");
@@ -821,26 +686,11 @@ fn run_app() -> Result<(), PlatformError> {
         &config.pin_double_click,
         config.pin_default_topmost,
     );
-    let capture_hotkey = HotKeyRegistration::register_capture(hwnd, &config.hotkey_capture).ok();
-    let (capture_extra_hotkeys, _) =
-        register_extra_capture_hotkeys(hwnd, &config.hotkey_capture_extra);
-    let quick_copy_hotkey =
-        HotKeyRegistration::register_quick_copy(hwnd, &config.hotkey_quick_copy).ok();
-    let pin_hotkey = HotKeyRegistration::register_pin(hwnd, &config.hotkey_pin).ok();
-    let toggle_pins_hotkey =
-        HotKeyRegistration::register_toggle_pins(hwnd, &config.hotkey_toggle_pins).ok();
-    let screen_draw_hotkey =
-        HotKeyRegistration::register_screen_draw(hwnd, &config.hotkey_screen_draw).ok();
+    let mut hotkeys = Hotkeys::new(WindowHotkeys(hwnd));
+    hotkeys.rebind(&config);
+    let tray = TrayIcon::create(hwnd, &hotkeys.tray_tooltip(None))?;
 
-    let capture_label =
-        format_capture_hotkey_summary(capture_hotkey.as_ref(), &capture_extra_hotkeys);
-    let tooltip = match pin_hotkey.as_ref().map(|h| h.label()) {
-        Some(p) => format!("Din ({capture_label} / {p})"),
-        None => format!("Din ({capture_label})"),
-    };
-    let tray = TrayIcon::create(hwnd, &tooltip)?;
-
-    info!(hotkey = %capture_label, "Din ready in system tray");
+    info!(hotkey = %hotkeys.capture_summary(), "Din ready in system tray");
 
     let auto_check_update = config.auto_check_update;
     let show_floating_dock = config.show_floating_dock;
@@ -848,12 +698,7 @@ fn run_app() -> Result<(), PlatformError> {
     let controller = Box::new(RefCell::new(AppController {
         hwnd,
         tray,
-        capture_hotkey,
-        capture_extra_hotkeys,
-        quick_copy_hotkey,
-        pin_hotkey,
-        toggle_pins_hotkey,
-        screen_draw_hotkey,
+        hotkeys,
         overlay: None,
         overlay_quick_copy: false,
         editing_pin: None,
@@ -883,7 +728,7 @@ fn run_app() -> Result<(), PlatformError> {
     if ui_snapshot::enabled() {
         snapshot_script::start(hwnd);
     }
-    if !unsafe { &*controller_ptr }.borrow().tray.show_notification(
+    if !unsafe { &*controller_ptr }.borrow().tray.notify(
         tr!("Din 已启动", "Din is running"),
         tr!(
             "Din 正在系统托盘运行。",
@@ -992,19 +837,23 @@ unsafe extern "system" fn controller_wnd_proc(
             if settings_ui::is_recording_hotkey() {
                 return LRESULT(0);
             }
-            match wparam.0 as i32 {
-                id if is_capture_hotkey_id(id) => controller.borrow_mut().start_capture(),
-                HOTKEY_QUICK_COPY_ID => controller.borrow_mut().trigger_quick_copy_capture(),
-                HOTKEY_PIN_ID => {
+            match hotkey_action(wparam.0 as i32) {
+                Some(HotkeyAction::Capture | HotkeyAction::CaptureExtra(_)) => {
+                    controller.borrow_mut().start_capture()
+                }
+                Some(HotkeyAction::QuickCopy) => {
+                    controller.borrow_mut().trigger_quick_copy_capture()
+                }
+                Some(HotkeyAction::Pin) => {
                     if let Err(err) = crate::pin::pin_from_clipboard() {
                         error!("failed to pin clipboard: {err}");
                     }
                 }
-                HOTKEY_TOGGLE_PINS_ID => {
+                Some(HotkeyAction::TogglePins) => {
                     let _ = crate::pin::toggle_all_pins_visibility();
                 }
-                HOTKEY_SCREEN_DRAW_ID => screen_draw::toggle_from_hotkey(),
-                _ => {}
+                Some(HotkeyAction::ScreenDraw) => screen_draw::toggle_from_hotkey(),
+                None => {}
             }
             LRESULT(0)
         }
@@ -1141,7 +990,7 @@ unsafe extern "system" fn controller_wnd_proc(
         WM_OPEN_UPDATE_SETTINGS => {
             let (current, active) = {
                 let c = controller.borrow();
-                (c.config.clone(), c.active_hotkeys())
+                (c.config.clone(), c.hotkeys.active())
             };
             let ctrl_addr = ptr as usize;
             if let Err(err) =
@@ -1161,8 +1010,8 @@ unsafe extern "system" fn controller_wnd_proc(
                     let (capture_summary, active, colors, available_tag) = {
                         let c = controller.borrow();
                         (
-                            c.capture_summary_label(),
-                            c.active_hotkeys(),
+                            c.hotkeys.capture_summary(),
+                            c.hotkeys.active(),
                             c.config.recent_colors.clone(),
                             c.visible_available_update(),
                         )
@@ -1222,7 +1071,7 @@ unsafe extern "system" fn controller_wnd_proc(
                 CMD_SETTINGS => {
                     let (current, active) = {
                         let c = controller.borrow();
-                        (c.config.clone(), c.active_hotkeys())
+                        (c.config.clone(), c.hotkeys.active())
                     };
                     let ctrl_addr = ptr as usize;
                     if let Err(err) =
@@ -1237,7 +1086,7 @@ unsafe extern "system" fn controller_wnd_proc(
                 CMD_UPDATE => {
                     let (current, active) = {
                         let c = controller.borrow();
-                        (c.config.clone(), c.active_hotkeys())
+                        (c.config.clone(), c.hotkeys.active())
                     };
                     let ctrl_addr = ptr as usize;
                     if let Err(err) =

@@ -12,13 +12,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 
+use crate::host::Screen;
+use din_core::ScreenCapture;
 use din_core::{tr, trf};
 use din_platform::SurfaceRole;
 use din_ui_core::record::result::{
     format_bytes, format_ms, scaled, CardAction, ResultModel, BAR_H,
 };
 use windows::core::w;
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, InvalidateRect, RestoreDC, SaveDC, SetViewportOrgEx, HDC, PAINTSTRUCT,
 };
@@ -31,19 +33,20 @@ use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::Shell::DROPFILES;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, RegisterClassW,
-    SetForegroundWindow, ShowWindow, SystemParametersInfoW, CS_HREDRAW, CS_VREDRAW, SM_CXSCREEN,
-    SM_CYSCREEN, SPI_GETWORKAREA, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CLOSE,
-    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_PRINTCLIENT,
-    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetForegroundWindow,
+    ShowWindow, CS_HREDRAW, CS_VREDRAW, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SIZE, WNDCLASSW,
+    WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
 };
 
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, mouse_point,
-    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
+    track_mouse_leave, CursorKind, WM_MOUSELEAVE,
 };
 use crate::material_host::WindowMaterial;
 use crate::text::FontSet;
+use din_ui_core::window::FloatingWindow;
 
 const CARD_CLASS: windows::core::PCWSTR = w!("Din.RecordResultWindow");
 static REGISTER_CARD: Once = Once::new();
@@ -114,12 +117,12 @@ pub fn show(result: RecordResult) {
         }
     });
 
-    let work = primary_work_area();
-    let scale = window_scale_factor(HWND::default());
-    let width = scaled(CARD_W, scale).min((work.right - work.left) - scaled(40.0, scale));
-    let height = scaled(CARD_H, scale).min((work.bottom - work.top) - scaled(80.0, scale));
-    let x = work.left + ((work.right - work.left) - width) / 2;
-    let y = work.top + ((work.bottom - work.top) - height) / 2;
+    let work = Screen.primary_work_area();
+    let scale = Win32Window(HWND::default()).scale_factor();
+    let width = scaled(CARD_W, scale).min(work.width as i32 - scaled(40.0, scale));
+    let height = scaled(CARD_H, scale).min(work.height as i32 - scaled(80.0, scale));
+    let x = work.x + (work.width as i32 - width) / 2;
+    let y = work.y + (work.height as i32 - height) / 2;
 
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
@@ -203,29 +206,6 @@ fn close_card() {
             let _ = DestroyWindow(hwnd);
         }
         crate::memory::reclaim_after_transient_close();
-    }
-}
-
-fn primary_work_area() -> RECT {
-    let mut rc = RECT::default();
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some((&mut rc as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok()
-    };
-    if ok && rc.right > rc.left && rc.bottom > rc.top {
-        rc
-    } else {
-        RECT {
-            left: 0,
-            top: 0,
-            right: unsafe { GetSystemMetrics(SM_CXSCREEN) },
-            bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) },
-        }
     }
 }
 

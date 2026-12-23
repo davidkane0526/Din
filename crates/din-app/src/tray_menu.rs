@@ -29,11 +29,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::floating_ui::{
-    exclude_window_from_capture, present_layered_premultiplied, window_scale_factor, WM_MOUSELEAVE,
-};
+use crate::floating_ui::Win32Window;
+use crate::floating_ui::WM_MOUSELEAVE;
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::FontSet;
+use din_ui_core::window::FloatingWindow;
 
 const MENU_CLASS: windows::core::PCWSTR = w!("Din.TrayMenuWindow");
 /// 外部点击检测定时器：前台激活被系统拒绝时，WM_ACTIVATE 不会到来，靠它关闭菜单。
@@ -130,8 +130,8 @@ fn show_custom(
             None,
         )?
     };
-    let _ = exclude_window_from_capture(hwnd);
-    let scale = window_scale_factor(hwnd);
+    let _ = Win32Window(hwnd).exclude_from_capture();
+    let scale = Win32Window(hwnd).scale_factor();
     let menu = PopupMenu::new(entries, scale, min_content_w_dip);
     let (width, height) = (menu.width, menu.height);
 
@@ -199,11 +199,9 @@ impl MenuState {
     fn present(&mut self, pos: Option<(i32, i32)>) {
         let palette = active_palette(self.material.is_translucent());
         let texts = self.menu.render(&mut self.bgra, &palette);
-        present_layered_premultiplied(
-            self.hwnd,
+        Win32Window(self.hwnd).present(
             pos,
-            self.menu.width,
-            self.menu.height,
+            (self.menu.width, self.menu.height),
             &self.bgra,
             &self.fonts,
             &texts,

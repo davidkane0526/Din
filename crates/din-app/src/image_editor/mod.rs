@@ -11,6 +11,8 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 
+use crate::host::Screen;
+use din_core::ScreenCapture;
 use din_core::{tr, trf, CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError};
 use tracing::{error, info};
@@ -30,27 +32,28 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, IsZoomed, LoadCursorW, RegisterClassW, SetCursor,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-    HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
-    HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS,
-    IDC_SIZENWSE, IDC_SIZEWE, MINMAXINFO, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSCREEN,
-    SM_CXSIZEFRAME, SM_CYSCREEN, SPI_GETWORKAREA, SWP_NOMOVE, SWP_NOSIZE, SW_MINIMIZE, SW_SHOW,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CHAR, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
-    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_DBLCLKS, CS_HREDRAW,
+    CS_VREDRAW, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_CROSS,
+    IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    MINMAXINFO, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SWP_NOMOVE, SWP_NOSIZE,
+    SW_MINIMIZE, SW_SHOW, WM_CHAR, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_STARTCOMPOSITION,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
 
 use crate::canvas::ToolKind;
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_rounded_window_region, apply_window_app_icon, mouse_point, track_mouse_leave,
-    window_scale_factor, WM_MOUSELEAVE,
+    WM_MOUSELEAVE,
 };
 use crate::pin;
 use crate::text::FontSet;
 use crate::toast;
+use din_ui_core::window::FloatingWindow;
 
 use self::backbuffer::{EditorBackBuffer, EditorPaintTarget};
 use din_ui_core::image_editor::interaction::{DeferredAction, DragAction, EditorModel};
@@ -172,10 +175,10 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
         }
     });
 
-    let work = primary_work_area();
-    let work_w = (work.right - work.left).max(800);
-    let work_h = (work.bottom - work.top).max(600);
-    let scale = window_scale_factor(HWND::default());
+    let work = Screen.primary_work_area();
+    let work_w = (work.width as i32).max(800);
+    let work_h = (work.height as i32).max(600);
+    let scale = Win32Window(HWND::default()).scale_factor();
 
     let ideal_w = ((work_w as f32 * 0.72).round() as i32)
         .clamp((860.0 * scale).round() as i32, (work_w - 64).max(760));
@@ -183,8 +186,8 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
         .clamp((620.0 * scale).round() as i32, (work_h - 64).max(540));
     let win_w = ideal_w.min(work_w - 32).max(720);
     let win_h = ideal_h.min(work_h - 32).max(480);
-    let x = work.left + (work_w - win_w) / 2;
-    let y = work.top + (work_h - win_h) / 2;
+    let x = work.x + (work_w - win_w) / 2;
+    let y = work.y + (work_h - win_h) / 2;
 
     let hwnd = unsafe {
         CreateWindowExW(
@@ -203,7 +206,7 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
         )?
     };
     apply_window_app_icon(hwnd);
-    let scale = window_scale_factor(hwnd);
+    let scale = Win32Window(hwnd).scale_factor();
     apply_rounded_window_region(hwnd, win_w, win_h, (10.0 * scale).round() as i32);
 
     let mut rc = RECT::default();
@@ -239,29 +242,6 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
 
     info!(width = win_w, height = win_h, "opened image editor window");
     Ok(())
-}
-
-fn primary_work_area() -> RECT {
-    let mut rc = RECT::default();
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some((&mut rc as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok()
-    };
-    if ok && rc.right > rc.left && rc.bottom > rc.top {
-        rc
-    } else {
-        RECT {
-            left: 0,
-            top: 0,
-            right: unsafe { GetSystemMetrics(SM_CXSCREEN) },
-            bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) },
-        }
-    }
 }
 
 fn execute_deferred(hwnd: HWND, action: DeferredAction) {

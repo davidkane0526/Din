@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use din_capture::gdi::capture_gdi;
+use crate::host::Screen;
+use din_core::ScreenCapture;
 use din_core::{tr, CapturedFrame, PhysicalRect};
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError, SurfaceRole};
 use din_stitch::{ScrollStitcher, StitchDirection, StitchUpdate};
@@ -33,11 +34,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_POPUP, WS_VISIBLE,
 };
 
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_cursor, begin_window_drag, blit_surface_with_texts, compute_floating_bar_pos,
-    compute_popover_placement, exclude_window_from_capture, mouse_point, popover_card_width,
-    present_layered_premultiplied, render_popover_menu_layered, track_mouse_leave,
-    window_scale_factor, CursorKind, FloatingTooltip, GlobalEscGuard, HollowFrameWindow,
+    compute_popover_placement, mouse_point, popover_card_width, render_popover_menu_layered,
+    track_mouse_leave, CursorKind, FloatingTooltip, GlobalEscGuard, HollowFrameWindow,
     PopoverMenuSpec, PopoverPlacement, WM_MOUSELEAVE,
 };
 use crate::image_editor;
@@ -45,6 +46,7 @@ use crate::material_host::{active_palette, WindowMaterial};
 use crate::pin;
 use crate::text::FontSet;
 use crate::theme::ACCENT;
+use din_ui_core::window::FloatingWindow;
 
 const STITCH_BAR_CLASS: windows::core::PCWSTR = w!("Din.StitchBarWindow");
 const STITCH_PREVIEW_CLASS: windows::core::PCWSTR = w!("Din.StitchPreviewWindow");
@@ -273,12 +275,14 @@ pub fn spawn_stitch_session(rect: PhysicalRect) -> Result<(), PlatformError> {
         let _ = DwmFlush();
     }
 
-    let first_frame = capture_gdi(rect).map_err(|_| windows::core::Error::from_win32())?;
+    let first_frame = Screen
+        .capture_region(rect)
+        .map_err(|_| windows::core::Error::from_win32())?;
     let direction = StitchDirection::Vertical;
     let stitcher = ScrollStitcher::with_direction(&first_frame, direction);
 
     let frame = HollowFrameWindow::new(rect, ACCENT)?;
-    let scale = window_scale_factor(frame.hwnd());
+    let scale = Win32Window(frame.hwnd()).scale_factor();
     let layout = StitchBarLayout::compute(scale);
     let (bar_x, bar_y) = compute_floating_bar_pos(rect, layout.width, layout.m.bar_h, scale);
     let bar_rect = PhysicalRect::new(bar_x, bar_y, layout.width as u32, layout.m.bar_h as u32);
@@ -371,7 +375,7 @@ pub fn spawn_stitch_session(rect: PhysicalRect) -> Result<(), PlatformError> {
     // 仅排除悬浮控制窗（HollowFrameWindow 已通过镂空 HRGN 严格位于选区外，避免 Win10 抓屏异常）；
     // exclude_window_from_capture 内部会检测 Win10 2004+，旧版系统自动跳过以防黑块。
     for aux_hwnd in [bar_hwnd, preview_hwnd, popup_hwnd, tooltip.hwnd()] {
-        exclude_window_from_capture(aux_hwnd);
+        Win32Window(aux_hwnd).exclude_from_capture();
     }
     let mut material = WindowMaterial::new_floating(bar_hwnd, SurfaceRole::Menu, 10.0, 24.0, true);
     material.on_resize(layout.width as u32, layout.m.bar_h as u32, 96.0 * scale);
@@ -555,7 +559,7 @@ fn switch_stitch_direction(state: &mut StitchSessionState, new_dir: StitchDirect
     state.scroll_anim_phase = 0.0;
     state.direction = new_dir;
 
-    if let Ok(fresh) = capture_gdi(state.rect) {
+    if let Ok(fresh) = Screen.capture_region(state.rect) {
         state.stitcher = ScrollStitcher::with_direction(&fresh, new_dir);
     }
 
@@ -759,7 +763,7 @@ fn present_stitch_bar(state: &mut StitchSessionState, pos: Option<(i32, i32)>) {
     let palette = active_palette(state.material.is_translucent());
     let texts = rasterize_bar(&mut state.bgra, &state.layout, &view, &palette);
     let (w, h) = (state.layout.width, state.layout.m.bar_h);
-    present_layered_premultiplied(state.bar_hwnd, pos, w, h, &state.bgra, &state.fonts, &texts);
+    Win32Window(state.bar_hwnd).present(pos, (w, h), &state.bgra, &state.fonts, &texts);
 }
 
 unsafe extern "system" fn popup_wnd_proc(
@@ -1102,7 +1106,7 @@ unsafe extern "system" fn bar_wnd_proc(
                         if state.dragging_bar {
                             return;
                         }
-                        match capture_gdi(state.rect) {
+                        match Screen.capture_region(state.rect) {
                             Ok(frame) => {
                                 let now = Instant::now();
                                 match state.stitcher.add_frame(&frame) {

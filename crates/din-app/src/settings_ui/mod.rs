@@ -49,9 +49,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::canvas::COLOR_PALETTE;
 use crate::config::{AnnotationPrefs, AppConfig, DataDirSwitchOutcome};
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_cursor, apply_window_app_icon, blit_surface_with_overlay_mode, mouse_point,
-    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
+    track_mouse_leave, CursorKind, WM_MOUSELEAVE,
 };
 use crate::material_host::{active_palette, set_active_config, WindowMaterial};
 use crate::text::FontSet;
@@ -60,6 +61,7 @@ use crate::updater::{
     set_cached_available_update, sync_cached_from_check_result, DownloadProgress,
     UpdateCheckResult,
 };
+use din_ui_core::window::FloatingWindow;
 
 const SETTINGS_CLASS: windows::core::PCWSTR = w!("Din.SettingsWindow");
 const WM_AI_TEST_DONE: u32 = WM_USER + 61;
@@ -350,7 +352,7 @@ fn open_settings_window_inner(
 
     let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let scale = window_scale_factor(HWND::default());
+    let scale = Win32Window(HWND::default()).scale_factor();
     let win_w = ((920.0 * scale).round() as i32).min(sx - 64).max(760);
     let win_h = ((640.0 * scale).round() as i32).min(sy - 80).max(520);
     let x = ((sx - win_w) / 2).max(16);
@@ -376,7 +378,7 @@ fn open_settings_window_inner(
     };
     apply_window_app_icon(hwnd);
 
-    let scale = window_scale_factor(hwnd);
+    let scale = Win32Window(hwnd).scale_factor();
     let mut rc = RECT::default();
     unsafe {
         let _ = GetClientRect(hwnd, &mut rc);

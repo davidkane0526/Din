@@ -1,7 +1,7 @@
 //! 后台区域录屏采集与编码线程模块。
 //!
 //! 职责边界：
-//! - 在独立后台线程中持有可复用 [`RecordingCapturer`]（优先 DXGI 持久复制会话，失败回落 GDI）
+//! - 在独立后台线程中持有可复用 [`din_capture::RecordingCapturer`]（优先 DXGI 持久复制会话，失败回落 GDI）
 //!   与编码器，消除 UI 线程阻塞、每帧 GDI 句柄重建与 240 MB/s 堆内存抖动；
 //! - 使用稳定帧间隔节拍器驱动 15/24/30/60 FPS 采样，暂停/恢复无缝续接时间戳；
 //! - 停止录制后在后台完成 MP4 尾帧封装或 GIF LZW 写入，通过 `WM_RECORD_FINISHED`
@@ -14,8 +14,9 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use din_capture::RecordingCapturer;
+use crate::host::Screen;
 use din_core::{tr, trf, CapturedFrame, PhysicalRect};
+use din_core::{RegionCapture, ScreenCapture};
 use din_platform::local_datetime_stamp;
 use din_recorder::{AudioSource, GifRecorder, Mp4Recorder, RecordConfig, RecordFormat};
 use tracing::{error, info, warn};
@@ -362,7 +363,7 @@ fn run_worker_loop(
     save_on_stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
 ) {
-    let mut capturer = match RecordingCapturer::new(params.rect) {
+    let mut capturer = match Screen.open_region(params.rect) {
         Ok(c) => c,
         Err(err) => {
             error!("failed to create recording capturer: {err}");

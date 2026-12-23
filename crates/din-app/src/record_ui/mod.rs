@@ -39,14 +39,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_cursor, begin_window_drag, compute_floating_bar_pos, compute_popover_placement,
-    mouse_point, popover_card_width, track_mouse_leave, window_scale_factor, CursorKind,
-    FloatingTooltip, GlobalEscGuard, HollowFrameWindow, PopoverPlacement, WM_MOUSELEAVE,
+    mouse_point, popover_card_width, track_mouse_leave, CursorKind, FloatingTooltip,
+    GlobalEscGuard, HollowFrameWindow, PopoverPlacement, WM_MOUSELEAVE,
 };
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::FontSet;
 use crate::theme::{ACCENT, DANGER};
+use din_ui_core::window::FloatingWindow;
 
 use self::hud_render::InputHudOverlay;
 use self::hud_state::{InputHudShared, LowLevelInputHook};
@@ -157,7 +159,7 @@ pub fn spawn_record_session(rect: PhysicalRect) -> Result<(), PlatformError> {
     close_active_record();
 
     let frame = HollowFrameWindow::new(rect, ACCENT)?;
-    let scale = window_scale_factor(frame.hwnd());
+    let scale = Win32Window(frame.hwnd()).scale_factor();
     let layout = RecordBarLayout::compute(scale);
     let (bar_x, bar_y) = compute_floating_bar_pos(rect, layout.width, layout.m.bar_h, scale);
 

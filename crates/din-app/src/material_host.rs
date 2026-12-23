@@ -28,8 +28,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::first_frame::hide_until_ready;
-use crate::floating_ui::exclude_window_from_capture;
+use crate::floating_ui::Win32Window;
 use crate::glass_host::{set_panel_frame, PANEL_CORNER_DIP};
+use din_ui_core::window::FloatingWindow;
 
 pub use din_ui_core::appearance::{
     active_config, active_palette, set_active_config, MaterialConfig,
@@ -348,7 +349,7 @@ impl WindowMaterial {
             WindowSurfaceKind::FloatingPopup => {
                 if active && self.exclude_capture {
                     if let Some(host) = find_backdrop_host_hwnd(self.hwnd) {
-                        let _ = exclude_window_from_capture(host);
+                        let _ = Win32Window(host).exclude_from_capture();
                     }
                 }
             }
@@ -377,7 +378,7 @@ impl WindowMaterial {
                 self.session.sync();
                 if self.surface_kind == WindowSurfaceKind::FloatingPopup && self.exclude_capture {
                     if let Some(host) = find_backdrop_host_hwnd(self.hwnd) {
-                        let _ = exclude_window_from_capture(host);
+                        let _ = Win32Window(host).exclude_from_capture();
                     }
                 }
             }

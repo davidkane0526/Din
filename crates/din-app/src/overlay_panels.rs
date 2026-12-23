@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::floating_ui::present_layered_premultiplied;
+use crate::floating_ui::Win32Window;
 use crate::material_host::{active_config, WindowMaterial};
 use crate::render::{
     compute_shortcut_guide_layout, draw_shortcut_guide_with_layout, draw_style_bar_only,
@@ -32,6 +32,7 @@ use crate::render::{
 use crate::session::{CaptureSession, PopupLayout, ToolbarMenu};
 use crate::text::{FontSet, TextRun};
 use crate::theme::ToolbarTheme;
+use din_ui_core::window::FloatingWindow;
 
 const PANEL_CLASS: PCWSTR = w!("Din.OverlayMaterialPanel");
 static REGISTER_PANEL_CLASS: Once = Once::new();
@@ -233,11 +234,9 @@ impl DkmPanelSlot {
             }
         }
 
-        present_layered_premultiplied(
-            hwnd,
+        Win32Window(hwnd).present(
             Some((rect.x, rect.y)),
-            rect.width as i32,
-            rect.height as i32,
+            (rect.width as i32, rect.height as i32),
             &self.bgra,
             fonts,
             &texts,

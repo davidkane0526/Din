@@ -1,4 +1,4 @@
-use din_core::{tr, trf};
+use din_core::{tr, trf, Tray};
 use std::mem::size_of;
 use std::ptr::null_mut;
 
@@ -61,49 +61,6 @@ impl TrayIcon {
         }
 
         Ok(Self { hwnd, id: 1, icon })
-    }
-
-    pub fn update_tooltip(&self, tooltip: &str) {
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: self.hwnd,
-            uID: self.id,
-            uFlags: NIF_TIP,
-            ..Default::default()
-        };
-        for (dst, src) in nid.szTip.iter_mut().zip(tooltip.encode_utf16()) {
-            *dst = src;
-        }
-        unsafe {
-            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
-        }
-    }
-
-    pub fn show_notification(&self, title: &str, message: &str) -> bool {
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: self.hwnd,
-            uID: self.id,
-            uFlags: NIF_INFO,
-            dwInfoFlags: NIIF_USER | NIIF_NOSOUND,
-            hBalloonIcon: self.icon,
-            ..Default::default()
-        };
-        let title_limit = nid.szInfoTitle.len() - 1;
-        let message_limit = nid.szInfo.len() - 1;
-        for (dst, src) in nid.szInfoTitle[..title_limit]
-            .iter_mut()
-            .zip(title.encode_utf16())
-        {
-            *dst = src;
-        }
-        for (dst, src) in nid.szInfo[..message_limit]
-            .iter_mut()
-            .zip(message.encode_utf16())
-        {
-            *dst = src;
-        }
-        unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool() }
     }
 
     pub fn show_context_menu(hwnd: HWND, state: &TrayMenuState<'_>) {
@@ -324,6 +281,51 @@ impl TrayIcon {
             let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(menu);
         }
+    }
+}
+
+impl Tray for TrayIcon {
+    fn set_tooltip(&self, tooltip: &str) {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: self.id,
+            uFlags: NIF_TIP,
+            ..Default::default()
+        };
+        for (dst, src) in nid.szTip.iter_mut().zip(tooltip.encode_utf16()) {
+            *dst = src;
+        }
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
+    fn notify(&self, title: &str, message: &str) -> bool {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: self.id,
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_USER | NIIF_NOSOUND,
+            hBalloonIcon: self.icon,
+            ..Default::default()
+        };
+        let title_limit = nid.szInfoTitle.len() - 1;
+        let message_limit = nid.szInfo.len() - 1;
+        for (dst, src) in nid.szInfoTitle[..title_limit]
+            .iter_mut()
+            .zip(title.encode_utf16())
+        {
+            *dst = src;
+        }
+        for (dst, src) in nid.szInfo[..message_limit]
+            .iter_mut()
+            .zip(message.encode_utf16())
+        {
+            *dst = src;
+        }
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool() }
     }
 }
 

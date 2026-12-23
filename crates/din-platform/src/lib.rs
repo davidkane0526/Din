@@ -26,10 +26,7 @@ pub use elevation::{
 };
 pub use error::PlatformError;
 pub use exit::exit_now;
-pub use hotkey::{
-    is_capture_hotkey_id, HotKeyRegistration, HOTKEY_CAPTURE_EXTRA_BASE_ID, HOTKEY_CAPTURE_ID,
-    HOTKEY_PIN_ID, HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID,
-};
+pub use hotkey::{hotkey_action, WindowHotkeys};
 pub use instance::SingleInstance;
 pub use language::system_ui_is_chinese;
 pub use material::{

@@ -3,11 +3,11 @@ use din_ui_core::record::layout::{
 };
 use windows::Win32::Foundation::HWND;
 
-use crate::floating_ui::{
-    present_layered_premultiplied, render_popover_menu_layered, PopoverMenuSpec, PopoverPlacement,
-};
+use crate::floating_ui::Win32Window;
+use crate::floating_ui::{render_popover_menu_layered, PopoverMenuSpec, PopoverPlacement};
 use crate::text::FontSet;
 use crate::theme::UiPalette;
+use din_ui_core::window::FloatingWindow;
 
 pub(super) fn present_record_bar(
     bar_hwnd: HWND,
@@ -20,7 +20,7 @@ pub(super) fn present_record_bar(
 ) {
     let texts = rasterize_record_bar(bar_bgra, layout, view, palette);
     let (w, h) = (layout.width, layout.m.bar_h);
-    present_layered_premultiplied(bar_hwnd, pos, w, h, bar_bgra, fonts, &texts);
+    Win32Window(bar_hwnd).present(pos, (w, h), bar_bgra, fonts, &texts);
 }
 
 pub(super) fn render_record_popup(

@@ -28,7 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::floating_ui::exclude_window_from_capture;
+use crate::floating_ui::Win32Window;
+use din_ui_core::window::FloatingWindow;
 
 use din_ui_core::record::hud::HudSnapshot;
 use din_ui_core::record::hud_render::{render_hud_onto_bgra, HudGlyphCache};
@@ -92,7 +93,7 @@ impl InputHudOverlay {
         };
 
         // 优先从抓屏流中排除实时浮窗（仅在 Win10 2004+ 启用，避免旧版 Win10 退化为纯黑遮罩）。
-        let excluded_from_capture = exclude_window_from_capture(hwnd);
+        let excluded_from_capture = Win32Window(hwnd).exclude_from_capture();
 
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {

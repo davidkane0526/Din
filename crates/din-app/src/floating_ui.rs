@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use din_core::{PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::SurfaceRole;
+use din_ui_core::window::FloatingWindow;
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -345,10 +346,34 @@ pub(crate) fn blit_surface_with_overlay_mode<F>(
     }
 }
 
+/// `HWND` 上的悬浮窗口操作。
+pub(crate) struct Win32Window(pub HWND);
+
+impl FloatingWindow for Win32Window {
+    fn scale_factor(&self) -> f32 {
+        window_scale_factor(self.0)
+    }
+
+    fn present(
+        &self,
+        pos: Option<(i32, i32)>,
+        (width, height): (i32, i32),
+        premul_bgra: &[u8],
+        fonts: &FontSet,
+        texts: &[TextRun],
+    ) {
+        update_layered(self.0, pos, width, height, premul_bgra, fonts, texts);
+    }
+
+    fn exclude_from_capture(&self) -> bool {
+        exclude_window_from_capture(self.0)
+    }
+}
+
 /// 将预乘 BGRA 像素缓冲与预乘灰度文本原子提交至 `WS_EX_LAYERED` 悬浮窗口。
 ///
 /// 当 `pos` 为 `None` 时保持窗口当前位置不变（避免中断用户拖拽 `HTCAPTION`）。
-pub(crate) fn present_layered_premultiplied(
+fn update_layered(
     hwnd: HWND,
     pos: Option<(i32, i32)>,
     width: i32,
@@ -893,15 +918,7 @@ impl FloatingTooltip {
             );
         }
         let fonts = FontSet::new(s);
-        present_layered_premultiplied(
-            self.hwnd,
-            Some((tip_x, tip_y)),
-            tip_w,
-            tip_h,
-            &bgra,
-            &fonts,
-            &texts,
-        );
+        Win32Window(self.hwnd).present(Some((tip_x, tip_y)), (tip_w, tip_h), &bgra, &fonts, &texts);
 
         unsafe {
             let _ = SetWindowPos(

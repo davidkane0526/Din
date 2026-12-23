@@ -12,6 +12,18 @@ pub const DEFAULT_TOGGLE_PINS_HOTKEY: &str = "Shift+F3";
 
 pub const DEFAULT_SCREEN_DRAW_HOTKEY: &str = "Shift+F1";
 
+/// 全局快捷键触发的操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyAction {
+    Capture,
+    /// 附加截图快捷键，编号从 0 开始。
+    CaptureExtra(usize),
+    QuickCopy,
+    Pin,
+    TogglePins,
+    ScreenDraw,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedHotKey {
     pub ctrl: bool,

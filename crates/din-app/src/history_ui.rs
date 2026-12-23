@@ -16,14 +16,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
+use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, mouse_point,
-    track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
+    track_mouse_leave, CursorKind, WM_MOUSELEAVE,
 };
 use crate::history::HistoryStore;
 use crate::material_host::WindowMaterial;
 use crate::pin;
 use crate::text::FontSet;
+use din_ui_core::window::FloatingWindow;
 
 const HISTORY_CLASS: windows::core::PCWSTR = w!("Din.HistoryWindow");
 
@@ -120,7 +122,7 @@ pub fn open_history_window() -> Result<(), PlatformError> {
 
     let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let scale = window_scale_factor(HWND::default());
+    let scale = Win32Window(HWND::default()).scale_factor();
     let win_w = ((860.0 * scale).round() as i32).min(sx - 64).max(700);
     let win_h = ((600.0 * scale).round() as i32).min(sy - 80).max(480);
     let x = ((sx - win_w) / 2).max(16);
@@ -145,7 +147,7 @@ pub fn open_history_window() -> Result<(), PlatformError> {
     };
     apply_window_app_icon(hwnd);
 
-    let scale = window_scale_factor(hwnd);
+    let scale = Win32Window(hwnd).scale_factor();
     let mut rc = RECT::default();
     unsafe {
         let _ = GetClientRect(hwnd, &mut rc);
