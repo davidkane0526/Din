@@ -1,10 +1,11 @@
 //! 界面与标注文字：样式、排版数据，以及各平台的文字实现。
 //!
-//! 每个平台的实现都提供同样的一组函数：
+//! 每个平台的实现都提供同样的一组接口：
 //! - [`measure_text_width`]：单行文字宽度；
 //! - [`measure_multiline_text`]：自动换行后的尺寸；
 //! - [`rasterize_text_mask`]：把一行文字画成灰度遮罩；
-//! - [`measure_text_caret_offset`]：输入光标相对遮罩左上角的位置。
+//! - [`measure_text_caret_offset`]：输入光标相对遮罩左上角的位置；
+//! - [`FontSet`]：某个缩放下的整套字体，由窗口持有。
 //!
 //! Windows 用 `directwrite`；其他平台目前只有 `portable`，够编译和跑布局逻辑，还不能画字。
 //! 移植时新增一个实现文件并在这里按平台选用。
@@ -31,11 +32,12 @@ use portable as backend;
 
 pub use backend::{
     measure_multiline_text, measure_text_caret_offset, measure_text_width, rasterize_text_mask,
+    FontSet,
 };
 #[cfg(windows)]
 pub(crate) use directwrite::{create_canvas_text_layout, release_dwrite_cache, with_canvas_d2d};
 #[cfg(windows)]
-pub use directwrite::{draw_multiline_text, set_text_audit, FontSet};
+pub use directwrite::{draw_multiline_text, set_text_audit};
 
 // 字重取值与 OpenType / DirectWrite 一致。
 const WEIGHT_SEMI_LIGHT: i32 = 350;

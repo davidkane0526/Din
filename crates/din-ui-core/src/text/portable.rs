@@ -28,3 +28,12 @@ pub fn measure_multiline_text(
 ) -> (i32, i32) {
     (max_width as i32, (font_px * 1.4).ceil() as i32)
 }
+
+/// 某个缩放下的整套字体。占位实现不持有字体，接入字体引擎时在这里创建。
+pub struct FontSet;
+
+impl FontSet {
+    pub fn new(_scale: f32) -> Self {
+        Self
+    }
+}
