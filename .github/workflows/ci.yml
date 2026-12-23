@@ -140,7 +140,11 @@ jobs:
           # 文字比留给它的位置宽时列出来，不用下载截图也能看到哪里会被截断。
           $overflow = Join-Path $dir 'text-overflow.txt'
           $lines = if (Test-Path $overflow) { @(Get-Content -LiteralPath $overflow -Encoding utf8) } else { @() }
-          Write-Host ("::notice title=UI text overflow::$($lines.Count) lines%0A" + ($lines -join '%0A'))
+          $done = Join-Path $dir 'text-checked.txt'
+          $checked = if (Test-Path $done) { Get-Content -LiteralPath $done } else { 'script did not finish' }
+          $shots = @(Get-ChildItem $dir -Filter *.png).Count
+          $shotsEn = @(Get-ChildItem $dir -Filter en_*.png).Count
+          Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English)%0A" + ($lines -join '%0A'))
 
       - name: Upload UI snapshots
         continue-on-error: true

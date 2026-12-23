@@ -545,6 +545,7 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         }
         Step::Quit => {
             set_scene("");
+            crate::ui_snapshot::write_summary();
             unsafe { PostQuitMessage(0) };
             return;
         }
