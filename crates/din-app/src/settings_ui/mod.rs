@@ -43,12 +43,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, CS_HREDRAW, CS_VREDRAW, EN_CHANGE,
     EN_KILLFOCUS, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, HTCLIENT, HWND_NOTOPMOST,
-    HWND_TOPMOST, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SW_HIDE, SW_RESTORE, SW_SHOW, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT, WM_SIZE,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
-    WS_OVERLAPPEDWINDOW,
+    HWND_TOPMOST, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT,
+    WM_SETCURSOR, WM_SETFONT, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSW,
+    WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::canvas::COLOR_PALETTE;
@@ -150,13 +150,13 @@ pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, Tr); 2] = [
 
 pub(super) const MATERIAL_KIND_OPTIONS: [(&str, Tr); 9] = [
     ("desktop_acrylic", Tr("桌面亚克力", "Desktop acrylic")),
-    ("mica", Tr("Mica 云母", "Mica")),
-    ("mica_alt", Tr("Mica Alt 深层云母", "Mica Alt")),
-    ("persistent_acrylic", Tr("持久亚克力", "Persistent acrylic")),
+    ("mica", Tr("云母", "Mica")),
+    ("mica_alt", Tr("云母 Alt", "Mica Alt")),
+    ("persistent_acrylic", Tr("常驻亚克力", "Persistent acrylic")),
     ("gaussian_blur", Tr("高斯模糊", "Gaussian blur")),
-    ("liquid_glass", Tr("光学液态玻璃", "Liquid glass")),
-    ("aero", Tr("Aero 毛玻璃", "Aero glass")),
-    ("alpha", Tr("透明混合", "Transparent")),
+    ("liquid_glass", Tr("液态玻璃", "Liquid glass")),
+    ("aero", Tr("Aero 玻璃", "Aero glass")),
+    ("alpha", Tr("纯透明", "Transparent")),
     ("solid", Tr("纯色", "Solid color")),
 ];
 
@@ -263,15 +263,6 @@ pub(super) const MATERIAL_LUMINOSITY_OPTIONS: [(u32, &str); 7] = [
     (100, "100%"),
 ];
 
-pub(super) const MATERIAL_CORNER_RADIUS_OPTIONS: [(u32, &str); 6] = [
-    (0, "0 DIP"),
-    (4, "4 DIP"),
-    (8, "8 DIP"),
-    (12, "12 DIP"),
-    (16, "16 DIP"),
-    (24, "24 DIP"),
-];
-
 pub(super) const MATERIAL_SHADOW_OPTIONS: [(u32, &str); 6] = [
     (0, "0%"),
     (15, "15%"),
@@ -303,7 +294,7 @@ pub(super) const MATERIAL_STYLE_THICKNESS_OPTIONS: [(u32, Tr); 7] = [
     (100, Tr("厚", "Thick")),
 ];
 
-/// 色调浓度与卡片底色共用的档位。
+/// 强调色浓度与底色浓度共用的档位。
 pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, Tr); 9] = [
     (0, Tr("关", "Off")),
     (10, Tr::same("10%")),
@@ -324,16 +315,16 @@ pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, Tr); 9] = [
 pub(super) struct MaterialRows {
     /// 色调与材质不透明度。
     pub base: bool,
-    /// 材质厚度与卡片底色：桌面亚克力、持久亚克力的参数。
+    /// 材质厚度与底色浓度：桌面亚克力、常驻亚克力的参数。
     pub style: bool,
-    /// 色调浓度，色调为「自动」时不着色。
+    /// 强调色浓度，强调色为「自动」时不着色。
     pub style_accent: bool,
     /// 模糊、饱和度、亮度：液态玻璃与高斯模糊没有材质厚度，仍单独调节。
     pub optics: bool,
     /// 染色与叠层，Aero 主窗口也用。
     pub tinting: bool,
     pub luminosity: bool,
-    /// 窗口圆角、阴影、玻璃厚度。
+    /// 阴影、玻璃厚度。
     pub shape: bool,
     /// 光照方向与边缘高光，厚度为 0 时没有边可照。
     pub edge_light: bool,
@@ -368,7 +359,7 @@ impl MaterialRows {
             + 3 * i32::from(self.optics)
             + 2 * i32::from(self.tinting)
             + i32::from(self.luminosity)
-            + 3 * i32::from(self.shape)
+            + 2 * i32::from(self.shape)
             + 2 * i32::from(self.edge_light)
             + i32::from(self.blend)
     }
@@ -575,7 +566,6 @@ pub(super) enum DropdownId {
     MaterialSaturation(bool),
     MaterialBrightness(bool),
     MaterialLuminosity(bool),
-    MaterialCornerRadius(bool),
     MaterialShadow(bool),
     MaterialEdgeThickness(bool),
     MaterialStyleThickness(bool),
@@ -1165,13 +1155,46 @@ fn open_settings_window_inner(
     Ok(())
 }
 
+thread_local! {
+    /// 本线程的设置窗口是否激活过（输入法已加载）。
+    static ACTIVATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 抢到前台；系统不允许时借当前前台窗口的线程再试一次。
+unsafe fn take_foreground(hwnd: HWND) {
+    let _ = BringWindowToTop(hwnd);
+    if !SetForegroundWindow(hwnd).as_bool() {
+        let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+        let fg_tid = windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, None);
+        let my_tid = windows::Win32::System::Threading::GetCurrentThreadId();
+        if fg_tid != 0 && fg_tid != my_tid {
+            use windows::Win32::System::Threading::AttachThreadInput;
+            let _ = AttachThreadInput(my_tid, fg_tid, true);
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = AttachThreadInput(my_tid, fg_tid, false);
+        }
+    }
+}
+
 /// 显示设置窗口并切到前台（最小化时先还原），随后立即重绘一帧。
 fn bring_settings_to_front(hwnd: HWND) {
     unsafe {
+        // 线程第一次被激活时系统要加载输入法（搜狗约 300 毫秒），会占住主线程。那一次先让窗口
+        // 出现，再由下面的定时器激活。
+        let activate_later =
+            crate::first_frame::is_waiting(hwnd) && !ACTIVATED.with(|a| a.replace(true));
         let cmd = if IsIconic(hwnd).as_bool() {
             SW_RESTORE
+        } else if activate_later {
+            SW_SHOWNOACTIVATE
         } else {
             SW_SHOW
+        };
+        let quiet = if activate_later {
+            SWP_NOACTIVATE
+        } else {
+            Default::default()
         };
         let _ = ShowWindow(hwnd, cmd);
         // 无论 SetForegroundWindow 是否返回 true，先做一次瞬时置顶再取消，
@@ -1183,7 +1206,7 @@ fn bring_settings_to_front(hwnd: HWND) {
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | quiet,
         );
         let _ = SetWindowPos(
             hwnd,
@@ -1192,21 +1215,10 @@ fn bring_settings_to_front(hwnd: HWND) {
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | quiet,
         );
-        let _ = BringWindowToTop(hwnd);
-        if !SetForegroundWindow(hwnd).as_bool() {
-            let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
-            let fg_tid =
-                windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, None);
-            let my_tid = windows::Win32::System::Threading::GetCurrentThreadId();
-            if fg_tid != 0 && fg_tid != my_tid {
-                use windows::Win32::System::Threading::AttachThreadInput;
-                let _ = AttachThreadInput(my_tid, fg_tid, true);
-                let _ = BringWindowToTop(hwnd);
-                let _ = SetForegroundWindow(hwnd);
-                let _ = AttachThreadInput(my_tid, fg_tid, false);
-            }
+        if !activate_later {
+            take_foreground(hwnd);
         }
         let _ = InvalidateRect(hwnd, None, false);
         let _ = UpdateWindow(hwnd);
@@ -1214,8 +1226,8 @@ fn bring_settings_to_front(hwnd: HWND) {
         let _ = SetTimer(hwnd, TIMER_ENSURE_VISIBLE, 50, None);
     }
     // 首次 ShowWindow 期间 WM_SHOWWINDOW 到达时 IsWindowVisible 仍为 false，
-    // 伴生 BackdropHost 会跳过展示；窗口正式可见后再补一次尺寸与分层提交，确保单次点击即见界面。
-    crate::glass_host::present_now(hwnd);
+    // 伴生 BackdropHost 会跳过展示；窗口正式可见后再补一次尺寸同步，确保单次点击即见界面。
+    // 画面在上面的 UpdateWindow 里已经提交过，不再重画。
     SETTINGS_WIN.with(|slot| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
@@ -1505,7 +1517,6 @@ pub(super) fn dropdown_option_count(dd_id: DropdownId) -> usize {
         DropdownId::MaterialSaturation(_) => MATERIAL_SATURATION_OPTIONS.len(),
         DropdownId::MaterialBrightness(_) => MATERIAL_BRIGHTNESS_OPTIONS.len(),
         DropdownId::MaterialLuminosity(_) => MATERIAL_LUMINOSITY_OPTIONS.len(),
-        DropdownId::MaterialCornerRadius(_) => MATERIAL_CORNER_RADIUS_OPTIONS.len(),
         DropdownId::MaterialShadow(_) => MATERIAL_SHADOW_OPTIONS.len(),
         DropdownId::MaterialEdgeThickness(_) => MATERIAL_EDGE_THICKNESS_OPTIONS.len(),
         DropdownId::MaterialStyleThickness(_) => MATERIAL_STYLE_THICKNESS_OPTIONS.len(),
@@ -1948,11 +1959,17 @@ unsafe extern "system" fn settings_wnd_proc(
                 return poll_update_events(hwnd);
             }
             if timer_id == TIMER_ENSURE_VISIBLE {
+                if crate::first_frame::is_waiting(hwnd) {
+                    let _ = SetTimer(hwnd, TIMER_ENSURE_VISIBLE, 15, None);
+                    return LRESULT(0);
+                }
                 let _ = KillTimer(hwnd, TIMER_ENSURE_VISIBLE);
                 let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
                 let vis = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
                 if !vis || fg != hwnd {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    if !vis {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                    }
                     let _ = SetWindowPos(
                         hwnd,
                         HWND_TOPMOST,
@@ -1971,10 +1988,9 @@ unsafe extern "system" fn settings_wnd_proc(
                         0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
                     );
-                    let _ = BringWindowToTop(hwnd);
-                    let _ = SetForegroundWindow(hwnd);
+                    take_foreground(hwnd);
+                    crate::glass_host::present_now(hwnd);
                 }
-                crate::glass_host::present_now(hwnd);
                 SETTINGS_WIN.with(|slot| {
                     if let Ok(mut guard) = slot.try_borrow_mut() {
                         if let Some(st) = guard.as_mut() {
@@ -2971,13 +2987,6 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
                 persist_config(st, material_toast(dark), false);
             }
         }
-        DropdownId::MaterialCornerRadius(dark) => {
-            if let Some(&(v, _)) = MATERIAL_CORNER_RADIUS_OPTIONS.get(idx) {
-                st.config.set_material_corner_radius(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
         DropdownId::MaterialShadow(dark) => {
             if let Some(&(v, _)) = MATERIAL_SHADOW_OPTIONS.get(idx) {
                 st.config.set_material_shadow(dark, v);
@@ -3725,11 +3734,11 @@ mod tests {
         };
         assert_eq!(rows("solid").count(), 1);
         assert_eq!(rows("alpha").count(), 3);
-        // 亚克力与 Mica 只列材质厚度、色调浓度、卡片底色这一套。
+        // 亚克力与 Mica 只列材质厚度、强调色浓度、底色浓度这一套。
         for kind in ["desktop_acrylic", "persistent_acrylic", "mica", "mica_alt"] {
             let r = rows(kind);
             assert!(r.style && r.style_accent && !r.optics && !r.tinting && !r.blend);
-            assert_eq!(r.count(), 11, "{kind}");
+            assert_eq!(r.count(), 10, "{kind}");
         }
         let aero = rows("aero");
         assert!(aero.style && aero.tinting && !aero.optics && aero.blend);

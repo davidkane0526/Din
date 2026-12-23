@@ -174,6 +174,29 @@ fn rasterize_sdf<F>(surface: &mut Surface<'_>, cx: f32, cy: f32, box_px: f32, co
 where
     F: Fn(Vec2) -> f32,
 {
+    rasterize_coverage(surface, cx, cy, box_px, color, |p, unit| {
+        fill_cov(eval(p), unit)
+    });
+}
+
+/// 24×24 坐标系里的有符号距离换算成像素覆盖率。
+#[inline]
+fn fill_cov(d: f32, unit: f32) -> f32 {
+    (0.5 - d * unit).clamp(0.0, 1.0)
+}
+
+/// 同 [`rasterize_sdf`]，但由 `eval(坐标, 每单位像素数)` 直接给出覆盖率，供深浅两种浓度的图标使用。
+#[inline]
+fn rasterize_coverage<F>(
+    surface: &mut Surface<'_>,
+    cx: f32,
+    cy: f32,
+    box_px: f32,
+    color: Rgba,
+    eval: F,
+) where
+    F: Fn(Vec2, f32) -> f32,
+{
     let unit = (box_px / 24.0).max(0.25);
     let half_px = box_px * 0.5 + 2.0;
     let x0 = (cx - half_px).floor().max(0.0) as i32;
@@ -189,8 +212,7 @@ where
         let uy = (py as f32 + 0.5 - cy) * inv_unit + 12.0;
         for px in x0..x1 {
             let ux = (px as f32 + 0.5 - cx) * inv_unit + 12.0;
-            let d_px = eval(Vec2::new(ux, uy)) * unit;
-            let cov = (0.5 - d_px).clamp(0.0, 1.0);
+            let cov = eval(Vec2::new(ux, uy), unit);
             if cov > 0.0 {
                 surface.blend_pixel(px, py, color, cov);
             }
@@ -344,18 +366,22 @@ pub(crate) fn draw_toolbar_icon_sized(
             });
         }
         ToolbarAction::Tool(ToolKind::Mosaic) => {
-            // 圆角外框（与形状图标同款 15×15 r=2.5）+ 内腔等分 3×3 棋盘格（5 黑 4 白面积严格均衡）。
-            rasterize_sdf(surface, cx, cy, box_px, color, |p| {
-                let outer_box = sd_rounded_box(p, center, 7.5, 7.5, 2.5);
-                let frame = outer_box.abs() - hs;
-
-                // 内腔 [5.4..18.6] 三等分：中心块 [9.8..14.2]，四角块向外延伸贴紧外框中心线再由 outer_box 裁切。
-                let mut tiles = sd_rounded_box(p, center, 2.2, 2.2, 0.15);
-                for &(cx_t, cy_t) in &[(7.15, 7.15), (16.85, 7.15), (7.15, 16.85), (16.85, 16.85)] {
-                    tiles = tiles.min(sd_rounded_box(p, Vec2::new(cx_t, cy_t), 2.65, 2.65, 0.15));
+            // 无边框 3×3 圆角像素块：四角与中心 5 块实心，其余 4 块 30% 浓度。
+            const CENTERS: [f32; 3] = [6.5, 12.0, 17.5];
+            rasterize_coverage(surface, cx, cy, box_px, color, |p, unit| {
+                let mut solid = f32::INFINITY;
+                let mut soft = f32::INFINITY;
+                for (r, &ty) in CENTERS.iter().enumerate() {
+                    for (c, &tx) in CENTERS.iter().enumerate() {
+                        let d = sd_rounded_box(p, Vec2::new(tx, ty), 1.9, 1.9, 0.75);
+                        if (r + c) % 2 == 0 {
+                            solid = solid.min(d);
+                        } else {
+                            soft = soft.min(d);
+                        }
+                    }
                 }
-                let clipped_tiles = tiles.max(outer_box);
-                frame.min(clipped_tiles)
+                fill_cov(solid, unit).max(fill_cov(soft, unit) * 0.30)
             });
         }
         ToolbarAction::Tool(ToolKind::Eraser) => {

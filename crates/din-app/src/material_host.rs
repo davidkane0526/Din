@@ -49,7 +49,6 @@ pub struct MaterialConfig {
     pub saturation: u32,
     pub brightness: u32,
     pub luminosity: u32,
-    pub corner_radius: u32,
     pub shadow: u32,
     pub blend_policy: BlendPolicy,
     /// 玻璃厚度（立体边宽度，DIP）；0 = 不画。
@@ -57,7 +56,7 @@ pub struct MaterialConfig {
     /// 光照方向（度，0 上、顺时针）。
     pub edge_light: u32,
     pub edge_intensity: u32,
-    /// 材质厚度、色调浓度与卡片底色；液态玻璃等不支持这套参数的材质为 `None`。
+    /// 材质厚度、强调色浓度与底色浓度；液态玻璃等不支持这套参数的材质为 `None`。
     pub style: Option<GlassStyle>,
 }
 
@@ -74,7 +73,6 @@ impl Default for MaterialConfig {
             saturation: 115,
             brightness: 100,
             luminosity: 80,
-            corner_radius: 8,
             shadow: 0,
             blend_policy: BlendPolicy::MultiLayerHost,
             edge_thickness: crate::config::DEFAULT_EDGE_THICKNESS,
@@ -99,7 +97,6 @@ impl MaterialConfig {
             theme_mode,
             opacity: set.opacity.clamp(15, 95),
             tint,
-            corner_radius: set.corner_radius.clamp(0, 32),
             shadow: set.shadow.clamp(0, 100),
             blend_policy: BlendPolicy::from_key(set.blend_policy),
             edge_thickness: set.edge_thickness.clamp(0, 16),
@@ -294,7 +291,11 @@ pub fn prewarm() {
 pub fn active_palette(translucent: bool) -> UiPalette {
     let cfg = active_config();
     let dark = cfg.is_dark();
-    let palette = UiPalette::resolve(dark, translucent, cfg.opacity);
+    let mut palette = UiPalette::resolve(dark, translucent, cfg.opacity);
+    // "纯透明"背后没有材质，底色全靠这里，保持原值。
+    if translucent && cfg.kind != MaterialKind::AlphaTransparency {
+        palette = palette.on_material();
+    }
     match cfg.tint.panel_tint(dark) {
         Some(tint) if translucent => palette.with_tint(tint),
         _ => palette,
@@ -302,7 +303,7 @@ pub fn active_palette(translucent: bool) -> UiPalette {
 }
 
 /// 材质本身或它的悬浮窗口（见 [`WindowMaterial::effective_kind`]）是否用材质厚度、
-/// 色调浓度和卡片底色这套参数。DKMaterial 只有两种亚克力画它。
+/// 强调色浓度和底色浓度这套参数。DKMaterial 只有两种亚克力画它。
 pub fn uses_style(kind: MaterialKind) -> bool {
     matches!(
         kind,
@@ -334,6 +335,17 @@ pub struct WindowMaterial {
     exclude_capture: bool,
     translucent: bool,
     last_result: Option<MaterialResult>,
+    /// 当前挂载用的参数；没变就不重新挂载。
+    applied: Option<Applied>,
+}
+
+/// 决定材质外观的全部参数。
+#[derive(Clone, Copy, PartialEq)]
+struct Applied {
+    kind: MaterialKind,
+    params: GlassParams,
+    edge: GlassEdge,
+    style: Option<GlassStyle>,
 }
 
 impl WindowMaterial {
@@ -349,6 +361,7 @@ impl WindowMaterial {
             exclude_capture: false,
             translucent: false,
             last_result: None,
+            applied: None,
         };
         mat.refresh();
         mat
@@ -358,6 +371,26 @@ impl WindowMaterial {
     ///
     /// 玻璃特效还没编译好时先把窗口和玻璃一起隐去，就绪后自动出现。
     pub fn new_floating(
+        hwnd: HWND,
+        role: SurfaceRole,
+        corner_radius_dip: f32,
+        shadow_strength: f32,
+        exclude_capture: bool,
+    ) -> Self {
+        let mat = Self::new_floating_unhidden(
+            hwnd,
+            role,
+            corner_radius_dip,
+            shadow_strength,
+            exclude_capture,
+        );
+        mat.hide_until_ready();
+        mat
+    }
+
+    /// 同 [`Self::new_floating`]，但不隐去窗口：用于提前备好、稍后才显示的窗口，
+    /// 显示前由调用方调用 [`Self::hide_until_ready`]。
+    pub fn new_floating_unhidden(
         hwnd: HWND,
         role: SurfaceRole,
         corner_radius_dip: f32,
@@ -374,12 +407,17 @@ impl WindowMaterial {
             exclude_capture,
             translucent: false,
             last_result: None,
+            applied: None,
         };
         mat.refresh();
-        if !material_ready(hwnd) {
-            hide_until_ready(hwnd);
-        }
         mat
+    }
+
+    /// 玻璃特效还没编译好时先隐去窗口，就绪后自动出现；已就绪则什么也不做。
+    pub fn hide_until_ready(&self) {
+        if !material_ready(self.hwnd) {
+            hide_until_ready(self.hwnd);
+        }
     }
 
     /// 按当前全局配置重新挂载或更新窗口材质。
@@ -408,6 +446,18 @@ impl WindowMaterial {
 
         let effective_kind = self.effective_kind(cfg.kind);
         let params = self.build_glass_params(cfg, effective_kind, is_dark);
+        let wanted = Applied {
+            kind: effective_kind,
+            params,
+            edge: cfg.glass_edge(),
+            style: cfg.style,
+        };
+        // 重新挂载要重新编译玻璃特效，期间面板背后是空的。再次打开设置中心、只改不透明度等
+        // 情况下材质参数没变，保留现有的玻璃。
+        if self.session.is_attached() && self.applied == Some(wanted) {
+            return;
+        }
+        self.applied = None;
 
         // 先解除旧会话避免切模式时残留上一后端状态。
         self.session.detach();
@@ -423,8 +473,8 @@ impl WindowMaterial {
                 self.role,
                 effective_kind,
                 &params,
-                &cfg.glass_edge(),
-                cfg.style.as_ref(),
+                &wanted.edge,
+                wanted.style.as_ref(),
             )
             .is_ok();
         let res = self.session.query_result();
@@ -440,6 +490,7 @@ impl WindowMaterial {
         if active {
             self.session.set_visible(true);
             self.session.sync();
+            self.applied = Some(wanted);
         } else {
             self.session.detach();
         }
@@ -485,8 +536,7 @@ impl WindowMaterial {
         if self.surface_kind == WindowSurfaceKind::Panel {
             // 最大化后面板贴边显示，玻璃也不留圆角。
             let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
-            let cfg_radius = active_config().corner_radius as f32;
-            self.set_corner_radius_dip(if zoomed { 0.0 } else { cfg_radius });
+            self.set_corner_radius_dip(if zoomed { 0.0 } else { PANEL_CORNER_DIP });
         }
         if self.session.is_attached() && width_px > 0 && height_px > 0 {
             self.session.resize(width_px, height_px, dpi);
@@ -521,6 +571,9 @@ impl WindowMaterial {
             let params = self.build_glass_params(&cfg, effective_kind, cfg.is_dark());
             let _ = self.session.update(&params);
             self.session.sync();
+            if let Some(applied) = self.applied.as_mut() {
+                applied.params = params;
+            }
         }
     }
 
@@ -547,7 +600,7 @@ impl WindowMaterial {
         self.translucent
     }
 
-    /// 设置页一行放得下的材质引擎状态：「已激活 · 持久亚克力」；第二项表示是否正常。
+    /// 设置页一行放得下的材质引擎状态：「已激活 · 常驻亚克力」；第二项表示是否正常。
     pub fn status_brief(&self) -> (String, bool) {
         let cfg = active_config();
         if !cfg.kind.is_enabled() {
@@ -619,11 +672,7 @@ impl WindowMaterial {
                 let zoomed = !self.hwnd.0.is_null() && unsafe { IsZoomed(self.hwnd).as_bool() };
                 (
                     cfg.blend_policy,
-                    if zoomed {
-                        0.0
-                    } else {
-                        cfg.corner_radius as f32
-                    },
+                    if zoomed { 0.0 } else { PANEL_CORNER_DIP },
                     cfg.shadow as f32,
                 )
             }
