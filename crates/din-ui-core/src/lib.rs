@@ -11,19 +11,25 @@ pub mod canvas;
 pub mod color_picker;
 pub mod config;
 pub mod controls;
+pub mod history;
 pub mod host;
 pub mod icons;
 pub mod image_editor;
 pub mod paint;
+pub mod pin;
 pub mod popover;
+pub mod popup_menu;
+pub mod record;
 pub mod render;
 pub mod screen_draw;
 pub mod session;
 pub mod settings;
 pub mod size_editor;
+pub mod stitch;
 pub mod surface;
 pub mod text;
 pub mod theme;
+pub mod translate;
 pub mod widgets;
 
 /// 释放线程级的字体与绘图缓存，下次绘制时自动重建。进入托盘空闲状态时调用。

@@ -110,6 +110,7 @@ name = "din-ui-core"
 version = "0.6.31"
 dependencies = [
  "din-core",
+ "din-stitch",
  "png",
  "windows",
 ]

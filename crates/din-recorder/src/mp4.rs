@@ -1,6 +1,7 @@
 use std::io;
 use std::path::Path;
 
+use din_core::AudioSource;
 use din_core::CapturedFrame;
 use tracing::warn;
 use windows::core::HSTRING;
@@ -16,9 +17,7 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
-use crate::audio::{
-    AudioCapturer, AudioSource, AUDIO_BITS_PER_SAMPLE, AUDIO_CHANNELS, AUDIO_SAMPLE_RATE,
-};
+use crate::audio::{AudioCapturer, AUDIO_BITS_PER_SAMPLE, AUDIO_CHANNELS, AUDIO_SAMPLE_RATE};
 
 const H264_PROFILE_MAIN: u32 = 77;
 const HNS_PER_MS: i64 = 10_000;

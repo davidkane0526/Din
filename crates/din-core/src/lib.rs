@@ -6,8 +6,11 @@ pub mod hotkey;
 pub mod lang;
 pub mod link;
 pub mod material;
+pub mod ocr;
 pub mod order;
+pub mod record;
 pub mod snap;
+pub mod tray;
 
 pub use color::Rgba;
 pub use error::CoreError;
@@ -21,8 +24,15 @@ pub use hotkey::{
 pub use lang::{is_english, lang, pick, set_lang, Lang, Tr};
 pub use link::{is_safe_http_url, QrDetection};
 pub use material::{BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
+pub use ocr::{OcrLine, OcrResult, OcrWord};
 pub use order::insert_by_key;
+pub use record::{AudioSource, RecordFormat};
 pub use snap::{SnapElement, SnapUpdate, SnapWindow};
+pub use tray::{
+    TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY,
+    CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,
+    CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
+};
 
 #[cfg(test)]
 mod tests {

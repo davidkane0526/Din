@@ -24,8 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_USER};
 
 use crate::config::AppConfig;
 
-use super::hud_render::{draw_hud_onto_frame, HudGlyphCache};
 use super::hud_state::InputHudShared;
+use din_ui_core::record::hud_render::{draw_hud_onto_frame, HudGlyphCache};
 
 pub const WM_RECORD_FINISHED: u32 = WM_USER + 206;
 

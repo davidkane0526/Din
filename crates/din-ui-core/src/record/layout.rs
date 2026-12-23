@@ -1,25 +1,24 @@
 //! 区域录屏浮动工具栏与选项弹层的布局与自绘渲染模块。
 
 use din_core::{tr, PhysicalPoint, PhysicalRect, Tr};
-use din_recorder::{AudioSource, RecordFormat};
-use windows::Win32::Foundation::HWND;
+use din_core::{AudioSource, RecordFormat};
 
-use crate::floating_ui::{
+use crate::controls::{
     draw_toolbar_button_bg_themed, draw_toolbar_divider_themed, draw_toolbar_shell_themed,
-    present_layered_premultiplied, render_popover_menu_layered, toolbar_icon_color_themed,
-    PopoverMenuSpec, PopoverPlacement,
+    toolbar_icon_color_themed,
 };
 use crate::icons::{
     draw_audio_icon, draw_keyboard_icon, draw_pause_toggle_icon, draw_record_toggle_icon,
     toolbar_icon_box_px,
 };
-use crate::render::{draw_toolbar_icon, Surface};
+use crate::render::draw_toolbar_icon;
 use crate::session::ToolbarAction;
-use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
+use crate::surface::Surface;
+use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{ToolbarTheme, UiPalette, ACCENT, DANGER};
 
-pub(super) const DELAY_PRESETS: [u32; 6] = [0, 1, 2, 3, 5, 10];
-pub(super) const DELAY_LABELS: [Tr; 6] = [
+pub const DELAY_PRESETS: [u32; 6] = [0, 1, 2, 3, 5, 10];
+pub const DELAY_LABELS: [Tr; 6] = [
     Tr("无延迟", "No delay"),
     Tr::same("-1s"),
     Tr::same("-2s"),
@@ -27,15 +26,15 @@ pub(super) const DELAY_LABELS: [Tr; 6] = [
     Tr::same("-5s"),
     Tr::same("-10s"),
 ];
-pub(super) const FORMAT_LABELS: [Tr; 2] = [Tr::same("MP4 (H.264)"), Tr("GIF 动图", "GIF")];
-pub(super) const FPS_PRESETS: [u32; 4] = [15, 24, 30, 60];
-pub(super) const FPS_LABELS: [Tr; 4] = [
+pub const FORMAT_LABELS: [Tr; 2] = [Tr::same("MP4 (H.264)"), Tr("GIF 动图", "GIF")];
+pub const FPS_PRESETS: [u32; 4] = [15, 24, 30, 60];
+pub const FPS_LABELS: [Tr; 4] = [
     Tr::same("15FPS"),
     Tr::same("24FPS"),
     Tr::same("30FPS"),
     Tr::same("60FPS"),
 ];
-pub(super) const AUDIO_LABELS: [Tr; 4] = [
+pub const AUDIO_LABELS: [Tr; 4] = [
     Tr("不录制声音", "No sound"),
     Tr("系统声音", "System sound"),
     Tr("麦克风", "Microphone"),
@@ -43,7 +42,7 @@ pub(super) const AUDIO_LABELS: [Tr; 4] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RecordPopupKind {
+pub enum RecordPopupKind {
     Delay,
     Format,
     Fps,
@@ -51,7 +50,7 @@ pub(super) enum RecordPopupKind {
 }
 
 impl RecordPopupKind {
-    pub(super) fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::Delay => tr!("录制延迟", "Start delay"),
             Self::Format => tr!("导出格式", "Format"),
@@ -60,7 +59,7 @@ impl RecordPopupKind {
         }
     }
 
-    pub(super) const fn items(self) -> &'static [Tr] {
+    pub const fn items(self) -> &'static [Tr] {
         match self {
             Self::Delay => &DELAY_LABELS,
             Self::Format => &FORMAT_LABELS,
@@ -69,7 +68,7 @@ impl RecordPopupKind {
         }
     }
 
-    pub(super) const fn card_width_base(self) -> f32 {
+    pub const fn card_width_base(self) -> f32 {
         match self {
             Self::Delay | Self::Fps => 108.0,
             Self::Format => 126.0,
@@ -77,7 +76,7 @@ impl RecordPopupKind {
         }
     }
 
-    pub(super) const fn trigger_button(self) -> RecordBtn {
+    pub const fn trigger_button(self) -> RecordBtn {
         match self {
             Self::Delay => RecordBtn::TimerDelay,
             Self::Format => RecordBtn::Format,
@@ -88,7 +87,7 @@ impl RecordPopupKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RecordPhase {
+pub enum RecordPhase {
     Idle,
     Countdown(u32),
     Recording,
@@ -96,7 +95,7 @@ pub(super) enum RecordPhase {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RecordBtn {
+pub enum RecordBtn {
     TimerDelay,
     Format,
     Fps,
@@ -108,7 +107,7 @@ pub(super) enum RecordBtn {
 }
 
 impl RecordBtn {
-    pub(super) fn tooltip_parts(
+    pub fn tooltip_parts(
         self,
         phase: RecordPhase,
         format: RecordFormat,
@@ -156,21 +155,21 @@ impl RecordBtn {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct RecordBtnRect {
-    pub(super) kind: RecordBtn,
-    pub(super) rect: PhysicalRect,
+pub struct RecordBtnRect {
+    pub kind: RecordBtn,
+    pub rect: PhysicalRect,
 }
 
-pub(super) struct RecordBarLayout {
-    pub(super) m: ToolbarTheme,
-    pub(super) width: i32,
-    pub(super) grip_rect: PhysicalRect,
-    pub(super) divider_x: i32,
-    pub(super) buttons: [RecordBtnRect; 8],
+pub struct RecordBarLayout {
+    pub m: ToolbarTheme,
+    pub width: i32,
+    pub grip_rect: PhysicalRect,
+    pub divider_x: i32,
+    pub buttons: [RecordBtnRect; 8],
 }
 
 impl RecordBarLayout {
-    pub(super) fn compute(scale: f32) -> Self {
+    pub fn compute(scale: f32) -> Self {
         let m = ToolbarTheme::for_scale(scale);
         let s = m.scale;
         let div_w = m.divider_w;
@@ -252,11 +251,11 @@ impl RecordBarLayout {
         }
     }
 
-    pub(super) fn hit_button(&self, pt: PhysicalPoint) -> Option<RecordBtnRect> {
+    pub fn hit_button(&self, pt: PhysicalPoint) -> Option<RecordBtnRect> {
         self.buttons.iter().copied().find(|b| b.rect.contains(pt))
     }
 
-    pub(super) fn button_rect(&self, kind: RecordBtn) -> PhysicalRect {
+    pub fn button_rect(&self, kind: RecordBtn) -> PhysicalRect {
         self.buttons
             .iter()
             .find(|b| b.kind == kind)
@@ -266,27 +265,25 @@ impl RecordBarLayout {
 }
 
 /// 供渲染函数消费的只读工具栏快照，避免渲染层直接耦合会话控制状态。
-pub(super) struct RecordBarRenderView {
-    pub(super) phase: RecordPhase,
-    pub(super) delay_idx: usize,
-    pub(super) format_idx: usize,
-    pub(super) fps_idx: usize,
-    pub(super) audio_idx: usize,
-    pub(super) show_input_hud: bool,
-    pub(super) elapsed_secs: u32,
-    pub(super) hovered: Option<RecordBtn>,
-    pub(super) active_popup: Option<RecordPopupKind>,
+pub struct RecordBarRenderView {
+    pub phase: RecordPhase,
+    pub delay_idx: usize,
+    pub format_idx: usize,
+    pub fps_idx: usize,
+    pub audio_idx: usize,
+    pub show_input_hud: bool,
+    pub elapsed_secs: u32,
+    pub hovered: Option<RecordBtn>,
+    pub active_popup: Option<RecordPopupKind>,
 }
 
-pub(super) fn present_record_bar(
-    bar_hwnd: HWND,
-    pos: Option<(i32, i32)>,
+/// 画录屏工具栏，返回待绘文字。
+pub fn rasterize_record_bar(
+    bar_bgra: &mut [u8],
     layout: &RecordBarLayout,
     view: &RecordBarRenderView,
     palette: &UiPalette,
-    bar_bgra: &mut [u8],
-    fonts: &FontSet,
-) {
+) -> Vec<TextRun> {
     let m = layout.m;
     let w = layout.width;
     let h = m.bar_h;
@@ -500,23 +497,5 @@ pub(super) fn present_record_bar(
         }
     }
 
-    present_layered_premultiplied(bar_hwnd, pos, w, h, bar_bgra, fonts, &texts);
-}
-
-pub(super) fn render_record_popup(
-    popup_hwnd: HWND,
-    kind: RecordPopupKind,
-    placement: &PopoverPlacement,
-    selected: usize,
-    hovered: Option<usize>,
-    fonts: &FontSet,
-    scale: f32,
-) {
-    let spec = PopoverMenuSpec {
-        title: kind.title(),
-        items: kind.items(),
-        selected,
-        hovered,
-    };
-    render_popover_menu_layered(popup_hwnd, placement, &spec, fonts, scale);
+    texts
 }

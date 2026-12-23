@@ -45,11 +45,6 @@ pub use save::{
     save_png_with_dialog,
 };
 pub use snap::SnapTracker;
-pub use tray::{
-    TrayIcon, TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY,
-    CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,
-    CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
-    WM_TRAY_ICON,
-};
+pub use tray::{TrayIcon, WM_TRAY_ICON};
 pub use user_settings::{apply_auto_start, read_custom_data_dir, write_custom_data_dir};
 pub use window::enumerate_visible_windows;

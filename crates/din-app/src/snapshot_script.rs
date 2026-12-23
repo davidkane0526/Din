@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 
 use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect};
-use din_platform::{TrayMenuState, CMD_SETTINGS};
+use din_core::{TrayMenuState, CMD_SETTINGS};
 use windows::Win32::Foundation::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentProcessId;

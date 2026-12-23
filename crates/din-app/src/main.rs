@@ -16,7 +16,6 @@ mod countdown;
 mod first_frame;
 mod floating_ui;
 mod glass_host;
-mod history;
 mod history_ui;
 mod host;
 mod image_editor;
@@ -42,7 +41,9 @@ mod tray_menu;
 mod ui_snapshot;
 mod updater;
 
-use din_ui_core::{canvas, color_picker, config, icons, render, session, size_editor, text, theme};
+use din_ui_core::{
+    canvas, color_picker, config, history, icons, render, session, size_editor, text, theme,
+};
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -50,14 +51,16 @@ use std::time::Instant;
 
 use din_capture::capture_desktop;
 use din_core::{tr, trf, virtual_bounds, CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_core::{
+    TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY,
+    CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,
+    CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
+};
 use din_platform::{
     enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, has_elevated_handoff_arg,
     is_capture_hotkey_id, is_elevated, relaunch_as_admin, save_png_with_dialog,
     should_request_admin_on_startup, write_image_to_clipboard, write_text_to_clipboard,
-    HotKeyRegistration, PlatformError, SingleInstance, SnapTracker, TrayIcon, TrayMenuState,
-    CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY, CMD_IGNORE_UPDATE,
-    CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN, CMD_RESTORE_PIN,
-    CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE, HOTKEY_PIN_ID,
+    HotKeyRegistration, PlatformError, SingleInstance, SnapTracker, TrayIcon, HOTKEY_PIN_ID,
     HOTKEY_QUICK_COPY_ID, HOTKEY_SCREEN_DRAW_ID, HOTKEY_TOGGLE_PINS_ID, WM_TRAY_ICON,
 };
 use tracing::{error, info, warn};

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 din-core.workspace = true
+din-stitch.workspace = true
 png.workspace = true
 
 [target.'cfg(windows)'.dependencies]

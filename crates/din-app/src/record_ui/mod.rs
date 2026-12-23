@@ -9,7 +9,7 @@
 
 mod hud_render;
 mod hud_state;
-mod layout;
+mod present;
 mod worker;
 
 use std::cell::RefCell;
@@ -20,6 +20,11 @@ use std::time::Instant;
 use din_core::{tr, PhysicalPoint, PhysicalRect};
 use din_platform::{PlatformError, SurfaceRole};
 use din_recorder::{AudioSource, RecordFormat};
+use din_ui_core::record::hud_render::HudGlyphCache;
+use din_ui_core::record::layout::{
+    RecordBarLayout, RecordBarRenderView, RecordBtn, RecordPhase, RecordPopupKind, DELAY_PRESETS,
+    FPS_PRESETS,
+};
 use tracing::info;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -43,12 +48,9 @@ use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::FontSet;
 use crate::theme::{ACCENT, DANGER};
 
-use self::hud_render::{HudGlyphCache, InputHudOverlay};
+use self::hud_render::InputHudOverlay;
 use self::hud_state::{InputHudShared, LowLevelInputHook};
-use self::layout::{
-    present_record_bar, render_record_popup, RecordBarLayout, RecordBarRenderView, RecordBtn,
-    RecordPhase, RecordPopupKind, DELAY_PRESETS, FPS_PRESETS,
-};
+use self::present::{present_record_bar, render_record_popup};
 use self::worker::{RecorderWorker, WorkerParams};
 
 pub use self::worker::{RecordFinishNotice, WM_RECORD_FINISHED};
