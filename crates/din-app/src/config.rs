@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::{OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use din_core::{PhysicalRect, Rgba};
+use din_core::{tr, trf, Lang, PhysicalRect, Rgba};
 use din_ocr::{
     AiApiProtocol, AiVisionOcrConfig, LocalOcrConfig, OcrConfig, OcrProviderKind, PpOcrConfig,
     WindowsOcrConfig,
@@ -88,7 +88,7 @@ impl Default for AnnotationPrefs {
             mosaic_brush_size: 24,
             eraser_mode: StrokeMode::Brush,
             eraser_size: 16,
-            watermark_text: "仅供内部使用".into(),
+            watermark_text: crate::canvas::default_watermark_text().into(),
             watermark_color: Rgba::new(0x88, 0x90, 0x9E, 0xFF),
             watermark_size: 24,
             watermark_opacity: 28,
@@ -159,6 +159,8 @@ pub struct AppConfig {
     pub record_fps: u32,
     /// 窗口与浮层背景材质模式（`desktop_acrylic` / `mica` / `mica_alt` / `persistent_acrylic` / `gaussian_blur` / `liquid_glass` / `aero` / `alpha` / `solid`）。
     pub material_kind: String,
+    /// 界面语言（`system` / `zh` / `en`），与识别、翻译的目标语言无关。
+    pub language: String,
     /// 界面主题深浅模式（`light` / `dark` / `system`）。
     pub theme_mode: String,
     /// 背景材质模糊半径（0..=100）。
@@ -520,6 +522,7 @@ impl Default for AppConfig {
             record_format: "mp4".into(),
             record_fps: 30,
             material_kind: "desktop_acrylic".into(),
+            language: "system".into(),
             theme_mode: "light".into(),
             material_blur: 28,
             material_opacity: 68,
@@ -634,7 +637,11 @@ impl AppConfig {
             Some(p) => {
                 let s = p.to_string_lossy().trim().to_string();
                 if s.is_empty() {
-                    return Err("目标目录路径不能为空".into());
+                    return Err(tr!(
+                        "目标目录路径不能为空",
+                        "The target folder path can't be empty"
+                    )
+                    .into());
                 }
                 PathBuf::from(s)
             }
@@ -648,8 +655,8 @@ impl AppConfig {
         // 切换前确保当前内存配置至少已落盘（若目标目录尚无配置则随迁移一起带过去）
         let _ = current.save_to(&old_dir.join("config.toml"));
 
-        let used_existing =
-            migrate_data_dir_files(&old_dir, &new_dir).map_err(|e| format!("迁移目录失败：{e}"))?;
+        let used_existing = migrate_data_dir_files(&old_dir, &new_dir)
+            .map_err(|e| trf!("迁移目录失败：{e}", "Couldn't move the folder: {e}"))?;
 
         let custom_reg =
             if normalize_dir_key(&new_dir) == normalize_dir_key(&Self::default_app_data_dir()) {
@@ -657,8 +664,12 @@ impl AppConfig {
             } else {
                 Some(new_dir.as_path())
             };
-        write_custom_data_dir_to_registry(custom_reg)
-            .map_err(|e| format!("保存数据目录路径失败：{e}"))?;
+        write_custom_data_dir_to_registry(custom_reg).map_err(|e| {
+            trf!(
+                "保存数据目录路径失败：{e}",
+                "Couldn't save the data folder path: {e}"
+            )
+        })?;
 
         let lock = ACTIVE_DATA_DIR.get_or_init(|| RwLock::new(new_dir.clone()));
         if let Ok(mut guard) = lock.write() {
@@ -666,14 +677,19 @@ impl AppConfig {
         }
 
         if used_existing {
-            Ok(DataDirSwitchOutcome::SwitchedExisting(Self::load_from(
-                &new_dir.join("config.toml"),
-            )))
+            let loaded = match fs::read_to_string(new_dir.join("config.toml")) {
+                Ok(content) => Self::from_toml_str_with_language(&content, &current.language),
+                Err(_) => Self::default(),
+            };
+            Ok(DataDirSwitchOutcome::SwitchedExisting(loaded))
         } else {
             if !new_dir.join("config.toml").is_file() {
-                current
-                    .save_to(&new_dir.join("config.toml"))
-                    .map_err(|e| format!("写入新配置文件失败：{e}"))?;
+                current.save_to(&new_dir.join("config.toml")).map_err(|e| {
+                    trf!(
+                        "写入新配置文件失败：{e}",
+                        "Couldn't write the new config file: {e}"
+                    )
+                })?;
             }
             Ok(DataDirSwitchOutcome::Migrated(Self::load_from(
                 &new_dir.join("config.toml"),
@@ -691,6 +707,20 @@ impl AppConfig {
             return Self::default();
         };
         Self::from_toml_str(&content)
+    }
+
+    /// 让本配置的界面语言立即生效；水印仍是默认文字时一并换成当前语言，用户自己写的不动。
+    pub fn apply_language(&mut self) {
+        din_core::set_lang(match self.language.as_str() {
+            "zh" => Lang::Zh,
+            "en" => Lang::En,
+            _ if din_platform::system_ui_is_chinese() => Lang::Zh,
+            _ => Lang::En,
+        });
+        let watermark = &mut self.annotation.watermark_text;
+        if crate::canvas::is_default_watermark(watermark) {
+            *watermark = crate::canvas::default_watermark_text().into();
+        }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -899,6 +929,7 @@ impl AppConfig {
             "material_kind = \"{}\"\n",
             escape_toml(&self.material_kind)
         ));
+        out.push_str(&format!("language = \"{}\"\n", escape_toml(&self.language)));
         out.push_str(&format!(
             "theme_mode = \"{}\"\n",
             escape_toml(&self.theme_mode)
@@ -1168,8 +1199,18 @@ impl AppConfig {
         out
     }
 
+    /// 解析本机已有的配置。没写界面语言说明是加入双语之前的版本留下的，那时只有中文，
+    /// 升级后保持中文，不因为系统语言是英文就突然变样。
     pub fn from_toml_str(src: &str) -> Self {
-        let mut cfg = Self::default();
+        Self::from_toml_str_with_language(src, "zh")
+    }
+
+    /// 解析配置；文件里没写界面语言时用 `fallback_language`（导入旧配置时传当前语言）。
+    pub fn from_toml_str_with_language(src: &str, fallback_language: &str) -> Self {
+        let mut cfg = Self {
+            language: fallback_language.into(),
+            ..Self::default()
+        };
         // 旧版配置只有一套材质参数：没写深色那套时沿用浅色的设置。
         let mut dark_seen = [false; 4];
         for raw in src.lines() {
@@ -1278,6 +1319,12 @@ impl AppConfig {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.dark_material_opacity = n.clamp(15, 95);
                         dark_seen[2] = true;
+                    }
+                }
+                "language" => {
+                    let s = unescape_toml(val);
+                    if matches!(s.as_str(), "system" | "zh" | "en") {
+                        cfg.language = s;
                     }
                 }
                 "theme_mode" => {
@@ -2166,6 +2213,29 @@ fn parse_mosaic_effect(s: &str) -> MosaicEffect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_defaults_to_system_but_upgrades_keep_chinese() {
+        assert_eq!(AppConfig::default().language, "system");
+        // 旧版本留下的配置没有这一项，升级后仍是中文。
+        assert_eq!(
+            AppConfig::from_toml_str("auto_start = true\n").language,
+            "zh"
+        );
+        // 导入旧配置时沿用当前语言；写了的以文件为准，写错的当没写。
+        let import = |src: &str| AppConfig::from_toml_str_with_language(src, "en").language;
+        assert_eq!(import("auto_start = true\n"), "en");
+        assert_eq!(import("language = \"system\"\n"), "system");
+        assert_eq!(import("language = \"fr\"\n"), "en");
+        for language in ["system", "zh", "en"] {
+            let cfg = AppConfig {
+                language: language.into(),
+                ..AppConfig::default()
+            };
+            let parsed = AppConfig::from_toml_str(&cfg.to_toml_string());
+            assert_eq!(parsed.language, language);
+        }
+    }
 
     #[test]
     fn removed_update_source_key_is_ignored() {

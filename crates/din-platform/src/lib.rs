@@ -4,6 +4,7 @@ pub mod elevation;
 pub mod error;
 pub mod hotkey;
 pub mod instance;
+mod language;
 pub mod material;
 pub mod memory;
 pub mod monitor;
@@ -30,6 +31,7 @@ pub use hotkey::{
     HOTKEY_TOGGLE_PINS_ID, MAX_EXTRA_CAPTURE_HOTKEYS,
 };
 pub use instance::SingleInstance;
+pub use language::system_ui_is_chinese;
 pub use material::{
     detach_thread_sessions, find_backdrop_host_hwnd, is_system_dark_mode, material_abi_version,
     material_last_error, query_material_capabilities, BlendPolicy, DkmControlShapeV1, GlassEdge,

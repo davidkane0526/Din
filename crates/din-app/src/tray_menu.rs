@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::mem::size_of;
 
-use din_core::{PhysicalRect, Rgba};
+use din_core::{tr, trf, PhysicalRect, Rgba};
 use din_platform::{
     SurfaceRole, TrayIcon, TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT,
     CMD_HISTORY, CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,
@@ -132,38 +132,68 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
     if let Some(tag) = state.available_update {
         out.push(Entry::Item {
             cmd: CMD_UPDATE,
-            label: format!("发现新版本 {tag}，前往更新"),
+            label: trf!(
+                "发现新版本 {tag}，前往更新",
+                "{tag} is available. Update now"
+            ),
             shortcut: None,
             accent: true,
             icon: None,
             disabled: false,
         });
-        out.push(item(CMD_IGNORE_UPDATE, "暂不提醒此版本", None));
-        out.push(item(CMD_DISABLE_UPDATE_NOTIFY, "关闭自动更新提醒", None));
+        out.push(item(
+            CMD_IGNORE_UPDATE,
+            tr!("暂不提醒此版本", "Skip this version"),
+            None,
+        ));
+        out.push(item(
+            CMD_DISABLE_UPDATE_NOTIFY,
+            tr!("关闭自动更新提醒", "Turn off update reminders"),
+            None,
+        ));
         out.push(Entry::Separator);
     }
-    out.push(item(CMD_CAPTURE, "截图", Some(state.capture_hotkey)));
+    out.push(item(
+        CMD_CAPTURE,
+        tr!("截图", "Capture"),
+        Some(state.capture_hotkey),
+    ));
     out.push(item(
         CMD_SCREEN_DRAW,
         if state.screen_draw_active {
-            "隐藏桌面悬浮画笔"
+            tr!("隐藏桌面悬浮画笔", "Hide the floating pen")
         } else {
-            "显示桌面悬浮画笔"
+            tr!("显示桌面悬浮画笔", "Show the floating pen")
         },
         state.screen_draw_hotkey,
     ));
-    out.push(item(CMD_PIN_CLIPBOARD, "剪贴板贴图", state.pin_hotkey));
+    out.push(item(
+        CMD_PIN_CLIPBOARD,
+        tr!("剪贴板贴图", "Pin the clipboard"),
+        state.pin_hotkey,
+    ));
     out.push(item(
         CMD_TOGGLE_PINS,
         if state.pins_hidden {
-            "显示全部贴图"
+            tr!("显示全部贴图", "Show all pins")
         } else {
-            "隐藏全部贴图"
+            tr!("隐藏全部贴图", "Hide all pins")
         },
         state.toggle_pins_hotkey,
     ));
-    out.push(item(CMD_RESTORE_PIN, "恢复上次关闭的贴图", None));
-    out.push(item(CMD_UNTHRU_PINS, "取消所有贴图鼠标穿透", None));
+    out.push(item(
+        CMD_RESTORE_PIN,
+        tr!("恢复上次关闭的贴图", "Reopen last closed pin"),
+        None,
+    ));
+    out.push(item(
+        CMD_UNTHRU_PINS,
+        tr!(
+            "取消所有贴图鼠标穿透",
+            "Turn off click-through for all pins"
+        ),
+        None,
+    ));
     out.push(Entry::Separator);
     let swatches: Vec<(usize, Rgba, String)> = state
         .recent_colors
@@ -178,22 +208,26 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
         out.push(Entry::Swatches(swatches));
         out.push(Entry::Separator);
     }
-    out.push(item(CMD_HISTORY, "截图历史", None));
+    out.push(item(
+        CMD_HISTORY,
+        tr!("截图历史", "Screenshot history"),
+        None,
+    ));
     out.push(item(
         CMD_SETTINGS,
         if state.available_update.is_some() {
-            "设置中心（有新版本）"
+            tr!("设置中心（有新版本）", "Settings (update available)")
         } else {
-            "设置中心"
+            tr!("设置中心", "Settings")
         },
         None,
     ));
     out.push(Entry::Item {
         cmd: CMD_RESTART_AS_ADMIN,
         label: if state.is_elevated {
-            "已以管理员身份运行".to_string()
+            tr!("已以管理员身份运行", "Running as administrator").to_string()
         } else {
-            "以管理员身份重启 Din".to_string()
+            tr!("以管理员身份重启 Din", "Restart Din as administrator").to_string()
         },
         shortcut: None,
         accent: false,
@@ -201,7 +235,7 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
         disabled: state.is_elevated,
     });
     out.push(Entry::Separator);
-    out.push(item(CMD_EXIT, "退出 Din", None));
+    out.push(item(CMD_EXIT, tr!("退出 Din", "Quit Din"), None));
     out
 }
 
@@ -629,8 +663,11 @@ impl MenuState {
                 Entry::Swatches(list) => {
                     let hovered_swatch = hovered_here.and_then(|(_, si)| si);
                     let caption = match hovered_swatch.and_then(|i| list.get(i)) {
-                        Some((_, _, text)) => format!("最近取色 · 点击复制 {text}"),
-                        None => "最近取色".to_string(),
+                        Some((_, _, text)) => trf!(
+                            "最近取色 · 点击复制 {text}",
+                            "Recent colors · Click to copy {text}"
+                        ),
+                        None => tr!("最近取色", "Recent colors").to_string(),
                     };
                     self.texts.push(TextRun {
                         x: row.rect.x + m.text_x,

@@ -8,14 +8,14 @@
 use std::mem::size_of;
 use std::ptr::null_mut;
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, trf, PhysicalPoint, PhysicalRect, Rgba};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, SRCCOPY,
 };
 
 use crate::canvas::{MosaicEffect, ShapeKind, StrokeMode, ToolKind};
-use crate::floating_ui::{draw_tooltip_card, measure_tooltip};
+use crate::floating_ui::{draw_tooltip_card, fit_width, measure_tooltip};
 use crate::icons::{
     draw_app_icon, draw_crop_icon, draw_minimize_icon, draw_mode_brush_icon, draw_mode_rect_icon,
     draw_redo_icon, draw_shape_ellipse_icon, draw_shape_rect_icon, draw_strip_cut_icon,
@@ -142,42 +142,80 @@ impl EditorControl {
         match self {
             Self::ToggleTopmost => Some((
                 if topmost {
-                    "取消置顶"
+                    tr!("取消置顶", "Stop keeping on top")
                 } else {
-                    "窗口置顶"
+                    tr!("窗口置顶", "Keep on top")
                 },
                 &[],
             )),
-            Self::Minimize => Some(("最小化", &[])),
-            Self::Close => Some(("关闭", &["Esc"])),
-            Self::ZoomReset => Some(("切换适应窗口 / 100%", &["Ctrl+0"])),
-            Self::Tool(EditorTool::StripCut) => Some(("条带裁切（再次点击切回拖动）", &[])),
-            Self::Tool(EditorTool::RectCrop) => Some(("框选裁剪（再次点击切回拖动）", &[])),
-            Self::Tool(EditorTool::Annotate(ToolKind::Shape)) => Some(("图形标注", &[])),
-            Self::Tool(EditorTool::Annotate(ToolKind::Arrow)) => Some(("箭头", &[])),
-            Self::Tool(EditorTool::Annotate(ToolKind::Pen)) => Some(("画笔", &[])),
-            Self::Tool(EditorTool::Annotate(ToolKind::Mosaic)) => Some(("马赛克 / 模糊", &[])),
-            Self::Tool(EditorTool::Annotate(ToolKind::Text)) => Some(("文字", &[])),
-            Self::Tool(EditorTool::Annotate(ToolKind::Step)) => Some(("序号", &[])),
-            Self::Tool(EditorTool::Annotate(ToolKind::Eraser)) => Some(("橡皮擦", &[])),
-            Self::Undo => Some(("撤销", &["Ctrl+Z"])),
-            Self::Redo => Some(("重做", &["Ctrl+Y"])),
-            Self::Pin => Some(("贴图到桌面", &[])),
-            Self::Save => Some(("保存图片", &["Ctrl+S"])),
-            Self::Copy => Some(("复制图片", &["Ctrl+C"])),
-            Self::StyleShapeRect => Some(("矩形", &[])),
-            Self::StyleShapeEllipse => Some(("椭圆", &[])),
-            Self::StyleShapeFilled => Some(("切换填充 / 描边", &[])),
-            Self::StyleMosaicRect => Some(("框选拖拽打码", &[])),
-            Self::StyleMosaicBrush => Some(("画笔涂抹打码", &[])),
-            Self::StyleMosaicPixelate => Some(("像素马赛克", &[])),
-            Self::StyleMosaicBlur => Some(("高斯模糊", &[])),
-            Self::StyleTextBold => Some(("加粗", &[])),
-            Self::StyleSizeMinus => Some(("减小粗细 / 字号", &[])),
-            Self::StyleSizePlus => Some(("增大粗细 / 字号", &[])),
-            Self::StyleStripAuto => Some(("自动按拖拽方向裁切行或列", &[])),
-            Self::StyleStripRow => Some(("锁定裁剪行（删减横向整行）", &[])),
-            Self::StyleStripColumn => Some(("锁定裁剪列（删减纵向整列）", &[])),
+            Self::Minimize => Some((tr!("最小化", "Minimize"), &[])),
+            Self::Close => Some((tr!("关闭", "Close"), &["Esc"])),
+            Self::ZoomReset => Some((tr!("切换适应窗口 / 100%", "Fit window / 100%"), &["Ctrl+0"])),
+            Self::Tool(EditorTool::StripCut) => Some((
+                tr!(
+                    "条带裁切（再次点击切回拖动）",
+                    "Cut out a strip (click again to go back to dragging)"
+                ),
+                &[],
+            )),
+            Self::Tool(EditorTool::RectCrop) => Some((
+                tr!(
+                    "框选裁剪（再次点击切回拖动）",
+                    "Crop to a box (click again to go back to dragging)"
+                ),
+                &[],
+            )),
+            Self::Tool(EditorTool::Annotate(ToolKind::Shape)) => {
+                Some((tr!("图形标注", "Shapes"), &[]))
+            }
+            Self::Tool(EditorTool::Annotate(ToolKind::Arrow)) => Some((tr!("箭头", "Arrow"), &[])),
+            Self::Tool(EditorTool::Annotate(ToolKind::Pen)) => Some((tr!("画笔", "Pen"), &[])),
+            Self::Tool(EditorTool::Annotate(ToolKind::Mosaic)) => {
+                Some((tr!("马赛克 / 模糊", "Mosaic / blur"), &[]))
+            }
+            Self::Tool(EditorTool::Annotate(ToolKind::Text)) => Some((tr!("文字", "Text"), &[])),
+            Self::Tool(EditorTool::Annotate(ToolKind::Step)) => {
+                Some((tr!("序号", "Step number"), &[]))
+            }
+            Self::Tool(EditorTool::Annotate(ToolKind::Eraser)) => {
+                Some((tr!("橡皮擦", "Eraser"), &[]))
+            }
+            Self::Undo => Some((tr!("撤销", "Undo"), &["Ctrl+Z"])),
+            Self::Redo => Some((tr!("重做", "Redo"), &["Ctrl+Y"])),
+            Self::Pin => Some((tr!("贴图到桌面", "Pin to desktop"), &[])),
+            Self::Save => Some((tr!("保存图片", "Save image"), &["Ctrl+S"])),
+            Self::Copy => Some((tr!("复制图片", "Copy image"), &["Ctrl+C"])),
+            Self::StyleShapeRect => Some((tr!("矩形", "Rectangle"), &[])),
+            Self::StyleShapeEllipse => Some((tr!("椭圆", "Ellipse"), &[])),
+            Self::StyleShapeFilled => Some((tr!("切换填充 / 描边", "Fill / outline"), &[])),
+            Self::StyleMosaicRect => Some((tr!("框选拖拽打码", "Drag a box to redact"), &[])),
+            Self::StyleMosaicBrush => Some((tr!("画笔涂抹打码", "Brush to redact"), &[])),
+            Self::StyleMosaicPixelate => Some((tr!("像素马赛克", "Pixel mosaic"), &[])),
+            Self::StyleMosaicBlur => Some((tr!("高斯模糊", "Gaussian blur"), &[])),
+            Self::StyleTextBold => Some((tr!("加粗", "Bold"), &[])),
+            Self::StyleSizeMinus => Some((tr!("减小粗细 / 字号", "Thinner / smaller text"), &[])),
+            Self::StyleSizePlus => Some((tr!("增大粗细 / 字号", "Thicker / larger text"), &[])),
+            Self::StyleStripAuto => Some((
+                tr!(
+                    "自动按拖拽方向裁切行或列",
+                    "Cut rows or columns based on drag direction"
+                ),
+                &[],
+            )),
+            Self::StyleStripRow => Some((
+                tr!(
+                    "锁定裁剪行（删减横向整行）",
+                    "Cut rows only (removes full-width strips)"
+                ),
+                &[],
+            )),
+            Self::StyleStripColumn => Some((
+                tr!(
+                    "锁定裁剪列（删减纵向整列）",
+                    "Cut columns only (removes full-height strips)"
+                ),
+                &[],
+            )),
             Self::ConfirmCut | Self::StyleColor(_) | Self::Tool(EditorTool::Annotate(_)) => None,
         }
     }
@@ -238,7 +276,7 @@ impl EditorLayout {
 
         // 2. 底部状态栏左侧：缩放比例点击区 + 拖动/编辑模式徽标
         let footer_y = height - footer_h;
-        let zoom_text = format!("缩放: {}%", doc.viewport.zoom_percent());
+        let zoom_text = trf!("缩放: {}%", "Zoom: {}%", doc.viewport.zoom_percent());
         let zoom_w = measure_text_width(&zoom_text, TextStyle::UiRegular, s).ceil() as i32
             + (12.0 * s).round() as i32;
         let stat_h = (26.0 * s).round() as i32;
@@ -385,8 +423,20 @@ fn layout_strip_axis_bar(
     let pad_x = (8.0 * s).round() as i32;
     let btn_h = (24.0 * s).round() as i32;
     let gap = (4.0 * s).round() as i32;
-    let w_auto = (46.0 * s).round() as i32;
-    let w_axis = (56.0 * s).round() as i32;
+    let w_auto = fit_width(
+        (46.0 * s).round() as i32,
+        &[tr!("自动", "Auto")],
+        TextStyle::UiCaption,
+        20.0,
+        s,
+    );
+    let w_axis = fit_width(
+        (56.0 * s).round() as i32,
+        &[tr!("裁剪行", "Rows"), tr!("裁剪列", "Columns")],
+        TextStyle::UiCaption,
+        20.0,
+        s,
+    );
     let pill_w = pad_x * 2 + w_auto + w_axis * 2 + gap * 2;
     let px = canvas_rect.x + (canvas_rect.width as i32 - pill_w) / 2;
     let py = (canvas_rect.bottom() - pill_h - (12.0 * s).round() as i32).max(canvas_rect.y + 8);
@@ -423,12 +473,19 @@ fn layout_annotation_style_bar(
     let div_w = (10.0 * s).round() as i32;
 
     let has_colors = !matches!(kind, ToolKind::Mosaic | ToolKind::Eraser);
+    let seg_w = fit_width(
+        (54.0 * s).round() as i32,
+        &[tr!("马赛克", "Mosaic"), tr!("模糊", "Blur")],
+        TextStyle::UiCaption,
+        16.0,
+        s,
+    );
     let mut inner_w = 0i32;
 
     if kind == ToolKind::Shape {
         inner_w += btn * 3 + gap * 2 + div_w;
     } else if kind == ToolKind::Mosaic {
-        inner_w += btn * 2 + gap + div_w + (54.0 * s).round() as i32 * 2 + gap + div_w;
+        inner_w += btn * 2 + gap + div_w + seg_w * 2 + gap + div_w;
     } else if kind == ToolKind::Text {
         inner_w += btn + div_w;
     }
@@ -472,7 +529,6 @@ fn layout_annotation_style_bar(
             cx += btn + gap;
         }
         cx = cx - gap + div_w;
-        let seg_w = (54.0 * s).round() as i32;
         for ctrl in [
             EditorControl::StyleMosaicPixelate,
             EditorControl::StyleMosaicBlur,
@@ -1019,7 +1075,7 @@ fn rasterize_editor_pixels(
             y: cut_hit.rect.y,
             width: cut_hit.rect.width as i32,
             height: cut_hit.rect.height as i32,
-            text: "裁剪".into(),
+            text: tr!("裁剪", "Crop").into(),
             style: TextStyle::UiBodySemibold,
             align: TextAlign::Center,
             color: if is_hov { ACCENT } else { ed().icon },
@@ -1066,7 +1122,7 @@ fn rasterize_editor_pixels(
         y: 0,
         width: (title_right - title_x).max(60),
         height: layout.title_h,
-        text: "图像编辑".into(),
+        text: tr!("图像编辑", "Image editor").into(),
         style: TextStyle::UiBodySemibold,
         align: TextAlign::LeftEllipsis,
         color: ed().icon,
@@ -1088,7 +1144,7 @@ fn rasterize_editor_pixels(
             y: footer_y,
             width: zh.rect.width as i32,
             height: layout.footer_h,
-            text: format!("缩放: {}%", doc.viewport.zoom_percent()),
+            text: trf!("缩放: {}%", "Zoom: {}%", doc.viewport.zoom_percent()),
             style: TextStyle::UiRegular,
             align: TextAlign::Center,
             color: if z_hov { ACCENT } else { ed().text_muted },
@@ -1099,7 +1155,7 @@ fn rasterize_editor_pixels(
             y: footer_y,
             width: (180.0 * s).round() as i32,
             height: layout.footer_h,
-            text: format!("尺寸: {} x {}", doc.width(), doc.height()),
+            text: trf!("尺寸: {} x {}", "Size: {} x {}", doc.width(), doc.height()),
             style: TextStyle::UiRegular,
             align: TextAlign::Left,
             color: ed().text_muted,
@@ -1934,9 +1990,16 @@ fn draw_strip_axis_bar(
 
     for hit in &layout.hits {
         let (label, active) = match hit.id {
-            EditorControl::StyleStripAuto => ("自动", doc.strip_axis == StripAxisMode::Auto),
-            EditorControl::StyleStripRow => ("裁剪行", doc.strip_axis == StripAxisMode::Row),
-            EditorControl::StyleStripColumn => ("裁剪列", doc.strip_axis == StripAxisMode::Column),
+            EditorControl::StyleStripAuto => {
+                (tr!("自动", "Auto"), doc.strip_axis == StripAxisMode::Auto)
+            }
+            EditorControl::StyleStripRow => {
+                (tr!("裁剪行", "Rows"), doc.strip_axis == StripAxisMode::Row)
+            }
+            EditorControl::StyleStripColumn => (
+                tr!("裁剪列", "Columns"),
+                doc.strip_axis == StripAxisMode::Column,
+            ),
             _ => continue,
         };
         let hov = hovered == Some(hit.id);
@@ -2038,7 +2101,7 @@ fn draw_annotation_style_bar(
                     y: hit.rect.y,
                     width: hit.rect.width as i32,
                     height: hit.rect.height as i32,
-                    text: "马赛克".into(),
+                    text: tr!("马赛克", "Mosaic").into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
                     color: icon_color(active, false),
@@ -2052,7 +2115,7 @@ fn draw_annotation_style_bar(
                     y: hit.rect.y,
                     width: hit.rect.width as i32,
                     height: hit.rect.height as i32,
-                    text: "模糊".into(),
+                    text: tr!("模糊", "Blur").into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::Center,
                     color: icon_color(active, false),

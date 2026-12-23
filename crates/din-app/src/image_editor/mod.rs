@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 
-use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_core::{tr, trf, CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError};
 use tracing::{error, info};
 use windows::core::{w, PCWSTR};
@@ -248,7 +248,7 @@ pub fn open_image_editor(frame: CapturedFrame) -> Result<(), PlatformError> {
         CreateWindowExW(
             WS_EX_TOPMOST,
             EDITOR_CLASS,
-            w!("Din 图像编辑"),
+            trw!("Din 图像编辑", "Din image editor"),
             WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
             x,
             y,
@@ -369,8 +369,12 @@ fn execute_deferred(hwnd: HWND, action: DeferredAction) {
                 error!("failed to pin edited image: {err}");
             } else {
                 toast::show_toast(
-                    "已贴图到桌面".into(),
-                    "可拖动、缩放或右键管理贴图".into(),
+                    tr!("已贴图到桌面", "Pinned to desktop").into(),
+                    tr!(
+                        "可拖动、缩放或右键管理贴图",
+                        "Drag, zoom or right-click the pin to manage it"
+                    )
+                    .into(),
                     None,
                 );
             }
@@ -381,11 +385,14 @@ fn execute_deferred(hwnd: HWND, action: DeferredAction) {
                 let name = path
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("已保存图片")
+                    .unwrap_or(tr!("已保存图片", "Image saved"))
                     .to_string();
                 toast::show_toast(
-                    "图片已保存".into(),
-                    format!("{name} · 点击打开位置"),
+                    tr!("图片已保存", "Image saved").into(),
+                    trf!(
+                        "{name} · 点击打开位置",
+                        "{name} · Click to open its location"
+                    ),
                     Some(path),
                 );
             }
@@ -400,8 +407,13 @@ fn execute_deferred(hwnd: HWND, action: DeferredAction) {
                     "copied edited image to clipboard"
                 );
                 toast::show_toast(
-                    "已复制到剪贴板".into(),
-                    format!("{} × {} 像素", frame.width(), frame.height()),
+                    tr!("已复制到剪贴板", "Copied to clipboard").into(),
+                    trf!(
+                        "{} × {} 像素",
+                        "{} × {} pixels",
+                        frame.width(),
+                        frame.height()
+                    ),
                     None,
                 );
             }

@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, trf, CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError, SurfaceRole};
 use tracing::error;
 use windows::core::w;
@@ -9,16 +9,16 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, P
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetSystemMetrics, RegisterClassW,
-    SetForegroundWindow, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, MINMAXINFO, SM_CXSCREEN,
-    SM_CYSCREEN, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SIZE,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    SetForegroundWindow, SetWindowTextW, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW,
+    MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, draw_modern_button_themed,
-    draw_panel_card_themed, mouse_point, track_mouse_leave, window_scale_factor, ButtonStyle,
-    ButtonVariant, CursorKind, WM_MOUSELEAVE,
+    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, button_width,
+    draw_modern_button_themed, draw_panel_card_themed, fit_width, mouse_point, track_mouse_leave,
+    window_scale_factor, ButtonStyle, ButtonVariant, CursorKind, WM_MOUSELEAVE,
 };
 use crate::history::HistoryStore;
 use crate::material_host::{active_palette, WindowMaterial};
@@ -76,6 +76,16 @@ thread_local! {
 }
 
 /// 当前历史记录窗口是否处于打开状态。
+/// 历史记录里存的来源固定为中文（旧记录也是），显示时再换成当前语言。
+fn kind_label(kind: &str) -> &str {
+    match kind {
+        "复制" => tr!("复制", "Copy"),
+        "保存" => tr!("保存", "Save"),
+        "贴图" => tr!("贴图", "Pin"),
+        other => other,
+    }
+}
+
 pub fn is_open() -> bool {
     HISTORY_WIN.with(|slot| slot.borrow().is_some())
 }
@@ -93,6 +103,15 @@ pub fn refresh_material_if_open() {
     if let Some(hwnd) = hwnd_opt {
         unsafe {
             let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
+}
+
+/// 界面语言切换后更新窗口标题；重绘由材质刷新统一完成。
+pub fn refresh_language_if_open() {
+    if let Some(hwnd) = HISTORY_WIN.with(|slot| slot.borrow().as_ref().map(|st| st.hwnd)) {
+        unsafe {
+            let _ = SetWindowTextW(hwnd, trw!("Din 截图历史", "Din screenshot history"));
         }
     }
 }
@@ -200,7 +219,7 @@ pub fn open_history_window() -> Result<(), PlatformError> {
         CreateWindowExW(
             Default::default(),
             HISTORY_CLASS,
-            w!("Din 截图历史"),
+            trw!("Din 截图历史", "Din screenshot history"),
             // 先隐藏创建：换成自绘标题栏并备好首帧后再显示，不会先闪一下系统标题栏。
             WS_OVERLAPPEDWINDOW,
             x,
@@ -352,7 +371,11 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
                 y: empty_rc.y,
                 width: empty_rc.width as i32,
                 height: empty_rc.height as i32,
-                text: "暂无截图历史记录（按 F1 完成复制、保存或贴图后会自动归档）".into(),
+                text: tr!(
+                    "暂无截图历史记录（按 F1 完成复制、保存或贴图后会自动归档）",
+                    "No screenshots yet. Press F1, then copy, save or pin to add one here."
+                )
+                .into(),
                 style: TextStyle::UiBody,
                 align: TextAlign::Center,
                 color: palette.text_hint,
@@ -425,7 +448,7 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
                         y: badge_rc.y,
                         width: badge_w,
                         height: badge_h,
-                        text: entry.kind.clone(),
+                        text: kind_label(&entry.kind).into(),
                         style: TextStyle::UiCaption,
                         align: TextAlign::Center,
                         color: ACCENT,
@@ -488,22 +511,38 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
         // 顶栏
         surface.replace_rect(0, 0, w, header_h, palette.header_bg);
         surface.fill_rect(0, header_h - 1, w, 1, palette.border);
+        let title = tr!("截图历史", "Screenshot history");
+        // 标题后面紧跟条数胶囊：中文固定在 108 DIP 处，英文标题更长，跟着标题宽度走。
+        let count_x = fit_width(
+            (108.0 * s).round() as i32,
+            &[title],
+            TextStyle::UiTitle,
+            14.0,
+            s,
+        );
+        let title_w = count_x.max((130.0 * s).round() as i32);
         texts.push(TextRun {
             x: pad,
             y: 0,
-            width: (130.0 * s).round() as i32,
+            width: title_w,
             height: header_h,
-            text: "截图历史".into(),
+            text: title.into(),
             style: TextStyle::UiTitle,
             align: TextAlign::Left,
             color: palette.text_primary,
         });
 
-        let count_text = format!("共 {} 条", st.store.entries().len());
-        let cnt_w = (72.0 * s).round() as i32;
+        let count_text = trf!("共 {} 条", "{} items", st.store.entries().len());
+        let cnt_w = fit_width(
+            (72.0 * s).round() as i32,
+            &[&count_text],
+            TextStyle::UiCaption,
+            20.0,
+            s,
+        );
         let cnt_h = (24.0 * s).round() as i32;
         let cnt_rc = PhysicalRect::new(
-            pad + (108.0 * s).round() as i32,
+            pad + count_x,
             (header_h - cnt_h) / 2,
             cnt_w as u32,
             cnt_h as u32,
@@ -521,7 +560,14 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
         });
 
         if let Some(toast) = st.toast {
-            let tw = (138.0 * s).round() as i32;
+            let toast = format!("✓ {toast}");
+            let tw = fit_width(
+                (138.0 * s).round() as i32,
+                &[&toast],
+                TextStyle::UiCaption,
+                20.0,
+                s,
+            );
             let th = (24.0 * s).round() as i32;
             let tr = PhysicalRect::new(
                 cnt_rc.right() + (12.0 * s).round() as i32,
@@ -535,15 +581,15 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
                 y: tr.y,
                 width: tw,
                 height: th,
-                text: format!("✓ {toast}"),
+                text: toast,
                 style: TextStyle::UiCaption,
                 align: TextAlign::Center,
                 color: palette.success_text,
             });
         }
 
-        let clear_w = (96.0 * s).round() as i32;
-        let ref_w = (76.0 * s).round() as i32;
+        let clear_w = button_width(96.0, &[tr!("清空全部", "Clear all")], s);
+        let ref_w = button_width(76.0, &[tr!("刷新", "Refresh")], s);
         let btn_y = (header_h - pt.btn_h) / 2;
         let clear_rc = PhysicalRect::new(w - pad - clear_w, btn_y, clear_w as u32, pt.btn_h as u32);
         let ref_rc = PhysicalRect::new(
@@ -555,7 +601,7 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
         draw_modern_button_themed(
             &mut surface,
             ref_rc,
-            "刷新",
+            tr!("刷新", "Refresh"),
             ButtonStyle {
                 variant: ButtonVariant::Secondary,
                 hovered: st.hovered == Some(HistoryControl::Refresh),
@@ -568,7 +614,7 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
         draw_modern_button_themed(
             &mut surface,
             clear_rc,
-            "清空全部",
+            tr!("清空全部", "Clear all"),
             ButtonStyle {
                 variant: ButtonVariant::Danger,
                 hovered: st.hovered == Some(HistoryControl::ClearAll),
@@ -594,18 +640,21 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
 
         let has_sel = st.selected.is_some_and(|i| i < st.store.entries().len());
         let info_str = if let Some(entry) = st.selected.and_then(|i| st.store.entries().get(i)) {
-            format!(
+            trf!(
                 "已选 [{}] {} × {} · 双击缩略图可快速贴图",
-                entry.kind, entry.width, entry.height
+                "Selected [{}] {} × {} · Double-click to pin",
+                kind_label(&entry.kind),
+                entry.width,
+                entry.height
             )
         } else {
-            "点击缩略图选中记录".to_string()
+            tr!("点击缩略图选中记录", "Click a thumbnail to select it").to_string()
         };
 
-        let del_w = (76.0 * s).round() as i32;
-        let save_w = (108.0 * s).round() as i32;
-        let copy_w = (96.0 * s).round() as i32;
-        let pin_w = (104.0 * s).round() as i32;
+        let del_w = button_width(76.0, &[tr!("删除", "Delete")], s);
+        let save_w = button_width(108.0, &[tr!("另存为 PNG", "Save as PNG")], s);
+        let copy_w = button_width(96.0, &[tr!("复制图片", "Copy image")], s);
+        let pin_w = button_width(104.0, &[tr!("重新贴图", "Pin again")], s);
         let b_gap = (10.0 * s).round() as i32;
         let by = fy + (footer_h - pt.btn_h) / 2;
 
@@ -639,7 +688,7 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
         draw_modern_button_themed(
             &mut surface,
             pin_rc,
-            "重新贴图",
+            tr!("重新贴图", "Pin again"),
             ButtonStyle {
                 variant: ButtonVariant::Primary,
                 hovered: st.hovered == Some(HistoryControl::Pin),
@@ -652,7 +701,7 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
         draw_modern_button_themed(
             &mut surface,
             copy_rc,
-            "复制图片",
+            tr!("复制图片", "Copy image"),
             ButtonStyle {
                 variant: ButtonVariant::Secondary,
                 hovered: st.hovered == Some(HistoryControl::Copy),
@@ -665,7 +714,7 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
         draw_modern_button_themed(
             &mut surface,
             save_rc,
-            "另存为 PNG",
+            tr!("另存为 PNG", "Save as PNG"),
             ButtonStyle {
                 variant: ButtonVariant::Secondary,
                 hovered: st.hovered == Some(HistoryControl::Save),
@@ -678,7 +727,7 @@ fn render_history(st: &mut HistoryWinState, hdc: HDC) {
         draw_modern_button_themed(
             &mut surface,
             del_rc,
-            "删除",
+            tr!("删除", "Delete"),
             ButtonStyle {
                 variant: ButtonVariant::Danger,
                 hovered: st.hovered == Some(HistoryControl::Delete),
@@ -871,7 +920,7 @@ unsafe extern "system" fn history_wnd_proc(
                     }
                     HistoryControl::Refresh => {
                         reload_store_and_thumbs(st);
-                        st.toast = Some("已刷新历史列表");
+                        st.toast = Some(tr!("已刷新历史列表", "History refreshed"));
                         let _ = InvalidateRect(hwnd, None, false);
                         None
                     }
@@ -879,7 +928,7 @@ unsafe extern "system" fn history_wnd_proc(
                         st.store.clear();
                         st.thumbs.clear();
                         st.selected = None;
-                        st.toast = Some("已清空历史记录");
+                        st.toast = Some(tr!("已清空历史记录", "History cleared"));
                         let _ = InvalidateRect(hwnd, None, false);
                         None
                     }
@@ -895,7 +944,7 @@ unsafe extern "system" fn history_wnd_proc(
                                 } else {
                                     st.selected = Some(idx.min(st.store.entries().len() - 1));
                                 }
-                                st.toast = Some("已删除选中记录");
+                                st.toast = Some(tr!("已删除选中记录", "Screenshot deleted"));
                                 let _ = InvalidateRect(hwnd, None, false);
                             }
                         }
@@ -920,7 +969,7 @@ unsafe extern "system" fn history_wnd_proc(
                         } else {
                             HISTORY_WIN.with(|slot| {
                                 if let Some(st) = slot.borrow_mut().as_mut() {
-                                    st.toast = Some("已复制到剪贴板");
+                                    st.toast = Some(tr!("已复制到剪贴板", "Copied to clipboard"));
                                     let _ = InvalidateRect(hwnd, None, false);
                                 }
                             });

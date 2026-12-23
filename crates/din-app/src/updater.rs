@@ -1,5 +1,6 @@
 //! 在线更新：GitHub 版本检测+ 应用内一键热更新（下载 → SHA-256 校验 → 原子替换 → 自动重启）。
 
+use din_core::{tr, trf};
 use std::ffi::c_void;
 use std::fs::{self, File};
 use std::io::Write;
@@ -356,14 +357,27 @@ fn probe_github_latest() -> ProbeOutcome {
                 let url = release_page_url(&tag);
                 ProbeOutcome::Found { tag, url }
             }
-            _ => ProbeOutcome::Unavailable("GitHub 响应格式异常".to_string()),
+            _ => ProbeOutcome::Unavailable(
+                tr!("GitHub 响应格式异常", "Unexpected response from GitHub").to_string(),
+            ),
         },
         Ok(resp) if resp.status == 404 => ProbeOutcome::NoRelease,
-        Ok(resp) if resp.status == 403 => {
-            ProbeOutcome::Unavailable("GitHub API 匿名限流 (HTTP 403)".to_string())
-        }
-        Ok(resp) => ProbeOutcome::Unavailable(format!("GitHub 返回 HTTP {}", resp.status)),
-        Err(err) => ProbeOutcome::Unavailable(format!("GitHub 连接失败 ({err})")),
+        Ok(resp) if resp.status == 403 => ProbeOutcome::Unavailable(
+            tr!(
+                "GitHub API 匿名限流 (HTTP 403)",
+                "GitHub API rate limit reached (HTTP 403)"
+            )
+            .to_string(),
+        ),
+        Ok(resp) => ProbeOutcome::Unavailable(trf!(
+            "GitHub 返回 HTTP {}",
+            "GitHub returned HTTP {}",
+            resp.status
+        )),
+        Err(err) => ProbeOutcome::Unavailable(trf!(
+            "GitHub 连接失败 ({err})",
+            "Couldn't connect to GitHub ({err})"
+        )),
     }
 }
 
@@ -378,10 +392,10 @@ pub fn download_and_install(
     progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<(), String> {
     if !is_safe_tag(tag) {
-        return Err("版本标签格式非法".into());
+        return Err(tr!("版本标签格式非法", "Invalid version tag").into());
     }
     if INSTALL_IN_PROGRESS.swap(true, Ordering::SeqCst) {
-        return Err("已有更新任务正在进行".into());
+        return Err(tr!("已有更新任务正在进行", "An update is already in progress").into());
     }
     let result = download_and_install_inner(tag, progress);
     if result.is_err() {
@@ -394,7 +408,12 @@ fn download_and_install_inner(
     tag: &str,
     progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序路径 ({e})"))?;
+    let exe = std::env::current_exe().map_err(|e| {
+        trf!(
+            "无法定位当前程序路径 ({e})",
+            "Couldn't find the program's path ({e})"
+        )
+    })?;
     let staged = sibling_path(&exe, "new")?;
 
     if let Err(err) = download_verified(tag, &staged, progress) {
@@ -416,9 +435,23 @@ fn download_verified(
     let expected = {
         let resp = https_get_url(&sum_url, 10_000)?;
         match resp.status {
-            200 => parse_sha256_text(&resp.body).ok_or("校验文件格式异常")?,
-            404 => return Err("该版本未提供 SHA-256 校验文件".into()),
-            code => return Err(format!("获取校验文件失败 HTTP {code}")),
+            200 => parse_sha256_text(&resp.body).ok_or(tr!(
+                "校验文件格式异常",
+                "The checksum file has an unexpected format"
+            ))?,
+            404 => {
+                return Err(tr!(
+                    "该版本未提供 SHA-256 校验文件",
+                    "This version has no SHA-256 checksum file"
+                )
+                .into())
+            }
+            code => {
+                return Err(trf!(
+                    "获取校验文件失败 HTTP {code}",
+                    "Couldn't get the checksum file: HTTP {code}"
+                ))
+            }
         }
     };
 
@@ -428,13 +461,20 @@ fn download_verified(
 
     // 3. 摘要比对（防运营商劫持、CDN 脏缓存、断流残包）
     if actual != expected {
-        return Err("SHA-256 校验失败，安装包可能被篡改或下载不完整".into());
+        return Err(tr!(
+            "SHA-256 校验失败，安装包可能被篡改或下载不完整",
+            "SHA-256 check failed. The download may be incomplete or altered."
+        )
+        .into());
     }
     Ok(())
 }
 
 fn sibling_path(exe: &Path, tag: &str) -> Result<PathBuf, String> {
-    let dir = exe.parent().ok_or("无法定位程序所在目录")?;
+    let dir = exe.parent().ok_or(tr!(
+        "无法定位程序所在目录",
+        "Couldn't find the program's folder"
+    ))?;
     let stem = exe
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -478,8 +518,12 @@ try {{
         std::process::id(),
         AFTER_UPDATE_ARG
     );
-    fs::write(&script, format!("\u{feff}{script_text}"))
-        .map_err(|e| format!("无法创建更新脚本 ({e})"))?;
+    fs::write(&script, format!("\u{feff}{script_text}")).map_err(|e| {
+        trf!(
+            "无法创建更新脚本 ({e})",
+            "Couldn't create the update script ({e})"
+        )
+    })?;
     let mut command = Command::new("powershell.exe");
     command
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
@@ -487,7 +531,10 @@ try {{
     use std::os::windows::process::CommandExt;
     command.creation_flags(0x0800_0000).spawn().map_err(|e| {
         let _ = fs::remove_file(&script);
-        format!("无法启动更新替换程序 ({e})")
+        trf!(
+            "无法启动更新替换程序 ({e})",
+            "Couldn't start the updater ({e})"
+        )
     })?;
     Ok(())
 }
@@ -588,7 +635,11 @@ fn open_request(
         }
         let session = WinHttpHandle(session);
         if session.0.is_null() {
-            return Err("初始化 WinHTTP 会话失败".into());
+            return Err(tr!(
+                "初始化 WinHTTP 会话失败",
+                "Couldn't start a WinHTTP session"
+            )
+            .into());
         }
         let _ = WinHttpSetTimeouts(
             session.0,
@@ -601,7 +652,7 @@ fn open_request(
         let host_w = HSTRING::from(host);
         let conn = WinHttpHandle(WinHttpConnect(session.0, &host_w, port, 0));
         if conn.0.is_null() {
-            return Err(format!("无法连接 {host}"));
+            return Err(trf!("无法连接 {host}", "Couldn't connect to {host}"));
         }
 
         let verb = HSTRING::from("GET");
@@ -616,7 +667,7 @@ fn open_request(
             WINHTTP_FLAG_SECURE,
         ));
         if req.0.is_null() {
-            return Err("创建 HTTPS 请求失败".into());
+            return Err(tr!("创建 HTTPS 请求失败", "Couldn't create the HTTPS request").into());
         }
 
         if !follow_redirects {
@@ -638,7 +689,11 @@ fn open_request(
             0,
         );
         if sent.is_err() || WinHttpReceiveResponse(req.0, std::ptr::null_mut()).is_err() {
-            return Err("请求超时或网络不可达".into());
+            return Err(tr!(
+                "请求超时或网络不可达",
+                "The request timed out or the network is unreachable"
+            )
+            .into());
         }
 
         let mut status: u32 = 0;
@@ -698,7 +753,8 @@ fn https_get(
 }
 
 fn https_get_url(url: &str, timeout_ms: i32) -> Result<HttpResponse, String> {
-    let (host, port, path) = parse_https_url(url).ok_or("非法的下载地址")?;
+    let (host, port, path) =
+        parse_https_url(url).ok_or(tr!("非法的下载地址", "Invalid download address"))?;
     https_get(&host, port, &path, None, true, timeout_ms)
 }
 
@@ -708,12 +764,19 @@ fn download_to_file(
     dest: &Path,
     progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<String, String> {
-    let (host, port, path) = parse_https_url(url).ok_or("非法的下载地址")?;
+    let (host, port, path) =
+        parse_https_url(url).ok_or(tr!("非法的下载地址", "Invalid download address"))?;
     let opened = open_request(&host, port, &path, None, true, 30_000)?;
     match opened.status {
         200 => {}
-        404 => return Err("该版本未提供 din.exe 安装包".into()),
-        code => return Err(format!("下载失败 HTTP {code}")),
+        404 => {
+            return Err(tr!(
+                "该版本未提供 din.exe 安装包",
+                "This version has no din.exe download"
+            )
+            .into())
+        }
+        code => return Err(trf!("下载失败 HTTP {code}", "Download failed: HTTP {code}")),
     }
 
     let total = unsafe { query_header_string(opened.req.0, WINHTTP_QUERY_CONTENT_LENGTH) }
@@ -721,12 +784,16 @@ fn download_to_file(
         .filter(|&n| n > 0);
     if let Some(n) = total {
         if n > MAX_EXE_SIZE {
-            return Err("安装包体积异常".into());
+            return Err(tr!("安装包体积异常", "Unexpected download size").into());
         }
     }
 
-    let mut file =
-        File::create(dest).map_err(|e| format!("无法写入程序目录，可能无写入权限 ({e})"))?;
+    let mut file = File::create(dest).map_err(|e| {
+        trf!(
+            "无法写入程序目录，可能无写入权限 ({e})",
+            "Couldn't write to the program folder. You may not have permission. ({e})"
+        )
+    })?;
     let mut hasher = Sha256::new();
     let mut received: u64 = 0;
     let mut header = [0u8; 2];
@@ -738,7 +805,11 @@ fn download_to_file(
         let mut avail: u32 = 0;
         unsafe {
             if WinHttpQueryDataAvailable(opened.req.0, &mut avail).is_err() {
-                return Err("下载中断，请检查网络后重试".into());
+                return Err(tr!(
+                    "下载中断，请检查网络后重试",
+                    "The download was interrupted. Check your network and try again."
+                )
+                .into());
             }
         }
         if avail == 0 {
@@ -755,7 +826,11 @@ fn download_to_file(
             )
             .is_err()
             {
-                return Err("下载中断，请检查网络后重试".into());
+                return Err(tr!(
+                    "下载中断，请检查网络后重试",
+                    "The download was interrupted. Check your network and try again."
+                )
+                .into());
             }
         }
         if read == 0 {
@@ -767,26 +842,34 @@ fn download_to_file(
         header_len += take;
         hasher.update(chunk);
         file.write_all(chunk)
-            .map_err(|e| format!("写入安装包失败 ({e})"))?;
+            .map_err(|e| trf!("写入安装包失败 ({e})", "Couldn't write the download ({e})"))?;
         received += read as u64;
         if received > MAX_EXE_SIZE {
-            return Err("安装包体积异常".into());
+            return Err(tr!("安装包体积异常", "Unexpected download size").into());
         }
         progress(DownloadProgress { received, total });
     }
 
-    file.flush().map_err(|e| format!("写入安装包失败 ({e})"))?;
+    file.flush()
+        .map_err(|e| trf!("写入安装包失败 ({e})", "Couldn't write the download ({e})"))?;
     file.sync_all()
-        .map_err(|e| format!("保存安装包失败 ({e})"))?;
+        .map_err(|e| trf!("保存安装包失败 ({e})", "Couldn't save the download ({e})"))?;
     drop(file);
 
     if let Some(n) = total {
         if received != n {
-            return Err(format!("下载不完整（{received}/{n} 字节）"));
+            return Err(trf!(
+                "下载不完整（{received}/{n} 字节）",
+                "Incomplete download ({received}/{n} bytes)"
+            ));
         }
     }
     if received < MIN_EXE_SIZE || &header[..header_len] != b"MZ" {
-        return Err("下载内容不是有效的 Windows 程序".into());
+        return Err(tr!(
+            "下载内容不是有效的 Windows 程序",
+            "The download isn't a valid Windows program"
+        )
+        .into());
     }
     Ok(hasher.finalize_hex())
 }

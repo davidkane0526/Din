@@ -2,12 +2,14 @@ pub mod color;
 pub mod error;
 pub mod frame;
 pub mod geometry;
+pub mod lang;
 pub mod order;
 
 pub use color::Rgba;
 pub use error::CoreError;
 pub use frame::CapturedFrame;
 pub use geometry::{virtual_bounds, MonitorInfo, PhysicalPoint, PhysicalRect};
+pub use lang::{is_english, lang, pick, set_lang, Lang, Tr};
 pub use order::insert_by_key;
 
 #[cfg(test)]

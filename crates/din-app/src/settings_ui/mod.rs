@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, trf, PhysicalPoint, PhysicalRect, Rgba, Tr};
 use din_ocr::{detect_local_ocr_paths, AiVisionOcrEngine};
 use din_platform::{
     format_hotkey, parse_hotkey, pick_file_dialog, pick_folder_dialog, save_file_dialog,
@@ -132,46 +132,65 @@ enum UpdateEvent {
     Installed(Result<(), String>),
 }
 
-pub(super) const AI_PROTOCOL_OPTIONS: [(&str, &str); 3] = [
-    ("openai", "OpenAI 兼容协议"),
-    ("ollama", "Ollama 原生协议"),
-    ("anthropic", "Anthropic 协议"),
+pub(super) const AI_PROTOCOL_OPTIONS: [(&str, Tr); 3] = [
+    ("openai", Tr("OpenAI 兼容协议", "OpenAI-compatible")),
+    ("ollama", Tr("Ollama 原生协议", "Ollama native")),
+    ("anthropic", Tr("Anthropic 协议", "Anthropic")),
 ];
 
-pub(super) const HISTORY_LIMIT_OPTIONS: [(usize, &str); 4] = [
-    (20, "保留 20 条"),
-    (50, "保留 50 条"),
-    (100, "保留 100 条"),
-    (200, "保留 200 条"),
+pub(super) const HISTORY_LIMIT_OPTIONS: [(usize, Tr); 4] = [
+    (20, Tr("保留 20 条", "Keep 20")),
+    (50, Tr("保留 50 条", "Keep 50")),
+    (100, Tr("保留 100 条", "Keep 100")),
+    (200, Tr("保留 200 条", "Keep 200")),
 ];
 
-pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, &str); 2] =
-    [("vertical", "竖向工具坞"), ("horizontal", "横向工具栏")];
-
-pub(super) const MATERIAL_KIND_OPTIONS: [(&str, &str); 9] = [
-    ("desktop_acrylic", "桌面亚克力"),
-    ("mica", "Mica 云母"),
-    ("mica_alt", "Mica Alt 深层云母"),
-    ("persistent_acrylic", "持久亚克力"),
-    ("gaussian_blur", "高斯模糊"),
-    ("liquid_glass", "光学液态玻璃"),
-    ("aero", "Aero 毛玻璃"),
-    ("alpha", "透明混合"),
-    ("solid", "纯色"),
+pub(super) const FLOATING_DOCK_LAYOUT_OPTIONS: [(&str, Tr); 2] = [
+    ("vertical", Tr("竖向工具坞", "Vertical dock")),
+    ("horizontal", Tr("横向工具栏", "Horizontal toolbar")),
 ];
 
-pub(super) const MATERIAL_TINT_OPTIONS: [(&str, &str); 7] = [
-    ("auto", "中性"),
-    ("slate", "冷灰"),
-    ("graphite", "石墨"),
-    ("indigo", "靛蓝"),
-    ("teal", "青绿"),
-    ("amber", "琥珀"),
-    ("rose", "玫瑰"),
+pub(super) const MATERIAL_KIND_OPTIONS: [(&str, Tr); 9] = [
+    ("desktop_acrylic", Tr("桌面亚克力", "Desktop acrylic")),
+    ("mica", Tr("Mica 云母", "Mica")),
+    ("mica_alt", Tr("Mica Alt 深层云母", "Mica Alt")),
+    ("persistent_acrylic", Tr("持久亚克力", "Persistent acrylic")),
+    ("gaussian_blur", Tr("高斯模糊", "Gaussian blur")),
+    ("liquid_glass", Tr("光学液态玻璃", "Liquid glass")),
+    ("aero", Tr("Aero 毛玻璃", "Aero glass")),
+    ("alpha", Tr("透明混合", "Transparent")),
+    ("solid", Tr("纯色", "Solid color")),
 ];
 
-pub(super) const THEME_MODE_OPTIONS: [(&str, &str); 3] =
-    [("light", "浅色"), ("dark", "深色"), ("system", "跟随系统")];
+pub(super) const MATERIAL_TINT_OPTIONS: [(&str, Tr); 7] = [
+    ("auto", Tr("中性", "Neutral")),
+    ("slate", Tr("冷灰", "Slate")),
+    ("graphite", Tr("石墨", "Graphite")),
+    ("indigo", Tr("靛蓝", "Indigo")),
+    ("teal", Tr("青绿", "Teal")),
+    ("amber", Tr("琥珀", "Amber")),
+    ("rose", Tr("玫瑰", "Rose")),
+];
+
+pub(super) fn language_index(cfg: &AppConfig) -> usize {
+    LANGUAGE_OPTIONS
+        .iter()
+        .position(|(k, _)| *k == cfg.language)
+        .unwrap_or(0)
+}
+
+/// 语言名各用自己的文字写，切到看不懂的语言也能认出来换回去。
+pub(super) const LANGUAGE_OPTIONS: [(&str, Tr); 3] = [
+    ("system", Tr("跟随系统", "System")),
+    ("zh", Tr::same("中文")),
+    ("en", Tr::same("English")),
+];
+
+pub(super) const THEME_MODE_OPTIONS: [(&str, Tr); 3] = [
+    ("light", Tr("浅色", "Light")),
+    ("dark", Tr("深色", "Dark")),
+    ("system", Tr("跟随系统", "System")),
+];
 
 pub(super) const MATERIAL_BLUR_OPTIONS: [(u32, &str); 8] = [
     (6, "6"),
@@ -264,41 +283,42 @@ pub(super) const MATERIAL_SHADOW_OPTIONS: [(u32, &str); 6] = [
     (100, "100%"),
 ];
 
-pub(super) const MATERIAL_EDGE_THICKNESS_OPTIONS: [(u32, &str); 8] = [
-    (0, "关"),
-    (2, "2 DIP"),
-    (3, "3 DIP"),
-    (4, "4 DIP"),
-    (6, "6 DIP"),
-    (8, "8 DIP"),
-    (12, "12 DIP"),
-    (16, "16 DIP"),
+pub(super) const MATERIAL_EDGE_THICKNESS_OPTIONS: [(u32, Tr); 8] = [
+    (0, Tr("关", "Off")),
+    (2, Tr::same("2 DIP")),
+    (3, Tr::same("3 DIP")),
+    (4, Tr::same("4 DIP")),
+    (6, Tr::same("6 DIP")),
+    (8, Tr::same("8 DIP")),
+    (12, Tr::same("12 DIP")),
+    (16, Tr::same("16 DIP")),
 ];
 
-pub(super) const MATERIAL_STYLE_OPTIONS: [(bool, &str); 2] = [(false, "经典"), (true, "新样式")];
+pub(super) const MATERIAL_STYLE_OPTIONS: [(bool, Tr); 2] =
+    [(false, Tr("经典", "Classic")), (true, Tr("新样式", "New"))];
 
 /// 新样式的厚度：四个名称对应 DKMaterial 的预设档位。
-pub(super) const MATERIAL_STYLE_THICKNESS_OPTIONS: [(u32, &str); 7] = [
-    (0, "超薄"),
-    (17, "17%"),
-    (33, "薄"),
-    (50, "50%"),
-    (67, "标准"),
-    (83, "83%"),
-    (100, "厚"),
+pub(super) const MATERIAL_STYLE_THICKNESS_OPTIONS: [(u32, Tr); 7] = [
+    (0, Tr("超薄", "Thinnest")),
+    (17, Tr::same("17%")),
+    (33, Tr("薄", "Thin")),
+    (50, Tr::same("50%")),
+    (67, Tr("标准", "Normal")),
+    (83, Tr::same("83%")),
+    (100, Tr("厚", "Thick")),
 ];
 
 /// 新样式的强调色浓度与卡片底色共用的档位。
-pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, &str); 9] = [
-    (0, "关"),
-    (10, "10%"),
-    (20, "20%"),
-    (30, "30%"),
-    (40, "40%"),
-    (50, "50%"),
-    (60, "60%"),
-    (80, "80%"),
-    (100, "100%"),
+pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, Tr); 9] = [
+    (0, Tr("关", "Off")),
+    (10, Tr::same("10%")),
+    (20, Tr::same("20%")),
+    (30, Tr::same("30%")),
+    (40, Tr::same("40%")),
+    (50, Tr::same("50%")),
+    (60, Tr::same("60%")),
+    (80, Tr::same("80%")),
+    (100, Tr::same("100%")),
 ];
 
 /// 当前材质下真正起作用的参数；其余参数不在设置页显示（取值仍保留在配置里）。
@@ -363,15 +383,15 @@ impl MaterialRows {
 }
 
 /// 光照方向：滑杆从正上方顺时针转一圈。
-pub(super) const MATERIAL_EDGE_LIGHT_OPTIONS: [(u32, &str); 8] = [
-    (0, "上方"),
-    (45, "右上"),
-    (90, "右侧"),
-    (135, "右下"),
-    (180, "下方"),
-    (225, "左下"),
-    (270, "左侧"),
-    (315, "左上"),
+pub(super) const MATERIAL_EDGE_LIGHT_OPTIONS: [(u32, Tr); 8] = [
+    (0, Tr("上方", "Top")),
+    (45, Tr("右上", "Top right")),
+    (90, Tr("右侧", "Right")),
+    (135, Tr("右下", "Bottom right")),
+    (180, Tr("下方", "Bottom")),
+    (225, Tr("左下", "Bottom left")),
+    (270, Tr("左侧", "Left")),
+    (315, Tr("左上", "Top left")),
 ];
 
 pub(super) const MATERIAL_EDGE_INTENSITY_OPTIONS: [(u32, &str); 7] = [
@@ -385,61 +405,73 @@ pub(super) const MATERIAL_EDGE_INTENSITY_OPTIONS: [(u32, &str); 7] = [
 ];
 
 /// 防发灰强度：浅色主题抬高黑底上的亮度（地板），深色主题压低白底上的亮度（天花板）；0 = 关。
-pub(super) const MATERIAL_GLASS_TONE_OPTIONS: [(u32, &str); 8] = [
-    (0, "关"),
-    (20, "20%"),
-    (40, "40%"),
-    (50, "50%"),
-    (60, "60%"),
-    (70, "70%"),
-    (85, "85%"),
-    (100, "100%"),
+pub(super) const MATERIAL_GLASS_TONE_OPTIONS: [(u32, Tr); 8] = [
+    (0, Tr("关", "Off")),
+    (20, Tr::same("20%")),
+    (40, Tr::same("40%")),
+    (50, Tr::same("50%")),
+    (60, Tr::same("60%")),
+    (70, Tr::same("70%")),
+    (85, Tr::same("85%")),
+    (100, Tr::same("100%")),
 ];
 
-pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, &str); 3] = [
-    ("multi_layer", "多层合成"),
-    ("single_layer", "单层直出"),
-    ("calibrated_acrylic", "校准亚克力"),
+pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, Tr); 3] = [
+    ("multi_layer", Tr("多层合成", "Layered")),
+    ("single_layer", Tr("单层直出", "Single layer")),
+    ("calibrated_acrylic", Tr("校准亚克力", "Calibrated")),
 ];
 
-pub(super) const SNAP_MODE_OPTIONS: [(bool, &str); 2] =
-    [(false, "智能最小元素"), (true, "仅检测顶层窗口")];
-
-pub(super) const PIN_CARD_STYLE_OPTIONS: [(&str, &str); 2] =
-    [("elevated", "蓝光晕"), ("minimal", "极简灰影")];
-
-pub(super) const PIN_GLOW_COLOR_OPTIONS: [(&str, &str); 7] = [
-    ("blue", "蓝色"),
-    ("cyan", "青色"),
-    ("purple", "紫色"),
-    ("pink", "粉色"),
-    ("orange", "橙色"),
-    ("green", "绿色"),
-    ("white", "白色"),
+pub(super) const SNAP_MODE_OPTIONS: [(bool, Tr); 2] = [
+    (false, Tr("智能最小元素", "Smallest element")),
+    (true, Tr("仅检测顶层窗口", "Windows only")),
 ];
 
-pub(super) const PIN_GLOW_THICKNESS_OPTIONS: [(u32, &str); 4] =
-    [(60, "细"), (100, "标准"), (150, "粗"), (200, "特粗")];
-
-pub(super) const PIN_GLOW_BRIGHTNESS_OPTIONS: [(u32, &str); 5] = [
-    (50, "柔和"),
-    (75, "偏柔和"),
-    (100, "标准"),
-    (125, "明亮"),
-    (150, "醒目"),
+pub(super) const PIN_CARD_STYLE_OPTIONS: [(&str, Tr); 2] = [
+    ("elevated", Tr("蓝光晕", "Blue glow")),
+    ("minimal", Tr("极简灰影", "Subtle gray")),
 ];
 
-pub(super) const PIN_GLOW_DISPLAY_OPTIONS: [(&str, &str); 2] =
-    [("always", "始终显示"), ("hover", "悬停时")];
-
-pub(super) const PIN_DBLCLK_OPTIONS: [(&str, &str); 3] = [
-    ("close", "关闭贴图"),
-    ("reset", "还原原始尺寸"),
-    ("none", "无动作"),
+pub(super) const PIN_GLOW_COLOR_OPTIONS: [(&str, Tr); 7] = [
+    ("blue", Tr("蓝色", "Blue")),
+    ("cyan", Tr("青色", "Cyan")),
+    ("purple", Tr("紫色", "Purple")),
+    ("pink", Tr("粉色", "Pink")),
+    ("orange", Tr("橙色", "Orange")),
+    ("green", Tr("绿色", "Green")),
+    ("white", Tr("白色", "White")),
 ];
 
-pub(super) const SAVE_NAME_FORMAT_OPTIONS: [(&str, &str); 2] =
-    [("datetime", "日期时间"), ("timestamp", "Unix 时间戳")];
+pub(super) const PIN_GLOW_THICKNESS_OPTIONS: [(u32, Tr); 4] = [
+    (60, Tr("细", "Thin")),
+    (100, Tr("标准", "Normal")),
+    (150, Tr("粗", "Thick")),
+    (200, Tr("特粗", "Extra thick")),
+];
+
+pub(super) const PIN_GLOW_BRIGHTNESS_OPTIONS: [(u32, Tr); 5] = [
+    (50, Tr("柔和", "Soft")),
+    (75, Tr("偏柔和", "Softer")),
+    (100, Tr("标准", "Normal")),
+    (125, Tr("明亮", "Bright")),
+    (150, Tr("醒目", "Vivid")),
+];
+
+pub(super) const PIN_GLOW_DISPLAY_OPTIONS: [(&str, Tr); 2] = [
+    ("always", Tr("始终显示", "Always")),
+    ("hover", Tr("悬停时", "On hover")),
+];
+
+pub(super) const PIN_DBLCLK_OPTIONS: [(&str, Tr); 3] = [
+    ("close", Tr("关闭贴图", "Close the pin")),
+    ("reset", Tr("还原原始尺寸", "Restore original size")),
+    ("none", Tr("无动作", "Do nothing")),
+];
+
+pub(super) const SAVE_NAME_FORMAT_OPTIONS: [(&str, Tr); 2] = [
+    ("datetime", Tr("日期时间", "Date and time")),
+    ("timestamp", Tr("Unix 时间戳", "Unix timestamp")),
+];
 
 pub(super) const ANNO_THICKNESS_OPTIONS: [(u32, &str); 5] = [
     (2, "2 px"),
@@ -466,11 +498,11 @@ pub(super) const WATERMARK_ANGLE_OPTIONS: [(i32, &str); 4] =
 pub(super) const WATERMARK_OPACITY_OPTIONS: [(u8, &str); 4] =
     [(15, "15%"), (28, "28%"), (45, "45%"), (65, "65%")];
 
-pub(super) const OCR_OPTIONS: [(&str, &str); 4] = [
-    ("local", "本地 OCR"),
-    ("windows", "Windows 原生 OCR"),
-    ("pp_ocr", "PP-OCR 离线引擎"),
-    ("ai", "AI 多模态 OCR"),
+pub(super) const OCR_OPTIONS: [(&str, Tr); 4] = [
+    ("local", Tr("本地 OCR", "Local OCR")),
+    ("windows", Tr("Windows 原生 OCR", "Windows OCR")),
+    ("pp_ocr", Tr("PP-OCR 离线引擎", "PP-OCR offline engine")),
+    ("ai", Tr("AI 多模态 OCR", "AI vision OCR")),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -504,35 +536,54 @@ impl SettingsTab {
     ];
 
     /// 页标题下的一行描述（设计稿：页标题 + 描述 + 分组卡片）。
-    pub(super) const fn description(self) -> &'static str {
+    pub(super) fn description(self) -> &'static str {
         match self {
-            Self::System => "启动方式、权限与桌面悬浮画笔",
-            Self::Capture => "选区行为与桌面贴图外观",
-            Self::Annotation => "画笔、形状与文字的默认样式",
-            Self::Save => "截图的保存位置与命名",
-            Self::Ocr => "OCR 引擎与 AI 接口",
-            Self::Shortcuts => "点击右侧按键重新录制",
-            Self::ConfigMigration => "导出、导入配置与恢复默认",
-            Self::About => "版本、更新与诊断",
+            Self::System => tr!(
+                "启动方式、权限与桌面悬浮画笔",
+                "Startup, permissions and the floating pen"
+            ),
+            Self::Capture => tr!(
+                "选区行为与桌面贴图外观",
+                "Selection behavior and how pins look"
+            ),
+            Self::Annotation => tr!(
+                "画笔、形状与文字的默认样式",
+                "Default styles for pen, shapes and text"
+            ),
+            Self::Save => tr!(
+                "截图的保存位置与命名",
+                "Where screenshots are saved and how they're named"
+            ),
+            Self::Ocr => tr!("OCR 引擎与 AI 接口", "OCR engine and AI connection"),
+            Self::Shortcuts => tr!(
+                "点击右侧按键重新录制",
+                "Click a shortcut on the right to record a new one"
+            ),
+            Self::ConfigMigration => tr!(
+                "导出、导入配置与恢复默认",
+                "Export or import your config, or restore defaults"
+            ),
+            Self::About => tr!("版本、更新与诊断", "Version, updates and diagnostics"),
         }
     }
 
-    pub(super) const fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
-            Self::System => "系统",
-            Self::Capture => "截图与贴图",
-            Self::Annotation => "标注",
-            Self::Save => "保存",
-            Self::Ocr => "文字识别",
-            Self::Shortcuts => "快捷键",
-            Self::ConfigMigration => "备份与重置",
-            Self::About => "关于",
+            Self::System => tr!("系统", "System"),
+            Self::Capture => tr!("截图与贴图", "Capture and pins"),
+            Self::Annotation => tr!("标注", "Annotation"),
+            Self::Save => tr!("保存", "Save"),
+            Self::Ocr => tr!("文字识别", "Text recognition"),
+            Self::Shortcuts => tr!("快捷键", "Shortcuts"),
+            Self::ConfigMigration => tr!("备份与重置", "Backup and reset"),
+            Self::About => tr!("关于", "About"),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DropdownId {
+    Language,
     ThemeMode,
     /// 背景材质；`true` 为深色主题那一套。
     MaterialKind(bool),
@@ -799,7 +850,11 @@ pub fn refresh_update_badge() {
                     if st.update_status.is_none() {
                         st.update_status = Some((
                             true,
-                            format!("发现新版本 {}，点击右侧按钮一键更新", info.latest),
+                            trf!(
+                                "发现新版本 {}，点击右侧按钮一键更新",
+                                "{} is available. Click the button to update.",
+                                info.latest
+                            ),
                             Some(info.url),
                         ));
                     }
@@ -877,6 +932,27 @@ pub fn refresh_material_if_open() {
         unsafe {
             let _ = InvalidateRect(hwnd, None, false);
         }
+    }
+}
+
+/// 界面语言切换后更新窗口标题，并清掉用旧语言生成的状态文字；重绘由材质刷新统一完成。
+pub fn refresh_language_if_open() {
+    let hwnd_opt = SETTINGS_WIN.with(|slot| {
+        let Ok(mut guard) = slot.try_borrow_mut() else {
+            return None;
+        };
+        let st = guard.as_mut()?;
+        st.ai_test_status = None;
+        if !st.update_checking && !st.update_installing {
+            st.update_status = None;
+        }
+        Some(st.hwnd)
+    });
+    if let Some(hwnd) = hwnd_opt {
+        unsafe {
+            let _ = SetWindowTextW(hwnd, trw!("Din 配置", "Din settings"));
+        }
+        refresh_update_badge();
     }
 }
 
@@ -975,7 +1051,7 @@ fn open_settings_window_inner(
         CreateWindowExW(
             Default::default(),
             SETTINGS_CLASS,
-            w!("Din 配置"),
+            trw!("Din 配置", "Din settings"),
             // 先隐藏创建：状态、材质、分层模式都就绪后再一次性显示，避免第一次打开时
             // 窗口还没画好就出现（或落在其他窗口后面），用户只能再点一次。
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -1212,7 +1288,11 @@ fn sync_cached_update_into_state(st: &mut SettingsState) {
         if st.update_status.is_none() {
             st.update_status = Some((
                 true,
-                format!("发现新版本 {}，点击右侧按钮一键更新", info.latest),
+                trf!(
+                    "发现新版本 {}，点击右侧按钮一键更新",
+                    "{} is available. Click the button to update.",
+                    info.latest
+                ),
                 Some(info.url),
             ));
         }
@@ -1236,7 +1316,7 @@ fn start_check_or_install_update(hwnd: HWND, st: &mut SettingsState) {
 
     if let Some(tag) = st.update_available.clone() {
         st.update_installing = true;
-        st.update_status = Some((true, format!("正在更新至 {tag}"), None));
+        st.update_status = Some((true, trf!("正在更新至 {tag}", "Updating to {tag}"), None));
         std::thread::spawn(move || install_in_background(&tag, &tx));
         return;
     }
@@ -1308,9 +1388,15 @@ fn toggle_admin_auto_start(st: &mut SettingsState) {
         st,
         NoticeKind::Success,
         if desired {
-            "正在开启管理员开机自启动…"
+            tr!(
+                "正在开启管理员开机自启动…",
+                "Turning on administrator startup…"
+            )
         } else {
-            "正在关闭管理员开机自启动…"
+            tr!(
+                "正在关闭管理员开机自启动…",
+                "Turning off administrator startup…"
+            )
         },
         false,
     );
@@ -1345,14 +1431,25 @@ fn apply_admin_auto_start(desired: bool) -> Result<(), String> {
         };
         match din_platform::run_as_admin_and_wait(&[arg]) {
             Ok(Some(0)) => Ok(()),
-            Ok(Some(code)) => Err(format!("辅助进程退出码 {code}")),
-            Ok(None) => Err("已取消管理员授权，未更改设置".to_string()),
+            Ok(Some(code)) => Err(trf!(
+                "辅助进程退出码 {code}",
+                "The helper process exited with code {code}"
+            )),
+            Ok(None) => Err(tr!(
+                "已取消管理员授权，未更改设置",
+                "Administrator approval was cancelled. Nothing changed."
+            )
+            .to_string()),
             Err(err) => Err(err.to_string()),
         }
     };
     match result {
         Ok(()) if crate::admin_autostart::task_exists() == desired => Ok(()),
-        Ok(()) => Err("计划任务状态与预期不一致，未更改设置".to_string()),
+        Ok(()) => Err(tr!(
+            "计划任务状态与预期不一致，未更改设置",
+            "The scheduled task isn't in the expected state. Nothing changed."
+        )
+        .to_string()),
         Err(msg) => Err(msg),
     }
 }
@@ -1363,7 +1460,7 @@ fn persist_config(st: &mut SettingsState, notice: &str, sync_autostart: bool) {
         set_notice(
             st,
             NoticeKind::Warning,
-            format!("保存配置失败：{err}"),
+            trf!("保存配置失败：{err}", "Couldn't save the config: {err}"),
             true,
         );
         return;
@@ -1494,7 +1591,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
     let s = pt.scale;
     let translucent = st.material.is_translucent() && !st.material_first_frame_pending;
     let palette = active_palette(translucent);
-    let material_status = st.material.status_summary();
+    let (material_status, material_ok) = st.material.status_brief();
     let sidebar_w = settings_sidebar_w(s);
     let (content_x, content_w) = settings_column(w, pt);
 
@@ -1538,7 +1635,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
                 download_progress: st.download_progress,
                 update_anim: st.update_anim,
                 update_status: st.update_status.as_ref(),
-                material_status: &material_status,
+                material_status: (&material_status, material_ok),
                 confirm_reset: st.confirm_reset,
             };
             let cy = {
@@ -1563,7 +1660,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
                     width: content_w,
                     height: title_h,
                     text: if searching {
-                        "搜索结果".into()
+                        tr!("搜索结果", "Search results").into()
                     } else {
                         tab.label().into()
                     },
@@ -1577,8 +1674,9 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
                     width: content_w,
                     height: desc_h,
                     text: if searching {
-                        format!(
+                        trf!(
                             "与「{}」相关的设置项，点击跳到对应分页",
+                            "Settings that match \"{}\". Click one to go to its page.",
                             st.search_query.trim()
                         )
                     } else {
@@ -1974,7 +2072,13 @@ unsafe extern "system" fn settings_wnd_proc(
                         st.ai_test_status = Some(match *res {
                             Ok(reply) => {
                                 let preview: String = reply.chars().take(24).collect();
-                                (true, format!("✓ 连接成功（模型响应：{preview}）"))
+                                (
+                                    true,
+                                    trf!(
+                                        "✓ 连接成功（模型响应：{preview}）",
+                                        "✓ Connected (reply: {preview})"
+                                    ),
+                                )
                             }
                             Err(err) => (false, format!("✗ {err}")),
                         });
@@ -1995,9 +2099,12 @@ unsafe extern "system" fn settings_wnd_proc(
                             Ok(()) => {
                                 st.config.admin_auto_start = desired;
                                 let notice = if desired {
-                                    "已开启管理员开机自启动（登录时免 UAC）"
+                                    tr!(
+                                        "已开启管理员开机自启动（登录时免 UAC）",
+                                        "Administrator startup is on (no UAC prompt at sign-in)"
+                                    )
                                 } else {
-                                    "已关闭管理员开机自启动"
+                                    tr!("已关闭管理员开机自启动", "Administrator startup is off")
                                 };
                                 persist_config(st, notice, true);
                             }
@@ -2152,15 +2259,15 @@ unsafe extern "system" fn settings_wnd_proc(
                         Some((ControlId::CheckAutoStart, _)) => {
                             st.open_dropdown = None;
                             st.config.auto_start = !st.config.auto_start;
-                            persist_config(st, "设置已自动保存", true);
+                            persist_config(st, tr!("设置已自动保存", "Settings saved"), true);
                         }
                         Some((ControlId::CheckRunAsAdmin, _)) => {
                             st.open_dropdown = None;
                             st.config.run_as_admin = !st.config.run_as_admin;
                             let notice = if st.config.run_as_admin {
-                                "已开启：下次启动时将请求管理员授权"
+                                tr!("已开启：下次启动时将请求管理员授权", "On: Din will ask for administrator approval at next start")
                             } else {
-                                "已关闭启动时管理员授权"
+                                tr!("已关闭启动时管理员授权", "Din will no longer ask for administrator approval")
                             };
                             persist_config(st, notice, false);
                         }
@@ -2171,39 +2278,39 @@ unsafe extern "system" fn settings_wnd_proc(
                         Some((ControlId::CheckShowFloatingDock, _)) => {
                             st.open_dropdown = None;
                             st.config.show_floating_dock = !st.config.show_floating_dock;
-                            persist_config(st, "桌面悬浮画笔设置已保存", false);
+                            persist_config(st, tr!("桌面悬浮画笔设置已保存", "Floating pen setting saved"), false);
                         }
                         Some((ControlId::CheckAutoSave, _)) => {
                             st.open_dropdown = None;
                             st.config.auto_save = !st.config.auto_save;
-                            persist_config(st, "设置已自动保存", false);
+                            persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
                         }
                         Some((ControlId::CheckShowGuide, _)) => {
                             st.open_dropdown = None;
                             st.config.show_shortcut_guide = !st.config.show_shortcut_guide;
-                            persist_config(st, "设置已自动保存", false);
+                            persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
                         }
                         Some((ControlId::CheckPinTopmost, _)) => {
                             st.open_dropdown = None;
                             st.config.pin_default_topmost = !st.config.pin_default_topmost;
-                            persist_config(st, "贴图默认置顶设置已保存", false);
+                            persist_config(st, tr!("贴图默认置顶设置已保存", "Default for new pins saved"), false);
                         }
                         Some((ControlId::CheckTextOutline, _)) => {
                             st.open_dropdown = None;
                             st.config.annotation.text_outline = !st.config.annotation.text_outline;
-                            persist_config(st, "文本描边默认设置已保存", false);
+                            persist_config(st, tr!("文本描边默认设置已保存", "Text outline default saved"), false);
                         }
                         Some((ControlId::CheckOcrFallback, _)) => {
                             st.open_dropdown = None;
                             st.config.ocr_fallback_windows = !st.config.ocr_fallback_windows;
-                            persist_config(st, "设置已自动保存", false);
+                            persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
                         }
                         Some((ControlId::CheckAutoCheckUpdate, _)) => {
                             st.open_dropdown = None;
                             st.config.auto_check_update = !st.config.auto_check_update;
                             if st.config.auto_check_update {
                                 st.config.ignored_update_version.clear();
-                                persist_config(st, "已开启自动更新提醒", false);
+                                persist_config(st, tr!("已开启自动更新提醒", "Update reminders are on"), false);
                             } else {
                                 set_cached_available_update(None);
                                 if !st.update_checking && !st.update_installing {
@@ -2213,7 +2320,7 @@ unsafe extern "system" fn settings_wnd_proc(
                                 crate::toast::close_toast();
                                 persist_config(
                                     st,
-                                    "已关闭自动更新提醒（仍可随时手动检查更新）",
+                                    tr!("已关闭自动更新提醒（仍可随时手动检查更新）", "Update reminders are off (you can still check manually)"),
                                     false,
                                 );
                             }
@@ -2227,14 +2334,14 @@ unsafe extern "system" fn settings_wnd_proc(
                             st.open_dropdown = None;
                             if st.config.annotation.palette != COLOR_PALETTE {
                                 st.config.annotation.palette = COLOR_PALETTE;
-                                persist_config(st, "已恢复默认 6 格色板", false);
+                                persist_config(st, tr!("已恢复默认 6 格色板", "Default colors restored"), false);
                             }
                         }
                         Some((ControlId::ResetAnnotationPrefs, _)) => {
                             st.open_dropdown = None;
                             if st.config.annotation != AnnotationPrefs::default() {
                                 st.config.annotation = AnnotationPrefs::default();
-                                persist_config(st, "已重置标注偏好", false);
+                                persist_config(st, tr!("已重置标注偏好", "Annotation settings reset"), false);
                             }
                         }
                         Some((ControlId::BrowseFolder(field), _)) => {
@@ -2242,10 +2349,10 @@ unsafe extern "system" fn settings_wnd_proc(
                             let cur = path_field_mut(&mut st.config, field).trim().to_string();
                             let initial = (!cur.is_empty()).then(|| PathBuf::from(cur));
                             let title = match field {
-                                PathField::SaveDir => "选择截图默认保存目录",
-                                PathField::LocalOcrDir => "选择本地 OCR 运行库目录",
-                                PathField::PpOcrModels => "选择 PP-OCR 模型文件目录",
-                                _ => "选择文件夹",
+                                PathField::SaveDir => tr!("选择截图默认保存目录", "Choose the default screenshot folder"),
+                                PathField::LocalOcrDir => tr!("选择本地 OCR 运行库目录", "Choose the local OCR runtime folder"),
+                                PathField::PpOcrModels => tr!("选择 PP-OCR 模型文件目录", "Choose the PP-OCR model folder"),
+                                _ => tr!("选择文件夹", "Choose a folder"),
                             };
                             modal_action = Some(ModalDialogAction::BrowseFolder {
                                 field,
@@ -2259,16 +2366,16 @@ unsafe extern "system" fn settings_wnd_proc(
                             let initial = (!cur.is_empty()).then(|| PathBuf::from(cur));
                             let (title, filter) = match field {
                                 PathField::LocalOcrBridge => (
-                                    "选择本地 OCR 桥接程序",
-                                    "可执行文件 (*.exe)\0*.exe\0所有文件 (*.*)\0*.*\0\0",
+                                    tr!("选择本地 OCR 桥接程序", "Choose the local OCR bridge program"),
+                                    tr!("可执行文件 (*.exe)\0*.exe\0所有文件 (*.*)\0*.*\0\0", "Programs (*.exe)\0*.exe\0All files (*.*)\0*.*\0\0"),
                                 ),
                                 PathField::LocalOcrExe => (
-                                    "选择本地 OCR 组件",
-                                    "OCR 组件 (*.exe;*.bin)\0*.exe;*.bin\0所有文件 (*.*)\0*.*\0\0",
+                                    tr!("选择本地 OCR 组件", "Choose the local OCR component"),
+                                    tr!("OCR 组件 (*.exe;*.bin)\0*.exe;*.bin\0所有文件 (*.*)\0*.*\0\0", "OCR components (*.exe;*.bin)\0*.exe;*.bin\0All files (*.*)\0*.*\0\0"),
                                 ),
                                 _ => (
-                                    "选择 PP-OCR 推理子进程",
-                                    "可执行文件 (*.exe)\0*.exe\0所有文件 (*.*)\0*.*\0\0",
+                                    tr!("选择 PP-OCR 推理子进程", "Choose the PP-OCR worker program"),
+                                    tr!("可执行文件 (*.exe)\0*.exe\0所有文件 (*.*)\0*.*\0\0", "Programs (*.exe)\0*.exe\0All files (*.*)\0*.*\0\0"),
                                 ),
                             };
                             modal_action = Some(ModalDialogAction::BrowseFile {
@@ -2283,7 +2390,7 @@ unsafe extern "system" fn settings_wnd_proc(
                             let slot = path_field_mut(&mut st.config, field);
                             if !slot.is_empty() {
                                 slot.clear();
-                                persist_config(st, "路径已清除", false);
+                                persist_config(st, tr!("路径已清除", "Path cleared"), false);
                             }
                         }
                         Some((ControlId::ExportConfig, _)) => {
@@ -2321,7 +2428,7 @@ unsafe extern "system" fn settings_wnd_proc(
                                 set_notice(
                                     st,
                                     NoticeKind::Success,
-                                    "请按下新的全局快捷键（Esc 取消）",
+                                    tr!("请按下新的全局快捷键（Esc 取消）", "Press the new global shortcut (Esc to cancel)"),
                                     false,
                                 );
                             }
@@ -2338,7 +2445,7 @@ unsafe extern "system" fn settings_wnd_proc(
                                 set_notice(
                                     st,
                                     NoticeKind::Success,
-                                    "请按下要添加的全局截图快捷键（Esc 取消）",
+                                    tr!("请按下要添加的全局截图快捷键（Esc 取消）", "Press the capture shortcut to add (Esc to cancel)"),
                                     false,
                                 );
                             }
@@ -2348,7 +2455,7 @@ unsafe extern "system" fn settings_wnd_proc(
                             st.recording_hotkey = None;
                             if idx < st.config.hotkey_capture_extra.len() {
                                 st.config.hotkey_capture_extra.remove(idx);
-                                persist_config(st, "已移除附加截图快捷键", false);
+                                persist_config(st, tr!("已移除附加截图快捷键", "Extra capture shortcut removed"), false);
                             }
                         }
                         Some((ControlId::ResetHotkey(target), _)) => {
@@ -2358,37 +2465,37 @@ unsafe extern "system" fn settings_wnd_proc(
                                 HotkeyTarget::Capture => {
                                     if !st.config.hotkey_capture.is_empty() {
                                         st.config.hotkey_capture.clear();
-                                        persist_config(st, "已恢复默认快捷键", false);
+                                        persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::QuickCopy => {
                                     if !st.config.hotkey_quick_copy.is_empty() {
                                         st.config.hotkey_quick_copy.clear();
-                                        persist_config(st, "已恢复默认快捷键", false);
+                                        persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::Pin => {
                                     if !st.config.hotkey_pin.is_empty() {
                                         st.config.hotkey_pin.clear();
-                                        persist_config(st, "已恢复默认快捷键", false);
+                                        persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::TogglePins => {
                                     if !st.config.hotkey_toggle_pins.is_empty() {
                                         st.config.hotkey_toggle_pins.clear();
-                                        persist_config(st, "已恢复默认快捷键", false);
+                                        persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::ScreenDraw => {
                                     if !st.config.hotkey_screen_draw.is_empty() {
                                         st.config.hotkey_screen_draw.clear();
-                                        persist_config(st, "已恢复默认快捷键", false);
+                                        persist_config(st, tr!("已恢复默认快捷键", "Default shortcut restored"), false);
                                     }
                                 }
                                 HotkeyTarget::CaptureExtra(idx) => {
                                     if idx < st.config.hotkey_capture_extra.len() {
                                         st.config.hotkey_capture_extra.remove(idx);
-                                        persist_config(st, "已移除附加截图快捷键", false);
+                                        persist_config(st, tr!("已移除附加截图快捷键", "Extra capture shortcut removed"), false);
                                     }
                                 }
                                 HotkeyTarget::NewCaptureExtra => {}
@@ -2445,9 +2552,9 @@ unsafe extern "system" fn settings_wnd_proc(
                                 found_any = true;
                             }
                             if found_any {
-                                persist_config(st, "已自动填充检测路径", false);
+                                persist_config(st, tr!("已自动填充检测路径", "Detected paths filled in"), false);
                             } else {
-                                set_notice(st, NoticeKind::Warning, "未检测到本地组件", true);
+                                set_notice(st, NoticeKind::Warning, tr!("未检测到本地组件", "No local components found"), true);
                             }
                         }
                         Some((ControlId::TestAiOcr, _)) => {
@@ -2477,9 +2584,10 @@ unsafe extern "system" fn settings_wnd_proc(
                             if st.confirm_reset {
                                 clear_reset_confirm(st);
                                 st.config = AppConfig::default();
+                                st.config.apply_language();
                                 st.ai_test_status = None;
                                 sync_settings_material(st);
-                                persist_config(st, "已恢复全部默认设置", true);
+                                persist_config(st, tr!("已恢复全部默认设置", "All settings restored to defaults"), true);
                             } else {
                                 st.confirm_reset = true;
                                 let _ = SetTimer(
@@ -2491,7 +2599,7 @@ unsafe extern "system" fn settings_wnd_proc(
                                 set_notice(
                                     st,
                                     NoticeKind::Warning,
-                                    "请再次点击左下角按钮确认恢复默认",
+                                    tr!("请再次点击左下角按钮确认恢复默认", "Click the button again to restore the defaults"),
                                     true,
                                 );
                             }
@@ -2658,7 +2766,7 @@ fn handle_settings_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool, shift: bool) 
                         set_notice(
                             st,
                             NoticeKind::Warning,
-                            format!("{formatted} 已被其他全局快捷键使用，请换一个组合"),
+                            trf!("{formatted} 已被其他全局快捷键使用，请换一个组合", "{formatted} is already used by another global shortcut. Try a different one."),
                             true,
                         );
                     } else {
@@ -2681,13 +2789,13 @@ fn handle_settings_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool, shift: bool) 
                             HotkeyTarget::ScreenDraw => st.config.hotkey_screen_draw = formatted,
                         }
                         st.recording_hotkey = None;
-                        persist_config(st, "全局快捷键已生效", false);
+                        persist_config(st, tr!("全局快捷键已生效", "Global shortcut is active"), false);
                     }
                 } else if !matches!(vk as u32, 0x10 | 0x11 | 0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) {
                     set_notice(
                         st,
                         NoticeKind::Warning,
-                        "字母/数字键需搭配 Ctrl / Alt / Shift 组合使用（单键支持 ~ / F1~F24 / PrintScreen / 小键盘）",
+                        tr!("字母/数字键需搭配 Ctrl / Alt / Shift 组合使用（单键支持 ~ / F1~F24 / PrintScreen / 小键盘）", "Letters and digits need Ctrl, Alt or Shift (~, F1–F24, PrintScreen and numpad keys work alone)"),
                         false,
                     );
                 }
@@ -2727,9 +2835,14 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                             st.update_checking = false;
                             st.update_available = None;
                             st.update_status = Some(match res {
-                                UpdateCheckResult::UpToDate { current } => {
-                                    (true, format!("✓ 当前已是最新版本 (v{current})"), None)
-                                }
+                                UpdateCheckResult::UpToDate { current } => (
+                                    true,
+                                    trf!(
+                                        "✓ 当前已是最新版本 (v{current})",
+                                        "✓ You have the latest version (v{current})"
+                                    ),
+                                    None,
+                                ),
                                 UpdateCheckResult::UpdateAvailable {
                                     current,
                                     latest,
@@ -2738,13 +2851,19 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                                     st.update_available = Some(latest.clone());
                                     (
                                         true,
-                                        format!("发现新版本 {latest}（当前 v{current}）"),
+                                        trf!(
+                                            "发现新版本 {latest}（当前 v{current}）",
+                                            "{latest} is available (you have v{current})"
+                                        ),
                                         Some(url),
                                     )
                                 }
                                 UpdateCheckResult::NoReleasePublished { current } => (
                                     true,
-                                    format!("暂未发布线上 Release（当前 v{current}）"),
+                                    trf!(
+                                        "暂未发布线上 Release（当前 v{current}）",
+                                        "No release has been published yet (you have v{current})"
+                                    ),
                                     None,
                                 ),
                                 UpdateCheckResult::Failed(err) => (false, format!("✗ {err}"), None),
@@ -2755,8 +2874,11 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                             st.update_checking = false;
                             st.update_installing = true;
                             st.download_progress = None;
-                            st.update_status =
-                                Some((true, format!("正在更新至 {latest}"), Some(url)));
+                            st.update_status = Some((
+                                true,
+                                trf!("正在更新至 {latest}", "Updating to {latest}"),
+                                Some(url),
+                            ));
                             st.update_available = Some(latest);
                         }
                         UpdateEvent::Progress(p) => st.download_progress = Some(p),
@@ -2765,7 +2887,11 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
                             finished = true;
                         }
                         UpdateEvent::Installed(Err(err)) => {
-                            st.update_status = Some((false, format!("更新失败：{err}"), None));
+                            st.update_status = Some((
+                                false,
+                                trf!("更新失败：{err}", "Update failed: {err}"),
+                                None,
+                            ));
                             finished = true;
                         }
                     }
@@ -2795,11 +2921,17 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
 fn material_toast(dark: bool) -> &'static str {
     let active_dark = crate::material_host::active_config().is_dark();
     if dark == active_dark {
-        "外观已实时更新"
+        tr!("外观已实时更新", "Appearance updated")
     } else if dark {
-        "已保存，切换到深色主题时生效"
+        tr!(
+            "已保存，切换到深色主题时生效",
+            "Saved. Applies when you switch to the dark theme."
+        )
     } else {
-        "已保存，切换到浅色主题时生效"
+        tr!(
+            "已保存，切换到浅色主题时生效",
+            "Saved. Applies when you switch to the light theme."
+        )
     }
 }
 
@@ -2819,11 +2951,18 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
                 persist_config(st, material_toast(dark), false);
             }
         }
+        DropdownId::Language => {
+            if let Some((k, _)) = LANGUAGE_OPTIONS.get(idx) {
+                st.config.language = k.to_string();
+                st.config.apply_language();
+                persist_config(st, tr!("界面语言已切换", "Display language changed"), false);
+            }
+        }
         DropdownId::ThemeMode => {
             if let Some(&(k, _)) = THEME_MODE_OPTIONS.get(idx) {
                 st.config.theme_mode = k.to_string();
                 sync_settings_material(st);
-                persist_config(st, "深浅外观已实时更新", false);
+                persist_config(st, tr!("深浅外观已实时更新", "Theme updated"), false);
             }
         }
         DropdownId::MaterialBlur(dark) => {
@@ -2955,104 +3094,144 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
         DropdownId::FloatingDockLayout => {
             if let Some(&(k, _)) = FLOATING_DOCK_LAYOUT_OPTIONS.get(idx) {
                 st.config.floating_dock_layout = k.to_string();
-                persist_config(st, "悬浮画笔展开方向已更新", false);
+                persist_config(
+                    st,
+                    tr!("悬浮画笔展开方向已更新", "Floating pen layout updated"),
+                    false,
+                );
             }
         }
         DropdownId::HistoryLimit => {
             if let Some(&(v, _)) = HISTORY_LIMIT_OPTIONS.get(idx) {
                 st.config.history_limit = v;
-                persist_config(st, "设置已自动保存", false);
+                persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
             }
         }
         DropdownId::SnapMode => {
             if let Some(&(v, _)) = SNAP_MODE_OPTIONS.get(idx) {
                 st.config.default_window_snap = v;
-                persist_config(st, "设置已自动保存", false);
+                persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
             }
         }
         DropdownId::PinCardStyle => {
             if let Some(&(k, _)) = PIN_CARD_STYLE_OPTIONS.get(idx) {
                 st.config.pin_card_style = k.to_string();
-                persist_config(st, "贴图光晕外观已实时更新", false);
+                persist_config(
+                    st,
+                    tr!("贴图光晕外观已实时更新", "Pin border updated"),
+                    false,
+                );
             }
         }
         DropdownId::PinGlowColor => {
             if let Some(&(k, _)) = PIN_GLOW_COLOR_OPTIONS.get(idx) {
                 st.config.pin_glow_color = k.to_string();
-                persist_config(st, "贴图光晕颜色已实时更新", false);
+                persist_config(
+                    st,
+                    tr!("贴图光晕颜色已实时更新", "Pin glow color updated"),
+                    false,
+                );
             }
         }
         DropdownId::PinGlowThickness => {
             if let Some(&(v, _)) = PIN_GLOW_THICKNESS_OPTIONS.get(idx) {
                 st.config.pin_glow_thickness = v;
-                persist_config(st, "贴图光晕粗细已实时更新", false);
+                persist_config(
+                    st,
+                    tr!("贴图光晕粗细已实时更新", "Pin glow width updated"),
+                    false,
+                );
             }
         }
         DropdownId::PinGlowBrightness => {
             if let Some(&(v, _)) = PIN_GLOW_BRIGHTNESS_OPTIONS.get(idx) {
                 st.config.pin_glow_brightness = v;
-                persist_config(st, "贴图光晕亮度已实时更新", false);
+                persist_config(
+                    st,
+                    tr!("贴图光晕亮度已实时更新", "Pin glow brightness updated"),
+                    false,
+                );
             }
         }
         DropdownId::PinGlowDisplay => {
             if let Some(&(k, _)) = PIN_GLOW_DISPLAY_OPTIONS.get(idx) {
                 st.config.pin_glow_display = k.to_string();
-                persist_config(st, "贴图光晕显示方式已实时更新", false);
+                persist_config(
+                    st,
+                    tr!("贴图光晕显示方式已实时更新", "Pin glow display updated"),
+                    false,
+                );
             }
         }
         DropdownId::PinDoubleClick => {
             if let Some(&(k, _)) = PIN_DBLCLK_OPTIONS.get(idx) {
                 st.config.pin_double_click = k.to_string();
-                persist_config(st, "贴图双击操作已保存", false);
+                persist_config(
+                    st,
+                    tr!("贴图双击操作已保存", "Pin double-click action saved"),
+                    false,
+                );
             }
         }
         DropdownId::SaveNameFormat => {
             if let Some(&(k, _)) = SAVE_NAME_FORMAT_OPTIONS.get(idx) {
                 st.config.save_name_format = k.to_string();
-                persist_config(st, "文件命名格式已保存", false);
+                persist_config(
+                    st,
+                    tr!("文件命名格式已保存", "File name format saved"),
+                    false,
+                );
             }
         }
         DropdownId::AnnoThickness => {
             if let Some(&(v, _)) = ANNO_THICKNESS_OPTIONS.get(idx) {
                 st.config.annotation.thickness = v;
-                persist_config(st, "默认线宽已保存", false);
+                persist_config(st, tr!("默认线宽已保存", "Default line width saved"), false);
             }
         }
         DropdownId::AnnoTextSize => {
             if let Some(&(v, _)) = ANNO_TEXT_SIZE_OPTIONS.get(idx) {
                 st.config.annotation.text_size = v;
-                persist_config(st, "默认字号已保存", false);
+                persist_config(st, tr!("默认字号已保存", "Default text size saved"), false);
             }
         }
         DropdownId::AnnoCornerRadius => {
             if let Some(&(v, _)) = ANNO_CORNER_RADIUS_OPTIONS.get(idx) {
                 st.config.annotation.shape_corner_radius = v;
-                persist_config(st, "默认圆角已保存", false);
+                persist_config(
+                    st,
+                    tr!("默认圆角已保存", "Default corner radius saved"),
+                    false,
+                );
             }
         }
         DropdownId::WatermarkAngle => {
             if let Some(&(v, _)) = WATERMARK_ANGLE_OPTIONS.get(idx) {
                 st.config.annotation.watermark_angle = v;
-                persist_config(st, "水印角度已保存", false);
+                persist_config(st, tr!("水印角度已保存", "Watermark angle saved"), false);
             }
         }
         DropdownId::WatermarkOpacity => {
             if let Some(&(v, _)) = WATERMARK_OPACITY_OPTIONS.get(idx) {
                 st.config.annotation.watermark_opacity = v;
-                persist_config(st, "水印不透明度已保存", false);
+                persist_config(
+                    st,
+                    tr!("水印不透明度已保存", "Watermark opacity saved"),
+                    false,
+                );
             }
         }
         DropdownId::OcrEngine => {
             if let Some(&(k, _)) = OCR_OPTIONS.get(idx) {
                 st.config.ocr_engine = k.to_string();
-                persist_config(st, "OCR 引擎已保存", false);
+                persist_config(st, tr!("OCR 引擎已保存", "OCR engine saved"), false);
             }
         }
         DropdownId::AiProtocol => {
             if let Some(&(k, _)) = AI_PROTOCOL_OPTIONS.get(idx) {
                 st.config.ai_ocr_protocol = k.to_string();
                 st.ai_test_status = None;
-                persist_config(st, "接口协议已保存", false);
+                persist_config(st, tr!("接口协议已保存", "API protocol saved"), false);
             }
         }
     }
@@ -3073,7 +3252,7 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     *path_field_mut(&mut st.config, field) = path_str;
-                    persist_config(st, "目录路径已更新", false);
+                    persist_config(st, tr!("目录路径已更新", "Folder updated"), false);
                     unsafe {
                         let _ = InvalidateRect(hwnd, None, false);
                     }
@@ -3093,7 +3272,7 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     *path_field_mut(&mut st.config, field) = path_str;
-                    persist_config(st, "文件路径已更新", false);
+                    persist_config(st, tr!("文件路径已更新", "File path updated"), false);
                     unsafe {
                         let _ = InvalidateRect(hwnd, None, false);
                     }
@@ -3103,7 +3282,10 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
         ModalDialogAction::BrowseDataDir { initial } => {
             let Some(chosen) = pick_folder_dialog(
                 hwnd,
-                "选择程序配置与数据目录（存放配置、截图历史与日志）",
+                tr!(
+                    "选择程序配置与数据目录（存放配置、截图历史与日志）",
+                    "Choose the config and data folder (config, screenshot history and logs)"
+                ),
                 initial.as_deref(),
             ) else {
                 return;
@@ -3116,8 +3298,11 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
         ModalDialogAction::ExportConfig { toml } => {
             let Some(dest) = save_file_dialog(
                 hwnd,
-                "导出配置文件",
-                "TOML 配置文件 (*.toml)\0*.toml\0所有文件 (*.*)\0*.*\0\0",
+                tr!("导出配置文件", "Export config file"),
+                tr!(
+                    "TOML 配置文件 (*.toml)\0*.toml\0所有文件 (*.*)\0*.*\0\0",
+                    "TOML config files (*.toml)\0*.toml\0All files (*.*)\0*.*\0\0"
+                ),
                 "toml",
                 "Din_config.toml",
                 Some(&AppConfig::app_data_dir()),
@@ -3128,9 +3313,19 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     match write_res {
-                        Ok(()) => set_notice(st, NoticeKind::Success, "配置文件已导出", true),
+                        Ok(()) => set_notice(
+                            st,
+                            NoticeKind::Success,
+                            tr!("配置文件已导出", "Config exported"),
+                            true,
+                        ),
                         Err(err) => {
-                            set_notice(st, NoticeKind::Warning, format!("导出失败：{err}"), true);
+                            set_notice(
+                                st,
+                                NoticeKind::Warning,
+                                trf!("导出失败：{err}", "Export failed: {err}"),
+                                true,
+                            );
                         }
                     }
                     unsafe {
@@ -3142,8 +3337,14 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
         ModalDialogAction::ImportConfig => {
             let Some(src) = pick_file_dialog(
                 hwnd,
-                "选择要导入的 Din 配置文件",
-                "TOML 配置文件 (*.toml)\0*.toml\0所有文件 (*.*)\0*.*\0\0",
+                tr!(
+                    "选择要导入的 Din 配置文件",
+                    "Choose a Din config file to import"
+                ),
+                tr!(
+                    "TOML 配置文件 (*.toml)\0*.toml\0所有文件 (*.*)\0*.*\0\0",
+                    "TOML config files (*.toml)\0*.toml\0All files (*.*)\0*.*\0\0"
+                ),
                 Some(&AppConfig::app_data_dir()),
             ) else {
                 return;
@@ -3153,13 +3354,26 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     match read_res {
                         Ok(content) => {
-                            st.config = AppConfig::from_toml_str(&content);
+                            st.config = AppConfig::from_toml_str_with_language(
+                                &content,
+                                &st.config.language,
+                            );
+                            st.config.apply_language();
                             st.ai_test_status = None;
                             sync_settings_material(st);
-                            persist_config(st, "配置文件已导入并生效", true);
+                            persist_config(
+                                st,
+                                tr!("配置文件已导入并生效", "Config imported and applied"),
+                                true,
+                            );
                         }
                         Err(err) => {
-                            set_notice(st, NoticeKind::Warning, format!("读取失败：{err}"), true);
+                            set_notice(
+                                st,
+                                NoticeKind::Warning,
+                                trf!("读取失败：{err}", "Couldn't read the file: {err}"),
+                                true,
+                            );
                         }
                     }
                     unsafe {
@@ -3173,8 +3387,11 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
             let initial_dir = crate::logging::default_export_log_dir();
             let Some(dest) = save_file_dialog(
                 hwnd,
-                "导出诊断日志",
-                "日志文件 (*.log)\0*.log\0文本文件 (*.txt)\0*.txt\0所有文件 (*.*)\0*.*\0\0",
+                tr!("导出诊断日志", "Export diagnostic log"),
+                tr!(
+                    "日志文件 (*.log)\0*.log\0文本文件 (*.txt)\0*.txt\0所有文件 (*.*)\0*.*\0\0",
+                    "Log files (*.log)\0*.log\0Text files (*.txt)\0*.txt\0All files (*.*)\0*.*\0\0"
+                ),
                 "log",
                 &default_name,
                 Some(&initial_dir),
@@ -3186,12 +3403,17 @@ fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
             SETTINGS_WIN.with(|slot| {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     match write_res {
-                        Ok(()) => set_notice(st, NoticeKind::Success, "诊断日志已导出", true),
+                        Ok(()) => set_notice(
+                            st,
+                            NoticeKind::Success,
+                            tr!("诊断日志已导出", "Diagnostic log exported"),
+                            true,
+                        ),
                         Err(err) => {
                             set_notice(
                                 st,
                                 NoticeKind::Warning,
-                                format!("导出日志失败：{err}"),
+                                trf!("导出日志失败：{err}", "Couldn't export the log: {err}"),
                                 true,
                             );
                         }
@@ -3266,7 +3488,12 @@ fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
         if let Some(st) = slot.borrow_mut().as_mut() {
             match result {
                 Ok(DataDirSwitchOutcome::Unchanged) => {
-                    set_notice(st, NoticeKind::Success, "当前已使用该配置目录", true);
+                    set_notice(
+                        st,
+                        NoticeKind::Success,
+                        tr!("当前已使用该配置目录", "Already using this folder"),
+                        true,
+                    );
                 }
                 Ok(DataDirSwitchOutcome::Migrated(loaded)) => {
                     st.config = loaded;
@@ -3279,13 +3506,17 @@ fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
                         set_notice(
                             st,
                             NoticeKind::Success,
-                            "已迁移配置、截图历史与日志到新目录",
+                            tr!(
+                                "已迁移配置、截图历史与日志到新目录",
+                                "Config, history and logs moved to the new folder"
+                            ),
                             true,
                         );
                     }
                 }
                 Ok(DataDirSwitchOutcome::SwitchedExisting(loaded)) => {
                     st.config = loaded;
+                    st.config.apply_language();
                     sync_settings_material(st);
                     let (active, warn_msg) = (st.on_saved)(st.config.clone());
                     st.active_hotkeys = active;
@@ -3295,7 +3526,10 @@ fn switch_data_dir(hwnd: HWND, target: Option<&std::path::Path>) {
                         set_notice(
                             st,
                             NoticeKind::Success,
-                            "已切换至目标目录中的已有配置",
+                            tr!(
+                                "已切换至目标目录中的已有配置",
+                                "Switched to the config already in that folder"
+                            ),
                             true,
                         );
                     }
@@ -3338,7 +3572,7 @@ fn apply_edit_text(st: &mut SettingsState, inp: InputId) {
         ) {
             st.ai_test_status = None;
         }
-        persist_config(st, "设置已自动保存", false);
+        persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
     }
 }
 
@@ -3418,6 +3652,21 @@ pub fn debug_open_dropdown(nth: usize) {
     }
 }
 
+/// 界面快照脚本用：在搜索框里填入文字。
+pub fn debug_search(query: &str) {
+    let hwnd = SETTINGS_WIN.with(|s| {
+        let mut guard = s.try_borrow_mut().ok()?;
+        let st = guard.as_mut()?;
+        st.search_query = query.into();
+        Some(st.hwnd)
+    });
+    if let Some(hwnd) = hwnd {
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
+}
+
 /// 界面快照脚本用：在「关于」页展示更新进行中的按钮；`percent` 为 `None` 时展示检查中。
 pub fn debug_show_update(percent: Option<u64>) {
     SETTINGS_WIN.with(|s| {
@@ -3425,7 +3674,13 @@ pub fn debug_show_update(percent: Option<u64>) {
             if let Some(st) = guard.as_mut() {
                 st.update_checking = percent.is_none();
                 st.update_installing = percent.is_some();
-                st.update_status = percent.map(|_| (true, "正在更新至 v9.9.9".into(), None));
+                st.update_status = percent.map(|_| {
+                    (
+                        true,
+                        tr!("正在更新至 v9.9.9", "Updating to v9.9.9").into(),
+                        None,
+                    )
+                });
                 st.download_progress = percent.map(|received| DownloadProgress {
                     received,
                     total: Some(100),
@@ -3491,7 +3746,7 @@ mod tests {
         for dark in [false, true] {
             let set = cfg.material_set(dark);
             assert!(!set.style_new, "默认保持经典样式");
-            let has = |opts: &[(u32, &str)], v| opts.iter().any(|(o, _)| *o == v);
+            let has = |opts: &[(u32, Tr)], v| opts.iter().any(|(o, _)| *o == v);
             assert!(has(&MATERIAL_STYLE_THICKNESS_OPTIONS, set.style_thickness));
             assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_accent));
             assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_fill));

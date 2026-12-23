@@ -1,5 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+/// 当前界面语言的宽字符串字面量，供 `AppendMenuW`、窗口标题等 Win32 接口直接使用。
+macro_rules! trw {
+    ($zh:literal, $en:literal $(,)?) => {
+        if din_core::is_english() {
+            windows::core::w!($en)
+        } else {
+            windows::core::w!($zh)
+        }
+    };
+}
+
 mod admin_autostart;
 mod canvas;
 mod color_picker;
@@ -40,7 +51,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use din_capture::capture_desktop;
-use din_core::{virtual_bounds, CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_core::{tr, trf, virtual_bounds, CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{
     enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, has_elevated_handoff_arg,
     is_capture_hotkey_id, is_elevated, relaunch_as_admin, save_png_with_dialog,
@@ -73,6 +84,7 @@ const TIMER_MATERIAL_PREWARM: usize = 0x4103;
 const MATERIAL_PREWARM_DELAY_MS: u32 = 1_200;
 const WM_BG_UPDATE_DONE: u32 = WM_USER + 140;
 const WM_OPEN_UPDATE_SETTINGS: u32 = WM_USER + 141;
+const WM_LANGUAGE_CHANGED: u32 = WM_USER + 144;
 
 use crate::config::AppConfig;
 use crate::history::HistoryStore;
@@ -127,7 +139,7 @@ fn format_capture_hotkey_summary(
         labels.push(reg.label());
     }
     match labels.as_slice() {
-        [] => "未绑定".to_string(),
+        [] => tr!("未绑定", "Not set").to_string(),
         [only] => (*only).to_string(),
         [first, second] => format!("{first} / {second}"),
         [first, rest @ ..] => format!("{first} (+{})", rest.len()),
@@ -141,7 +153,7 @@ impl AppController {
                 .capture_hotkey
                 .as_ref()
                 .map(|h| h.label().to_string())
-                .unwrap_or_else(|| "未绑定".into()),
+                .unwrap_or_else(|| tr!("未绑定", "Not set").into()),
             capture_extra: self
                 .capture_extra_hotkeys
                 .iter()
@@ -185,7 +197,7 @@ impl AppController {
             None => format!("Din ({cap})"),
         };
         match self.visible_available_update() {
-            Some(latest) => format!("{base} · 有新版本 {latest}"),
+            Some(latest) => trf!("{base} · 有新版本 {latest}", "{base} · {latest} available"),
             None => base,
         }
     }
@@ -249,10 +261,19 @@ impl AppController {
         let tooltip = self.build_tray_tooltip();
         self.tray.update_tooltip(&tooltip);
 
-        any_conflict.then(|| "部分快捷键被占用，请在设置中更换".to_string())
+        any_conflict.then(|| {
+            tr!(
+                "部分快捷键被占用，请在设置中更换",
+                "Some shortcuts are already in use. Change them in Settings."
+            )
+            .to_string()
+        })
     }
 
-    fn apply_config(&mut self, next: AppConfig) -> (ActiveHotkeys, Option<String>) {
+    fn apply_config(&mut self, mut next: AppConfig) -> (ActiveHotkeys, Option<String>) {
+        // 先换语言，后面生成的快捷键文字、托盘提示才是新语言。
+        next.apply_language();
+        let language_changed = self.config.language != next.language;
         let hotkeys_changed = self.config.hotkey_capture != next.hotkey_capture
             || self.config.hotkey_capture_extra != next.hotkey_capture_extra
             || self.config.hotkey_quick_copy != next.hotkey_quick_copy
@@ -292,6 +313,12 @@ impl AppController {
             ));
             refresh_all_materials();
         }
+        if language_changed {
+            // 设置窗口此刻还借着自己的状态，等这轮消息处理完再统一重绘所有窗口。
+            unsafe {
+                let _ = PostMessageW(self.hwnd, WM_LANGUAGE_CHANGED, WPARAM(0), LPARAM(0));
+            }
+        }
         if dock_layout_changed {
             screen_draw::set_dock_orientation_str(&self.config.floating_dock_layout);
         }
@@ -307,7 +334,7 @@ impl AppController {
         let warning = if hotkeys_changed {
             self.rebind_hotkeys()
         } else {
-            if auto_check_changed {
+            if auto_check_changed || language_changed {
                 self.refresh_tray_tooltip();
             }
             None
@@ -552,8 +579,9 @@ impl AppController {
                 match write_image_to_clipboard(&cropped) {
                     Ok(()) => {
                         if quick_copy {
-                            toast::show_pill_toast(format!(
+                            toast::show_pill_toast(trf!(
                                 "已复制到剪贴板 · {} × {}",
+                                "Copied to clipboard · {} × {}",
                                 cropped.width(),
                                 cropped.height()
                             ));
@@ -568,7 +596,9 @@ impl AppController {
                     Err(err) => {
                         error!("clipboard write failed: {err}");
                         if quick_copy {
-                            toast::show_pill_toast("写入剪贴板失败".into());
+                            toast::show_pill_toast(
+                                tr!("写入剪贴板失败", "Couldn't write to the clipboard").into(),
+                            );
                         }
                     }
                 }
@@ -648,6 +678,9 @@ fn main() {
     logging::init_logging();
     enable_per_monitor_v2();
 
+    let mut startup_config = AppConfig::load();
+    startup_config.apply_language();
+
     // 提权辅助模式（创建/删除管理员开机自启动任务）：做完即退出，
     // 不抢单实例锁、不进托盘，避免和正在运行的 Din 互相干扰。
     if let Some(code) = admin_autostart::run_helper_if_requested() {
@@ -675,7 +708,6 @@ fn main() {
 
     // 「启动时以管理员身份运行」：未提权时请求一次 UAC 并交接给管理员新进程；
     // 用户取消或请求失败则继续以普通权限运行，不循环弹窗。
-    let startup_config = AppConfig::load();
     if !ui_snapshot::enabled()
         && should_request_admin_on_startup(startup_config.run_as_admin, is_elevated(), handoff)
     {
@@ -767,7 +799,8 @@ fn run_app() -> Result<(), PlatformError> {
     // 控制窗口一直在，拿它当剪贴板所有者，剪贴板管理器才认得出内容来自 Din。
     din_platform::set_clipboard_owner(hwnd);
 
-    let config = AppConfig::load();
+    let mut config = AppConfig::load();
+    config.apply_language();
     refresh_shell_icon_cache_once();
     material_host::set_active_config(material_host::MaterialConfig::from_app_config(&config));
     pin::apply_pin_preferences(
@@ -841,11 +874,13 @@ fn run_app() -> Result<(), PlatformError> {
     if ui_snapshot::enabled() {
         snapshot_script::start(hwnd);
     }
-    if !unsafe { &*controller_ptr }
-        .borrow()
-        .tray
-        .show_notification("Din 已启动", "Din 正在系统托盘运行。")
-    {
+    if !unsafe { &*controller_ptr }.borrow().tray.show_notification(
+        tr!("Din 已启动", "Din is running"),
+        tr!(
+            "Din 正在系统托盘运行。",
+            "Din is running in the system tray."
+        ),
+    ) {
         warn!("failed to send Din startup notification");
     }
     screen_draw::set_dock_orientation_str(&floating_dock_layout);
@@ -871,6 +906,14 @@ fn run_app() -> Result<(), PlatformError> {
     }
 
     Ok(())
+}
+
+/// 切换界面语言后，已打开的窗口立即换成新语言，不用重启。
+fn refresh_all_languages() {
+    settings_ui::refresh_language_if_open();
+    history_ui::refresh_language_if_open();
+    translate_ui::refresh_language_if_open();
+    refresh_all_materials();
 }
 
 /// 材质或深浅主题变化后，让所有已打开的窗口重新挂载材质并重绘。
@@ -935,6 +978,10 @@ unsafe extern "system" fn controller_wnd_proc(
                 refresh_all_materials();
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_LANGUAGE_CHANGED => {
+            refresh_all_languages();
+            LRESULT(0)
         }
         pin::WM_PIN_ANNOTATE => {
             if lparam.0 != 0 {
@@ -1029,8 +1076,8 @@ unsafe extern "system" fn controller_wnd_proc(
                     settings_ui::refresh_update_badge();
                     info!(latest = %latest, "background update available");
                     toast::show_action_toast(
-                        format!("Din 有新版本 {latest}"),
-                        "点击前往设置，右键托盘可关闭提醒".into(),
+                        trf!("Din 有新版本 {latest}", "Din {latest} is available"),
+                        tr!("点击前往设置，右键托盘可关闭提醒", "Click to open Settings. Right-click the tray icon to turn off reminders.").into(),
                         hwnd,
                         WM_OPEN_UPDATE_SETTINGS,
                     );
@@ -1200,12 +1247,19 @@ unsafe extern "system" fn controller_wnd_proc(
                             }
                             Ok(false) => {
                                 info!("administrator restart cancelled by user");
-                                toast::show_pill_toast("已取消管理员授权".to_string());
+                                toast::show_pill_toast(
+                                    tr!("已取消管理员授权", "Administrator approval was cancelled")
+                                        .to_string(),
+                                );
                             }
                             Err(err) => {
                                 error!("failed to restart as administrator: {err}");
                                 toast::show_toast(
-                                    "无法以管理员身份重启".to_string(),
+                                    tr!(
+                                        "无法以管理员身份重启",
+                                        "Couldn't restart as administrator"
+                                    )
+                                    .to_string(),
                                     format!("{err}"),
                                     None,
                                 );

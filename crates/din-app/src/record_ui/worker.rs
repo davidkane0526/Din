@@ -15,7 +15,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use din_capture::RecordingCapturer;
-use din_core::{CapturedFrame, PhysicalRect};
+use din_core::{tr, trf, CapturedFrame, PhysicalRect};
 use din_platform::local_datetime_stamp;
 use din_recorder::{AudioSource, GifRecorder, Mp4Recorder, RecordConfig, RecordFormat};
 use tracing::{error, info, warn};
@@ -369,7 +369,7 @@ fn run_worker_loop(
             post_notice(
                 params.controller_hwnd,
                 RecordFinishNotice {
-                    title: "录屏初始化失败".into(),
+                    title: tr!("录屏初始化失败", "Couldn't start recording").into(),
                     subtitle: format!("{err}"),
                     saved_path: None,
                     ..Default::default()
@@ -549,7 +549,11 @@ fn finalize_encoder(
             match recorder.finish() {
                 Ok(()) => {
                     warn!(?path, frames, has_audio, "saved MP4 recording");
-                    let audio_hint = if has_audio { "（含音频）" } else { "" };
+                    let audio_hint = if has_audio {
+                        tr!("（含音频）", " (with audio)")
+                    } else {
+                        ""
+                    };
                     let file_name = path
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
@@ -558,8 +562,14 @@ fn finalize_encoder(
                     post_notice(
                         controller_hwnd,
                         RecordFinishNotice {
-                            title: format!("MP4 录屏已保存{audio_hint}"),
-                            subtitle: format!("共 {frames} 帧 · 点击查看 {file_name}"),
+                            title: trf!(
+                                "MP4 录屏已保存{audio_hint}",
+                                "MP4 recording saved{audio_hint}"
+                            ),
+                            subtitle: trf!(
+                                "共 {frames} 帧 · 点击查看 {file_name}",
+                                "{frames} frames · Click to view {file_name}"
+                            ),
                             saved_path: Some(path),
                             duration_ms,
                             bytes,
@@ -574,7 +584,8 @@ fn finalize_encoder(
                     post_notice(
                         controller_hwnd,
                         RecordFinishNotice {
-                            title: "MP4 录屏保存失败".into(),
+                            title: tr!("MP4 录屏保存失败", "Couldn't save the MP4 recording")
+                                .into(),
                             subtitle: format!("{err}"),
                             saved_path: None,
                             ..Default::default()
@@ -594,8 +605,11 @@ fn finalize_encoder(
                 post_notice(
                     controller_hwnd,
                     RecordFinishNotice {
-                        title: "GIF 录屏已保存".into(),
-                        subtitle: format!("共 {frames} 帧 · 点击查看 {file_name}"),
+                        title: tr!("GIF 录屏已保存", "GIF recording saved").into(),
+                        subtitle: trf!(
+                            "共 {frames} 帧 · 点击查看 {file_name}",
+                            "{frames} frames · Click to view {file_name}"
+                        ),
                         saved_path: Some(path),
                         duration_ms,
                         bytes,
@@ -610,7 +624,7 @@ fn finalize_encoder(
                 post_notice(
                     controller_hwnd,
                     RecordFinishNotice {
-                        title: "GIF 录屏保存失败".into(),
+                        title: tr!("GIF 录屏保存失败", "Couldn't save the GIF recording").into(),
                         subtitle: format!("{err}"),
                         saved_path: None,
                         ..Default::default()

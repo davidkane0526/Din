@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use din_core::{CapturedFrame, PhysicalRect};
+use din_core::{tr, trf, CapturedFrame, PhysicalRect};
 
 use crate::mmmojo_ocr::{
     find_v4_host_exe, platform_mojo_dll_name, recognize_image_native, resolve_native_launch,
@@ -446,7 +446,7 @@ impl OcrEngine for LocalOcrEngine {
     }
 
     fn name(&self) -> &'static str {
-        "本地 OCR"
+        tr!("本地 OCR", "Local OCR")
     }
 
     fn is_available(&self) -> bool {
@@ -467,7 +467,11 @@ impl OcrEngine for LocalOcrEngine {
     fn recognize(&self, frame: &CapturedFrame) -> Result<OcrResult, OcrError> {
         if !self.is_available() {
             return Err(OcrError::NotConfigured(
-                "尚未配置可执行的本地 OCR 桥接程序或组件/运行库路径".into(),
+                tr!(
+                    "尚未配置可执行的本地 OCR 桥接程序或组件/运行库路径",
+                    "No local OCR bridge, component or runtime path is set up"
+                )
+                .into(),
             ));
         }
 
@@ -496,7 +500,7 @@ impl OcrEngine for LocalOcrEngine {
             {
                 cmd.arg(dir);
             }
-            run_cli_ocr(cmd, "本地 OCR 桥接器")
+            run_cli_ocr(cmd, tr!("本地 OCR 桥接器", "Local OCR bridge"))
         } else if let Some(res) = self.recognize_native(&temp_png, frame) {
             res
         } else if let Some(exe) = self
@@ -507,7 +511,7 @@ impl OcrEngine for LocalOcrEngine {
         {
             if is_wechat_mojo_exe(exe) {
                 Err(OcrError::NotConfigured(
-                    "WeChatOCR.exe 需要配合包含 mmmojo_64.dll 的同代微信运行库目录，请检查「本地 OCR 运行库目录」配置".into(),
+                    tr!("WeChatOCR.exe 需要配合包含 mmmojo_64.dll 的同代微信运行库目录，请检查「本地 OCR 运行库目录」配置", "WeChatOCR.exe needs the matching WeChat runtime folder that contains mmmojo_64.dll. Check the \"Runtime folder\" setting.").into(),
                 ))
             } else {
                 let mut cmd = Command::new(exe);
@@ -515,11 +519,15 @@ impl OcrEngine for LocalOcrEngine {
                 if let Some(dir) = self.config.runtime_dir.as_ref().filter(|p| p.is_dir()) {
                     cmd.current_dir(dir);
                 }
-                run_cli_ocr(cmd, "本地 OCR 组件")
+                run_cli_ocr(cmd, tr!("本地 OCR 组件", "Local OCR component"))
             }
         } else {
             Err(OcrError::NotConfigured(
-                "未找到可用的本地 OCR 直连组件或可执行文件".into(),
+                tr!(
+                    "未找到可用的本地 OCR 直连组件或可执行文件",
+                    "No usable local OCR component or program found"
+                )
+                .into(),
             ))
         };
 
@@ -531,31 +539,38 @@ impl OcrEngine for LocalOcrEngine {
 pub(crate) fn write_temp_png(frame: &CapturedFrame, prefix: &str) -> Result<PathBuf, OcrError> {
     let png_bytes = frame
         .encode_png()
-        .map_err(|e| OcrError::Failed(format!("PNG 编码失败：{e}")))?;
+        .map_err(|e| OcrError::Failed(trf!("PNG 编码失败：{e}", "Couldn't encode the PNG: {e}")))?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     let path = std::env::temp_dir().join(format!("din_{prefix}_{nanos}.png"));
-    fs::write(&path, png_bytes).map_err(|e| OcrError::Failed(format!("写入临时图失败：{e}")))?;
+    fs::write(&path, png_bytes).map_err(|e| {
+        OcrError::Failed(trf!(
+            "写入临时图失败：{e}",
+            "Couldn't write the temporary image: {e}"
+        ))
+    })?;
     Ok(path)
 }
 
 pub(crate) fn run_cli_ocr(mut cmd: Command, label: &str) -> Result<OcrResult, OcrError> {
-    let output = cmd
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| OcrError::Failed(format!("{label} 启动失败：{e}")))?;
+    let output = cmd.creation_flags(CREATE_NO_WINDOW).output().map_err(|e| {
+        OcrError::Failed(trf!("{label} 启动失败：{e}", "{label} couldn't start: {e}"))
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let code = output.status.code().unwrap_or(-1);
         let detail = if stderr.is_empty() {
-            format!("退出码 {code}")
+            trf!("退出码 {code}", "exit code {code}")
         } else {
             stderr
         };
-        return Err(OcrError::Failed(format!("{label} 执行失败：{detail}")));
+        return Err(OcrError::Failed(trf!(
+            "{label} 执行失败：{detail}",
+            "{label} failed: {detail}"
+        )));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);

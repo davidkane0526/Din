@@ -1,7 +1,8 @@
 //! 截图蒙层辅助视图渲染：选区边框与尺寸胶囊、自动避让快捷键提示卡、像素放大镜与屏幕标尺。
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, PhysicalPoint, PhysicalRect, Rgba};
 
+use crate::floating_ui::fit_width;
 use crate::icons::draw_checkmark_icon;
 use crate::session::{CaptureSession, ResizeHandle};
 use crate::size_editor::{SizeEditorHit, SizeEditorState};
@@ -347,24 +348,54 @@ pub(crate) fn compute_shortcut_guide_layout(
     magnifier_rect: Option<PhysicalRect>,
 ) -> Option<ShortcutGuideLayout> {
     let tab_desc = if session.snap_window_only {
-        "切换检测窗口或元素（仅窗口）"
+        tr!(
+            "切换检测窗口或元素（仅窗口）",
+            "Snap to windows or elements (windows only)"
+        )
     } else {
-        "切换检测窗口或元素"
+        tr!("切换检测窗口或元素", "Snap to windows or elements")
     };
     let rows: [(&'static str, &'static str); 13] = [
-        ("W / A / S / D", "移动鼠标光标"),
-        ("鼠标滚轮", "选择上层或下层 UI 元素"),
+        ("W / A / S / D", tr!("移动鼠标光标", "Move the pointer")),
+        (
+            tr!("鼠标滚轮", "Mouse wheel"),
+            tr!(
+                "选择上层或下层 UI 元素",
+                "Select the parent or child element"
+            ),
+        ),
         ("Tab", tab_desc),
-        (", / .", "查看截图历史记录"),
-        ("R / Shift+R", "恢复 / 重复上次选区"),
-        ("M", "开关屏幕像素标尺"),
-        ("Shift / C", "切换色值格式 / 复制色值"),
-        ("方向键", "微调选区（Shift 调大小）"),
-        ("Ctrl+A", "全屏选中"),
-        ("L / G", "长截图 / 录制视频"),
-        ("T", "识别翻译区域文字"),
-        ("F2", "贴图"),
-        ("Esc / 右键", "取消选区或退出"),
+        (", / .", tr!("查看截图历史记录", "View screenshot history")),
+        (
+            "R / Shift+R",
+            tr!("恢复 / 重复上次选区", "Restore / repeat last selection"),
+        ),
+        ("M", tr!("开关屏幕像素标尺", "Show or hide the pixel ruler")),
+        (
+            "Shift / C",
+            tr!(
+                "切换色值格式 / 复制色值",
+                "Change color format / copy color"
+            ),
+        ),
+        (
+            tr!("方向键", "Arrow keys"),
+            tr!(
+                "微调选区（Shift 调大小）",
+                "Nudge selection (Shift to resize)"
+            ),
+        ),
+        ("Ctrl+A", tr!("全屏选中", "Select the whole screen")),
+        (
+            "L / G",
+            tr!("长截图 / 录制视频", "Scrolling capture / record video"),
+        ),
+        ("T", tr!("识别翻译区域文字", "Recognize and translate text")),
+        ("F2", tr!("贴图", "Pin")),
+        (
+            tr!("Esc / 右键", "Esc / right-click"),
+            tr!("取消选区或退出", "Clear selection or exit"),
+        ),
     ];
 
     // v0.6.3：卡片与工具栏同一套色板与圆角，字号降一级、行距收紧，整体更轻。
@@ -488,7 +519,7 @@ pub(crate) fn draw_shortcut_guide_with_layout(
         y: header_y,
         width: panel_rect.width as i32 - gl.pad_x * 2,
         height: gl.header_h - (6.0 * scale).round() as i32,
-        text: "快捷键".into(),
+        text: tr!("快捷键", "Shortcuts").into(),
         style: TextStyle::UiSemibold,
         align: TextAlign::Left,
         color: pal.text_primary,
@@ -540,6 +571,13 @@ pub(crate) fn draw_shortcut_guide_with_layout(
     }
 }
 
+fn magnifier_hint() -> &'static str {
+    tr!(
+        "Shift 切换 · C 取色 · Ctrl+S 保存",
+        "Shift: format · C: copy · Ctrl+S: save"
+    )
+}
+
 pub(crate) fn magnifier_panel_rect(
     session: &CaptureSession,
     mb: PhysicalRect,
@@ -549,7 +587,13 @@ pub(crate) fn magnifier_panel_rect(
     let pad = (10.0 * scale).round() as i32;
     let cell = (13.0 * scale).round() as i32;
     let loupe_size = GRID * cell;
-    let panel_w = (loupe_size + pad * 2).max((196.0 * scale).round() as i32);
+    let panel_w = fit_width(
+        (loupe_size + pad * 2).max((196.0 * scale).round() as i32),
+        &[magnifier_hint()],
+        TextStyle::UiCaption,
+        24.0,
+        scale,
+    );
     let info_h = (76.0 * scale).round() as i32;
     let panel_h = pad + loupe_size + info_h;
 
@@ -704,7 +748,7 @@ pub(super) fn draw_magnifier(
         y: div_y + (4.0 * scale).round() as i32,
         width: panel_w - pad * 2,
         height: (16.0 * scale).round() as i32,
-        text: "Shift 切换 · C 取色 · Ctrl+S 保存".into(),
+        text: magnifier_hint().into(),
         style: TextStyle::UiCaption,
         align: TextAlign::Center,
         color: ov().text_hint,

@@ -1,28 +1,31 @@
 //! 界面快照脚本：仅在设置了 `DIN_UI_SNAPSHOT_DIR` 时运行（CI 视觉核对用）。
 //!
-//! 主控窗口每隔 [`STEP_MS`] 执行一步：依次在浅色、深色主题下打开各个界面，
+//! 主控窗口每隔 [`STEP_MS`] 执行一步：先用中文在浅色、深色主题下依次打开各个界面，
+//! 再用英文走一遍浅色（文字排版与深浅无关），英文场景名带 `en_` 前缀；
 //! 每个界面上屏的画面由 [`crate::ui_snapshot`] 自动存成 PNG，最后退出程序。
 
 use std::cell::Cell;
 use std::cell::RefCell;
 
-use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_platform::{TrayMenuState, CMD_SETTINGS};
 use windows::Win32::Foundation::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, KillTimer, PostMessageW,
-    PostQuitMessage, SetCursorPos, SetTimer, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    EndMenu, EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, KillTimer,
+    PostMessageW, PostQuitMessage, SetCursorPos, SetTimer, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP,
 };
 
+use crate::canvas::ToolKind;
+use crate::session::{CaptureSession, SliderTarget, StylePopover, ToolbarMenu};
 use crate::ui_snapshot::set_scene;
 use crate::AppController;
 
 pub const TIMER_UI_SNAPSHOT: usize = 0x41F0;
-const STEP_MS: u32 = 1_400;
+const STEP_MS: u32 = 1_200;
 
 thread_local! {
     static STEP: Cell<usize> = const { Cell::new(0) };
@@ -36,6 +39,7 @@ pub fn start(hwnd: HWND) {
 
 #[derive(Clone, Copy)]
 enum Step {
+    Lang(&'static str),
     Theme(&'static str),
     OpenSettings,
     TrayMenuQuiet,
@@ -64,16 +68,30 @@ enum Step {
     Pin,
     Capture,
     CaptureDrag,
+    CaptureTool(ToolKind, StylePopover),
+    CaptureMenu(ToolbarMenu),
+    CapturePicker,
+    RecordBar,
+    RecordPopup(usize),
+    StitchBar,
+    StitchPopup,
+    PinMenu,
+    PinMenuGrab,
+    SettingsSearch(&'static str),
+    /// 设置、历史、翻译窗口都开着时切换语言，核对已打开的窗口当场换语言。
+    LiveSwitch(&'static str),
     Escape,
     CloseAll,
     Quit,
 }
 
 fn steps() -> Vec<Step> {
-    let mut v = Vec::new();
-    for theme in ["light", "dark"] {
+    let mut v = vec![Step::Lang("zh")];
+    for (lang, theme) in [("zh", "light"), ("zh", "dark"), ("en", "light")] {
+        let english = lang == "en";
+        v.push(Step::Lang(lang));
         v.push(Step::Theme(theme));
-        if theme == "light" {
+        if theme == "light" && !english {
             // 第一次打开走真实路径：托盘菜单 → 点「设置」，再抓真实屏幕核对窗口确实出现在最前面。
             v.push(Step::TrayMenuQuiet);
             v.push(Step::TrayInvokeSettings);
@@ -114,9 +132,36 @@ fn steps() -> Vec<Step> {
         v.push(Step::CloseAll);
         v.push(Step::Capture);
         v.push(Step::CaptureDrag);
+        if theme == "light" {
+            v.extend(capture_tool_steps());
+            // 选中工具后第一下 Esc 只是退出工具。
+            v.push(Step::Escape);
+        }
         v.push(Step::Escape);
         v.push(Step::Escape);
         v.push(Step::CloseAll);
+        if theme == "light" {
+            v.push(Step::RecordBar);
+            v.extend((0..4).map(Step::RecordPopup));
+            v.push(Step::CloseAll);
+            v.push(Step::StitchBar);
+            v.push(Step::StitchPopup);
+            v.push(Step::CloseAll);
+            v.push(Step::Pin);
+            v.push(Step::PinMenu);
+            v.push(Step::PinMenuGrab);
+            v.push(Step::CloseAll);
+        }
+        if english {
+            v.push(Step::OpenSettings);
+            v.push(Step::SettingsSearch("language"));
+            v.push(Step::SettingsSearch(""));
+            v.push(Step::History);
+            v.push(Step::Translate);
+            v.push(Step::LiveSwitch("zh"));
+            v.push(Step::LiveSwitch("en"));
+            continue;
+        }
         // 这几种材质下窗口不是分层窗口，标题栏由 DWM 框架内的客户区自绘，要抓真实屏幕核对。
         for kind in ["mica", "aero", "solid"] {
             v.push(Step::Material(kind));
@@ -128,6 +173,23 @@ fn steps() -> Vec<Step> {
     }
     v.push(Step::Quit);
     v
+}
+
+/// 截图工具栏：每个工具的二级样式条，以及各自带文字的弹层。
+fn capture_tool_steps() -> Vec<Step> {
+    use StylePopover::Slider;
+    vec![
+        Step::CaptureTool(ToolKind::Shape, Slider(SliderTarget::CornerRadius)),
+        Step::CaptureTool(ToolKind::Text, Slider(SliderTarget::MainSize)),
+        Step::CaptureTool(ToolKind::Watermark, Slider(SliderTarget::WatermarkSpacing)),
+        Step::CaptureTool(ToolKind::Step, StylePopover::StepFormat),
+        Step::CaptureTool(ToolKind::Mosaic, StylePopover::MosaicEffect),
+        Step::CaptureTool(ToolKind::Eraser, StylePopover::None),
+        Step::CaptureMenu(ToolbarMenu::ShapeGroup),
+        Step::CaptureMenu(ToolbarMenu::ArrowGroup),
+        Step::CaptureMenu(ToolbarMenu::TextGroup),
+        Step::CapturePicker,
+    ]
 }
 
 /// 一张假的"截图"：浅色窗口 + 标题栏 + 几行色块，给翻译、贴图、编辑器等界面当内容。
@@ -192,6 +254,12 @@ fn find_window(class: &str) -> Option<HWND> {
         .map(|(h, _)| h)
 }
 
+fn with_session(controller: &RefCell<AppController>, f: impl FnOnce(&mut CaptureSession)) {
+    if let Some(overlay) = &controller.borrow().overlay {
+        overlay.debug_with_session(f);
+    }
+}
+
 fn lparam_xy(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
 }
@@ -208,10 +276,20 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         unsafe { PostQuitMessage(0) };
         return;
     };
-    let theme = controller.borrow().config.theme_mode.clone();
-    let t = theme.as_str();
+    let scene_prefix = {
+        let c = controller.borrow();
+        let lang = if c.config.language == "en" { "en_" } else { "" };
+        format!("{lang}{}", c.config.theme_mode)
+    };
+    let t = scene_prefix.as_str();
     tracing::info!(step = idx, "ui snapshot step");
     match step {
+        Step::Lang(name) => {
+            set_scene("");
+            let mut next = controller.borrow().config.clone();
+            next.language = name.into();
+            let _ = controller.borrow_mut().apply_config(next);
+        }
         Step::Theme(name) => {
             set_scene("");
             let mut next = controller.borrow().config.clone();
@@ -279,11 +357,18 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         }
         Step::Toast => {
             set_scene(&format!("{t}_toast"));
-            crate::toast::show_toast("截图已保存".into(), "Din_20261218_093012.png".into(), None);
+            crate::toast::show_toast(
+                tr!("截图已保存", "Screenshot saved").into(),
+                "Din_20261218_093012.png".into(),
+                None,
+            );
         }
         Step::Pill => {
             set_scene(&format!("{t}_pill"));
-            crate::toast::show_pill_toast_ms("已复制到剪贴板".into(), 3_000);
+            crate::toast::show_pill_toast_ms(
+                tr!("已复制到剪贴板", "Copied to clipboard").into(),
+                3_000,
+            );
         }
         Step::Countdown => {
             set_scene(&format!("{t}_countdown"));
@@ -312,6 +397,11 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         }
         Step::History => {
             set_scene(&format!("{t}_history"));
+            // 历史里三种来源各放一条，核对来源标签与右侧按钮。
+            let mut store = crate::history::HistoryStore::open_default();
+            for kind in ["复制", "保存", "贴图"] {
+                let _ = store.record_frame(&fake_frame(560, 320), kind, 3);
+            }
             let _ = crate::history_ui::open_history_window();
         }
         Step::Translate => {
@@ -361,6 +451,74 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
                     let _ = PostMessageW(ov, WM_LBUTTONUP, WPARAM(0), lparam_xy(920, 540));
                 }
             }
+        }
+        Step::CaptureTool(kind, popover) => {
+            set_scene(&format!("{t}_capture_tool_{kind:?}"));
+            with_session(controller, |s| {
+                s.color_picker = None;
+                s.toolbar_menu = ToolbarMenu::None;
+                s.canvas.active_tool = Some(kind);
+                s.style_popover = popover;
+            });
+        }
+        Step::CaptureMenu(menu) => {
+            set_scene(&format!("{t}_capture_menu_{menu:?}"));
+            with_session(controller, |s| {
+                s.style_popover = StylePopover::None;
+                s.toolbar_menu = menu;
+            });
+        }
+        Step::CapturePicker => {
+            set_scene(&format!("{t}_capture_color_picker"));
+            with_session(controller, |s| {
+                s.toolbar_menu = ToolbarMenu::None;
+                s.open_color_picker(None, PhysicalRect::new(420, 420, 24, 24));
+            });
+        }
+        Step::RecordBar => {
+            set_scene(&format!("{t}_record_bar"));
+            let _ = crate::record_ui::spawn_record_session(PhysicalRect::new(200, 160, 560, 320));
+        }
+        Step::RecordPopup(n) => {
+            set_scene(&format!("{t}_record_popup{n}"));
+            crate::record_ui::debug_open_popup(n);
+        }
+        Step::StitchBar => {
+            set_scene(&format!("{t}_stitch_bar"));
+            let _ = crate::stitch_ui::spawn_stitch_session(PhysicalRect::new(200, 160, 560, 320));
+        }
+        Step::StitchPopup => {
+            set_scene(&format!("{t}_stitch_popup"));
+            crate::stitch_ui::debug_open_popup();
+        }
+        Step::PinMenu => {
+            set_scene("");
+            if let Some((pin, _)) = din_windows()
+                .into_iter()
+                .find(|(h, c)| c.contains("Pin") && unsafe { IsWindowVisible(*h) }.as_bool())
+            {
+                unsafe {
+                    let _ = SetCursorPos(400, 300);
+                    let _ = PostMessageW(pin, WM_RBUTTONUP, WPARAM(0), lparam_xy(60, 60));
+                }
+            }
+        }
+        Step::PinMenuGrab => {
+            // 右键菜单是系统菜单，只能抓真实屏幕；它自带消息循环，定时器照常触发。
+            crate::ui_snapshot::dump_screen(&format!("{t}_pin_menu"));
+            unsafe {
+                let _ = EndMenu();
+            }
+        }
+        Step::SettingsSearch(query) => {
+            set_scene(&format!("{t}_settings_search"));
+            crate::settings_ui::debug_search(query);
+        }
+        Step::LiveSwitch(name) => {
+            set_scene(&format!("live_switch_to_{name}"));
+            let mut next = controller.borrow().config.clone();
+            next.language = name.into();
+            let _ = controller.borrow_mut().apply_config(next);
         }
         Step::Escape => {
             set_scene("");

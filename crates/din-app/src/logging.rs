@@ -12,7 +12,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use din_core::MonitorInfo;
+use din_core::{tr, trf, MonitorInfo};
 use din_platform::{enumerate_monitors, local_datetime_stamp};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -204,19 +204,50 @@ fn format_diagnostic_log(
     error_log: Result<Option<&str>, &str>,
 ) -> String {
     let mut out = String::with_capacity(2048);
-    let _ = writeln!(out, "=== Din 诊断日志 ===");
-    let _ = writeln!(out, "导出时间: {exported_at}");
-    let _ = writeln!(out, "软件版本: v{version}");
-    let _ = writeln!(out, "构建信息: {build_mode} ({arch})");
-    let _ = writeln!(out, "数据目录: {data_dir}");
+    let _ = writeln!(
+        out,
+        "{}",
+        tr!("=== Din 诊断日志 ===", "=== Din diagnostic log ===")
+    );
+    let _ = writeln!(
+        out,
+        "{}",
+        trf!("导出时间: {exported_at}", "Exported at: {exported_at}")
+    );
+    let _ = writeln!(
+        out,
+        "{}",
+        trf!("软件版本: v{version}", "Version: v{version}")
+    );
+    let _ = writeln!(
+        out,
+        "{}",
+        trf!(
+            "构建信息: {build_mode} ({arch})",
+            "Build: {build_mode} ({arch})"
+        )
+    );
+    let _ = writeln!(
+        out,
+        "{}",
+        trf!("数据目录: {data_dir}", "Data folder: {data_dir}")
+    );
     let _ = writeln!(out);
 
-    let _ = writeln!(out, "=== 显示器与 DPI ===");
+    let _ = writeln!(
+        out,
+        "{}",
+        tr!("=== 显示器与 DPI ===", "=== Displays and DPI ===")
+    );
     match monitors {
         Ok(list) if !list.is_empty() => {
             for m in list {
                 let scale_pct = ((m.dpi as f32 / 96.0) * 100.0).round() as u32;
-                let primary = if m.is_primary { " [主屏]" } else { "" };
+                let primary = if m.is_primary {
+                    tr!(" [主屏]", " [primary]")
+                } else {
+                    ""
+                };
                 let _ = writeln!(
                     out,
                     "#{}: {} {}x{} @ ({},{}) DPI={} ({}%){primary}",
@@ -232,30 +263,59 @@ fn format_diagnostic_log(
             }
         }
         Ok(_) => {
-            let _ = writeln!(out, "(未检测到显示器)");
+            let _ = writeln!(out, "{}", tr!("(未检测到显示器)", "(no display detected)"));
         }
         Err(err) => {
-            let _ = writeln!(out, "(枚举显示器失败: {err})");
+            let _ = writeln!(
+                out,
+                "{}",
+                trf!("(枚举显示器失败: {err})", "(couldn't list displays: {err})")
+            );
         }
     }
     let _ = writeln!(out);
 
-    let _ = writeln!(out, "=== 当前配置（已脱敏） ===");
+    let _ = writeln!(
+        out,
+        "{}",
+        tr!(
+            "=== 当前配置（已脱敏） ===",
+            "=== Current config (secrets removed) ==="
+        )
+    );
     out.push_str(redacted_config.trim_end());
     let _ = writeln!(out);
     let _ = writeln!(out);
 
-    let _ = writeln!(out, "=== 运行日志 ({ERROR_LOG_FILE}) ===");
+    let _ = writeln!(
+        out,
+        "{}",
+        trf!(
+            "=== 运行日志 ({ERROR_LOG_FILE}) ===",
+            "=== Runtime log ({ERROR_LOG_FILE}) ==="
+        )
+    );
     match error_log {
         Ok(Some(text)) if !text.trim().is_empty() => {
             out.push_str(text.trim_end());
             let _ = writeln!(out);
         }
         Ok(_) => {
-            let _ = writeln!(out, "(暂无错误或警告日志记录)");
+            let _ = writeln!(
+                out,
+                "{}",
+                tr!("(暂无错误或警告日志记录)", "(no errors or warnings logged)")
+            );
         }
         Err(err) => {
-            let _ = writeln!(out, "(读取日志文件失败: {err})");
+            let _ = writeln!(
+                out,
+                "{}",
+                trf!(
+                    "(读取日志文件失败: {err})",
+                    "(couldn't read the log file: {err})"
+                )
+            );
         }
     }
 

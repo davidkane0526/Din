@@ -1,3 +1,4 @@
+use din_core::{tr, trf};
 use std::mem::size_of;
 use std::ptr::null_mut;
 
@@ -144,9 +145,16 @@ impl TrayIcon {
 
             if let Some(tag) = available_update {
                 if let Ok(update_menu) = CreatePopupMenu() {
-                    let goto_label: Vec<u16> = "前往更新页面...\0".encode_utf16().collect();
-                    let ignore_label: Vec<u16> = "暂不提醒此版本\0".encode_utf16().collect();
-                    let disable_label: Vec<u16> = "关闭自动更新提醒\0".encode_utf16().collect();
+                    let goto_label: Vec<u16> = tr!("前往更新页面...\0", "Go to updates...\0")
+                        .encode_utf16()
+                        .collect();
+                    let ignore_label: Vec<u16> = tr!("暂不提醒此版本\0", "Skip this version\0")
+                        .encode_utf16()
+                        .collect();
+                    let disable_label: Vec<u16> =
+                        tr!("关闭自动更新提醒\0", "Turn off update reminders\0")
+                            .encode_utf16()
+                            .collect();
                     let _ = AppendMenuW(
                         update_menu,
                         MF_STRING,
@@ -167,7 +175,9 @@ impl TrayIcon {
                         PCWSTR(disable_label.as_ptr()),
                     );
                     let sub_label: Vec<u16> =
-                        format!("● 发现新版本 {tag}\0").encode_utf16().collect();
+                        trf!("● 发现新版本 {tag}\0", "● {tag} is available\0")
+                            .encode_utf16()
+                            .collect();
                     let _ = AppendMenuW(
                         menu,
                         MF_POPUP,
@@ -178,13 +188,14 @@ impl TrayIcon {
                 }
             }
 
-            let capture_label: Vec<u16> = format!("截图 ({capture_hotkey})\0")
-                .encode_utf16()
-                .collect();
+            let capture_label: Vec<u16> =
+                trf!("截图 ({capture_hotkey})\0", "Capture ({capture_hotkey})\0")
+                    .encode_utf16()
+                    .collect();
             let draw_title = if screen_draw_active {
-                "隐藏桌面悬浮画笔"
+                tr!("隐藏桌面悬浮画笔", "Hide the floating pen")
             } else {
-                "显示桌面悬浮画笔"
+                tr!("显示桌面悬浮画笔", "Show the floating pen")
             };
             let screen_draw_label: Vec<u16> = match screen_draw_hotkey {
                 Some(k) => format!("{draw_title} ({k})\0"),
@@ -193,15 +204,15 @@ impl TrayIcon {
             .encode_utf16()
             .collect();
             let pin_label: Vec<u16> = match pin_hotkey {
-                Some(k) => format!("剪贴板贴图 ({k})\0"),
-                None => "剪贴板贴图\0".into(),
+                Some(k) => trf!("剪贴板贴图 ({k})\0", "Pin the clipboard ({k})\0"),
+                None => tr!("剪贴板贴图\0", "Pin the clipboard\0").into(),
             }
             .encode_utf16()
             .collect();
             let toggle_title = if pins_hidden {
-                "显示全部贴图"
+                tr!("显示全部贴图", "Show all pins")
             } else {
-                "隐藏全部贴图"
+                tr!("隐藏全部贴图", "Hide all pins")
             };
             let toggle_label: Vec<u16> = match toggle_pins_hotkey {
                 Some(k) => format!("{toggle_title} ({k})\0"),
@@ -209,22 +220,38 @@ impl TrayIcon {
             }
             .encode_utf16()
             .collect();
-            let restore_label: Vec<u16> = "恢复上次关闭的贴图\0".encode_utf16().collect();
-            let unthru_label: Vec<u16> = "取消所有贴图鼠标穿透\0".encode_utf16().collect();
-            let history_label: Vec<u16> = "截图历史...\0".encode_utf16().collect();
+            let restore_label: Vec<u16> = tr!("恢复上次关闭的贴图\0", "Reopen last closed pin\0")
+                .encode_utf16()
+                .collect();
+            let unthru_label: Vec<u16> = tr!(
+                "取消所有贴图鼠标穿透\0",
+                "Turn off click-through for all pins\0"
+            )
+            .encode_utf16()
+            .collect();
+            let history_label: Vec<u16> = tr!("截图历史...\0", "Screenshot history...\0")
+                .encode_utf16()
+                .collect();
             let settings_label: Vec<u16> = if available_update.is_some() {
-                "设置中心（有新版本）...\0"
+                tr!(
+                    "设置中心（有新版本）...\0",
+                    "Settings (update available)...\0"
+                )
             } else {
-                "设置中心...\0"
+                tr!("设置中心...\0", "Settings...\0")
             }
             .encode_utf16()
             .collect();
             let admin_label: Vec<u16> = if is_elevated {
-                "已以管理员身份运行\0".encode_utf16().collect()
+                tr!("已以管理员身份运行\0", "Running as administrator\0")
+                    .encode_utf16()
+                    .collect()
             } else {
-                "以管理员身份重启 Din\0".encode_utf16().collect()
+                tr!("以管理员身份重启 Din\0", "Restart Din as administrator\0")
+                    .encode_utf16()
+                    .collect()
             };
-            let exit_label: Vec<u16> = "退出\0".encode_utf16().collect();
+            let exit_label: Vec<u16> = tr!("退出\0", "Quit\0").encode_utf16().collect();
 
             let _ = AppendMenuW(menu, MF_STRING, CMD_CAPTURE, PCWSTR(capture_label.as_ptr()));
             let _ = AppendMenuW(
@@ -269,7 +296,10 @@ impl TrayIcon {
                             PCWSTR(item.as_ptr()),
                         );
                     }
-                    let sub_label: Vec<u16> = "最近取色 (点击复制)\0".encode_utf16().collect();
+                    let sub_label: Vec<u16> =
+                        tr!("最近取色 (点击复制)\0", "Recent colors (click to copy)\0")
+                            .encode_utf16()
+                            .collect();
                     let _ = AppendMenuW(
                         menu,
                         MF_POPUP,

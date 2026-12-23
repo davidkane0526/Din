@@ -131,6 +131,26 @@ pub fn dump(hwnd: HWND, width: i32, height: i32, bgra: &[u8], premultiplied: boo
     }
 }
 
+/// 检查一段文字放不放得下：比绘制区域宽的记进 `text-overflow.txt`，截断和溢出不用只靠肉眼找。
+pub fn check_text_fit(text: &str, width: i32, needed: f32) {
+    if needed <= width as f32 + 0.5 {
+        return;
+    }
+    let Some(dir) = dir() else {
+        return;
+    };
+    let scene = match SCENE.lock() {
+        Ok(s) if !s.is_empty() => s.clone(),
+        _ => return,
+    };
+    let line = format!("{scene}\t{needed:.0} > {width}\t{text}\n");
+    let path = dir.join("text-overflow.txt");
+    let known = std::fs::read_to_string(&path).unwrap_or_default();
+    if !known.contains(&line) {
+        let _ = std::fs::write(&path, known + &line);
+    }
+}
+
 /// 抓一张真实屏幕（含分层窗口），用来核对窗口是不是真的出现在屏幕上、在不在最前面。
 pub fn dump_screen(name: &str) {
     use windows::Win32::Graphics::Gdi::{

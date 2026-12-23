@@ -4,7 +4,7 @@ use std::mem::size_of;
 use std::ptr::null_mut;
 use std::sync::OnceLock;
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{PhysicalPoint, PhysicalRect, Rgba, Tr};
 use din_platform::SurfaceRole;
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -458,6 +458,27 @@ pub(crate) struct ButtonStyle {
     pub variant: ButtonVariant,
     pub hovered: bool,
     pub disabled: bool,
+}
+
+/// 放文字的宽度：中文沿用设计稿给的固定宽度；英文更长，放不下时按文字加宽。
+///
+/// `labels` 传这个位置可能出现的全部文字，状态切换时宽度就不会跳动；`pad` 为左右内边距之和。
+pub(crate) fn fit_width(base: i32, labels: &[&str], style: TextStyle, pad: f32, scale: f32) -> i32 {
+    if !din_core::is_english() {
+        return base;
+    }
+    let text_w = labels
+        .iter()
+        .map(|l| measure_text_width(l, style, scale).ceil() as i32)
+        .max()
+        .unwrap_or(0);
+    base.max(text_w + (pad * scale).round() as i32)
+}
+
+/// 按钮宽度，`base` 为设计稿宽度（DIP）。
+pub(crate) fn button_width(base: f32, labels: &[&str], scale: f32) -> i32 {
+    let base = (base * scale).round() as i32;
+    fit_width(base, labels, TextStyle::UiBodySemibold, 24.0, scale)
 }
 
 pub(crate) fn draw_modern_button_themed(
@@ -1321,7 +1342,7 @@ unsafe extern "system" fn tooltip_wnd_proc(
 /// 带指向箭头的悬浮下拉菜单数据描述。
 pub(crate) struct PopoverMenuSpec<'a> {
     pub title: &'a str,
-    pub items: &'a [&'a str],
+    pub items: &'a [Tr],
     pub selected: usize,
     pub hovered: Option<usize>,
 }
@@ -1344,6 +1365,14 @@ impl PopoverPlacement {
     pub(crate) fn hit_item(&self, pt: PhysicalPoint) -> Option<usize> {
         self.item_rects.iter().position(|r| r.contains(pt))
     }
+}
+
+/// 菜单卡片宽度（像素）：`base` 为设计稿宽度（DIP），英文放不下时加宽。
+pub(crate) fn popover_card_width(base: f32, title: &str, items: &[Tr], scale: f32) -> i32 {
+    let base = (base * scale).round() as i32;
+    let mut labels: Vec<&str> = items.iter().map(|t| t.text()).collect();
+    labels.push(title);
+    fit_width(base, &labels, TextStyle::UiSemibold, 56.0, scale)
 }
 
 /// 根据宿主工具栏位置与触发按钮矩形，计算带指向箭头弹窗的屏幕定位与翻转方向。
@@ -1681,7 +1710,7 @@ pub(crate) fn render_popover_menu_layered(
                 y: r.y,
                 width: r.width as i32,
                 height: r.height as i32,
-                text: label.into(),
+                text: label.text().into(),
                 style: TextStyle::UiSemibold,
                 align: TextAlign::Center,
                 color: if selected {

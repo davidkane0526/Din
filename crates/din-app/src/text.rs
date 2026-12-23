@@ -973,6 +973,7 @@ fn cluster_run_bounds(runs: &[TextRun], dc_size: Option<(i32, i32)>) -> Vec<(REC
 /// 字体集合：优先使用 DirectWrite 预创建的 `IDWriteTextFormat` 矩阵（9 种样式 × 3 种对齐），
 /// 并在极端系统环境下提供平滑灰度 GDI 回退。
 pub struct FontSet {
+    scale: f32,
     dwrite_formats: Option<[[IDWriteTextFormat; 3]; TextStyle::COUNT]>,
     gdi_fallback: Option<[HFONT; TextStyle::COUNT]>,
 }
@@ -1011,8 +1012,20 @@ impl FontSet {
         };
 
         Self {
+            scale: s,
             dwrite_formats,
             gdi_fallback,
+        }
+    }
+
+    /// 界面快照模式下逐段核对文字宽度，平时直接返回。
+    fn audit_runs(&self, runs: &[TextRun]) {
+        if !crate::ui_snapshot::enabled() {
+            return;
+        }
+        for run in runs {
+            let needed = measure_text_width(&run.text, run.style, self.scale);
+            crate::ui_snapshot::check_text_fit(&run.text, run.width, needed);
         }
     }
 
@@ -1020,6 +1033,7 @@ impl FontSet {
         if runs.is_empty() {
             return;
         }
+        self.audit_runs(runs);
         if let Some(formats) = &self.dwrite_formats {
             let drawn = with_dwrite(|eng| unsafe {
                 draw_runs_on_d2d_target(hdc, runs, formats, &eng.dc_rt, &eng.brush, || {
@@ -1041,6 +1055,7 @@ impl FontSet {
         if runs.is_empty() {
             return;
         }
+        self.audit_runs(runs);
         if let Some(formats) = &self.dwrite_formats {
             let drawn = with_dwrite(|eng| {
                 let (Some(rt), Some(brush)) = (&eng.dc_rt_premul, &eng.brush_premul) else {

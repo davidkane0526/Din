@@ -181,7 +181,7 @@ fn show_toast_positioned(
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             TOAST_CLASS,
-            w!("Din 通知"),
+            trw!("Din 通知", "Din notification"),
             WS_POPUP,
             x,
             y,
@@ -552,7 +552,7 @@ pub fn show_pill_toast_ms(text: String, ms: u32) {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             PILL_CLASS,
-            w!("Din 提示"),
+            trw!("Din 提示", "Din message"),
             WS_POPUP,
             x,
             y,

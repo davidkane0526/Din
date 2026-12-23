@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::sync::Once;
 use std::time::Instant;
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::SurfaceRole;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -88,7 +88,7 @@ pub fn show(remaining: u32, center: PhysicalPoint) {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
             CLASS,
-            w!("Din 倒计时"),
+            trw!("Din 倒计时", "Din countdown"),
             WS_POPUP,
             x,
             y,
@@ -213,7 +213,7 @@ fn present_at(st: &mut State, pos: Option<(i32, i32)>) {
             y: n / 2 + (24.0 * s).round() as i32,
             width: n,
             height: caption_h,
-            text: "即将开始录制".into(),
+            text: tr!("即将开始录制", "Starting soon").into(),
             style: TextStyle::UiCaption,
             align: TextAlign::Center,
             color: mix(palette.pill_text, palette.pill_bg, 0.35),

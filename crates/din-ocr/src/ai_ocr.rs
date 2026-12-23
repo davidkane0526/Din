@@ -1,4 +1,4 @@
-use din_core::CapturedFrame;
+use din_core::{tr, trf, CapturedFrame};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::GetLastError;
 use windows::Win32::Networking::WinHttp::{
@@ -88,9 +88,9 @@ impl AiVisionOcrEngine {
     }
 
     fn encode_frame_base64(frame: &CapturedFrame) -> Result<String, OcrError> {
-        let png_bytes = frame
-            .encode_png()
-            .map_err(|e| OcrError::Failed(format!("PNG 编码失败: {e}")))?;
+        let png_bytes = frame.encode_png().map_err(|e| {
+            OcrError::Failed(trf!("PNG 编码失败: {e}", "Couldn't encode the PNG: {e}"))
+        })?;
         Ok(encode_base64(&png_bytes))
     }
 
@@ -98,7 +98,7 @@ impl AiVisionOcrEngine {
     pub fn test_connection(&self) -> Result<String, OcrError> {
         if !self.is_available() {
             return Err(OcrError::NotConfigured(
-                "请先填写 API Endpoint、模型名称与 API Key（本地/Ollama 接口可留空 Key）".into(),
+                tr!("请先填写 API Endpoint、模型名称与 API Key（本地/Ollama 接口可留空 Key）", "Fill in the API endpoint, model name and API key first (the key is optional for local/Ollama)").into(),
             ));
         }
         let endpoint = normalize_endpoint(self.config.protocol, self.config.endpoint.trim());
@@ -117,8 +117,15 @@ impl AiVisionOcrEngine {
         if !(200..300).contains(&status) {
             return Err(OcrError::Failed(format_http_error(status, &resp)));
         }
-        let reply = parse_ai_response_content(self.config.protocol, &resp)
-            .ok_or_else(|| OcrError::Failed("接口已响应，但未解析到模型回复内容".into()))?;
+        let reply = parse_ai_response_content(self.config.protocol, &resp).ok_or_else(|| {
+            OcrError::Failed(
+                tr!(
+                    "接口已响应，但未解析到模型回复内容",
+                    "The API answered, but the reply had no model output"
+                )
+                .into(),
+            )
+        })?;
         Ok(reply.trim().to_string())
     }
 }
@@ -129,7 +136,7 @@ impl OcrEngine for AiVisionOcrEngine {
     }
 
     fn name(&self) -> &'static str {
-        "AI 视觉模型 OCR"
+        tr!("AI 视觉模型 OCR", "AI vision OCR")
     }
 
     fn is_available(&self) -> bool {
@@ -149,7 +156,11 @@ impl OcrEngine for AiVisionOcrEngine {
     fn recognize(&self, frame: &CapturedFrame) -> Result<OcrResult, OcrError> {
         if !self.is_available() {
             return Err(OcrError::NotConfigured(
-                "尚未配置 AI 视觉模型的 Endpoint / API Key / Model".into(),
+                tr!(
+                    "尚未配置 AI 视觉模型的 Endpoint / API Key / Model",
+                    "The endpoint, API key or model for AI vision isn't set"
+                )
+                .into(),
             ));
         }
 
@@ -183,9 +194,18 @@ impl OcrEngine for AiVisionOcrEngine {
         }
 
         if let Some(msg) = extract_error_message(&resp) {
-            return Err(OcrError::Failed(format!("AI 接口返回错误：{msg}")));
+            return Err(OcrError::Failed(trf!(
+                "AI 接口返回错误：{msg}",
+                "The AI service returned an error: {msg}"
+            )));
         }
-        Err(OcrError::Failed("未能从 AI 响应中解析出识别文本".into()))
+        Err(OcrError::Failed(
+            tr!(
+                "未能从 AI 响应中解析出识别文本",
+                "Couldn't find recognized text in the AI response"
+            )
+            .into(),
+        ))
     }
 }
 
@@ -302,13 +322,16 @@ pub(crate) fn is_local_endpoint(url: &str) -> bool {
 
 fn format_http_error(status: u32, resp: &str) -> String {
     if let Some(msg) = extract_error_message(resp) {
-        return format!("HTTP {status}：{msg}");
+        return trf!("HTTP {status}：{msg}", "HTTP {status}: {msg}");
     }
     let snippet: String = resp.trim().chars().take(160).collect();
     if snippet.is_empty() {
-        format!("AI 接口返回 HTTP {status}")
+        trf!(
+            "AI 接口返回 HTTP {status}",
+            "The AI service returned HTTP {status}"
+        )
     } else {
-        format!("HTTP {status}：{snippet}")
+        trf!("HTTP {status}：{snippet}", "HTTP {status}: {snippet}")
     }
 }
 
@@ -319,7 +342,11 @@ fn parse_url(url: &str) -> Result<(bool, String, u16, String), OcrError> {
         (false, r)
     } else {
         return Err(OcrError::Failed(
-            "Endpoint 必须以 http:// 或 https:// 开头".into(),
+            tr!(
+                "Endpoint 必须以 http:// 或 https:// 开头",
+                "The endpoint must start with http:// or https://"
+            )
+            .into(),
         ));
     };
     let (host_port, path) = match rest.find('/') {
@@ -333,27 +360,33 @@ fn parse_url(url: &str) -> Result<(bool, String, u16, String), OcrError> {
             if let Some(p) = rem.strip_prefix(':') {
                 (
                     h.to_string(),
-                    p.parse::<u16>()
-                        .map_err(|_| OcrError::Failed("无效端口号".into()))?,
+                    p.parse::<u16>().map_err(|_| {
+                        OcrError::Failed(tr!("无效端口号", "Invalid port number").into())
+                    })?,
                 )
             } else {
                 (h.to_string(), if https { 443 } else { 80 })
             }
         } else {
-            return Err(OcrError::Failed("无效的 IPv6 主机地址".into()));
+            return Err(OcrError::Failed(
+                tr!("无效的 IPv6 主机地址", "Invalid IPv6 host address").into(),
+            ));
         }
     } else {
         match host_port.rsplit_once(':') {
             Some((h, p)) => (
                 h.to_string(),
-                p.parse::<u16>()
-                    .map_err(|_| OcrError::Failed("无效端口号".into()))?,
+                p.parse::<u16>().map_err(|_| {
+                    OcrError::Failed(tr!("无效端口号", "Invalid port number").into())
+                })?,
             ),
             None => (host_port.to_string(), if https { 443 } else { 80 }),
         }
     };
     if host.is_empty() {
-        return Err(OcrError::Failed("Endpoint 缺少主机名".into()));
+        return Err(OcrError::Failed(
+            tr!("Endpoint 缺少主机名", "The endpoint has no host name").into(),
+        ));
     }
     Ok((https, host, port, path.to_string()))
 }
@@ -374,7 +407,9 @@ pub(crate) fn winhttp_post_json(
             0,
         );
         if session.is_null() {
-            return Err(OcrError::Failed("WinHttpOpen 初始化失败".into()));
+            return Err(OcrError::Failed(
+                tr!("WinHttpOpen 初始化失败", "WinHttpOpen failed").into(),
+            ));
         }
         // 解析 10s、连接 10s、发送 20s、接收 60s（适配视觉模型推理耗时）
         let _ = WinHttpSetTimeouts(session, 10_000, 10_000, 20_000, 60_000);
@@ -383,7 +418,9 @@ pub(crate) fn winhttp_post_json(
         let connect = WinHttpConnect(session, &host_w, port, 0);
         if connect.is_null() {
             let _ = WinHttpCloseHandle(session);
-            return Err(OcrError::Failed("WinHttpConnect 连接失败".into()));
+            return Err(OcrError::Failed(
+                tr!("WinHttpConnect 连接失败", "WinHttpConnect failed").into(),
+            ));
         }
 
         let path_w = HSTRING::from(path);
@@ -404,7 +441,9 @@ pub(crate) fn winhttp_post_json(
         if request.is_null() {
             let _ = WinHttpCloseHandle(connect);
             let _ = WinHttpCloseHandle(session);
-            return Err(OcrError::Failed("WinHttpOpenRequest 创建失败".into()));
+            return Err(OcrError::Failed(
+                tr!("WinHttpOpenRequest 创建失败", "WinHttpOpenRequest failed").into(),
+            ));
         }
 
         let mut header_str =
@@ -439,8 +478,7 @@ pub(crate) fn winhttp_post_json(
             let _ = WinHttpCloseHandle(request);
             let _ = WinHttpCloseHandle(connect);
             let _ = WinHttpCloseHandle(session);
-            return Err(OcrError::Failed(format!(
-                "AI 接口网络请求失败（WinHTTP 错误码 {code}），请检查地址、网络或代理"
+            return Err(OcrError::Failed(trf!("AI 接口网络请求失败（WinHTTP 错误码 {code}），请检查地址、网络或代理", "Network request to the AI service failed (WinHTTP error {code}). Check the address, network or proxy."
             )));
         }
 

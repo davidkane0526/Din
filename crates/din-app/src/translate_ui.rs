@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 
-use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, trf, CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
 use din_ocr::{
     auto_target_lang, AiTranslator, AiTranslatorConfig, FreeWebTranslator, OcrConfig, OcrLine,
     OcrManager, OcrProviderKind, OcrResult, TranslateRequest, Translator,
@@ -32,9 +32,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, draw_modern_button_themed,
-    draw_panel_card_themed, mouse_point, track_mouse_leave, window_scale_factor, ButtonStyle,
-    ButtonVariant, CursorKind, WM_MOUSELEAVE,
+    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, button_width,
+    draw_modern_button_themed, draw_panel_card_themed, fit_width, mouse_point, track_mouse_leave,
+    window_scale_factor, ButtonStyle, ButtonVariant, CursorKind, WM_MOUSELEAVE,
 };
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
@@ -77,6 +77,59 @@ pub fn refresh_material_if_open() {
                 let _ = InvalidateRect(hwnd, None, false);
             }
         }
+    }
+}
+
+/// 界面语言切换后更新窗口标题与两侧文本框里的提示；识别、翻译出来的内容不动。
+pub fn refresh_language_if_open() {
+    let hwnds: Vec<HWND> = OPEN_TRANSLATE_HWNDS.with(|list| list.borrow().clone());
+    for hwnd in hwnds {
+        unsafe {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TranslateWinState;
+            if ptr.is_null() {
+                continue;
+            }
+            let st = &mut *ptr;
+            st.toast = None;
+            if !st.ocr_loading {
+                set_ocr_texts(hwnd, st);
+            }
+        }
+    }
+}
+
+/// 识别结束后的窗口标题，以及原文框、译文框里的结果或提示。
+unsafe fn set_ocr_texts(hwnd: HWND, st: &TranslateWinState) {
+    let title = HSTRING::from(trf!(
+        "Din 文字识别与翻译 · {}",
+        "Din text recognition and translation · {}",
+        st.provider
+    ));
+    let _ = SetWindowTextW(hwnd, &title);
+    if let Some(e) = &st.ocr_error {
+        let hint = trf!(
+            "识别失败：{e}\r\n\r\n排查建议：\r\n1. 打开托盘「设置中心 → 文字识别」\r\n2. 勾选「自动回退至 Windows 原生 OCR」或切换为 Windows 原生 OCR / AI 视觉模型 OCR",
+            "Recognition failed: {e}\r\n\r\nThings to try:\r\n1. Open \"Settings → Text recognition\" from the tray\r\n2. Turn on \"Fall back to Windows OCR on failure\", or switch to Windows OCR or AI vision OCR"
+        );
+        let _ = SetWindowTextW(st.source_edit, &HSTRING::from(hint));
+        let _ = SetWindowTextW(st.trans_edit, w!(""));
+    } else if st.source_full_text.trim().is_empty() {
+        let _ = SetWindowTextW(
+            st.source_edit,
+            trw!("未在选区内识别到文字。", "No text found in the selection."),
+        );
+        let _ = SetWindowTextW(
+            st.trans_edit,
+            trw!(
+                "请尝试放大选区或选择更清晰的文字区域。",
+                "Try a larger selection or an area with clearer text."
+            ),
+        );
+    } else {
+        let _ = SetWindowTextW(
+            st.source_edit,
+            &HSTRING::from(to_crlf(&st.source_full_text)),
+        );
     }
 }
 
@@ -369,7 +422,10 @@ pub fn spawn_translate_window(
         CreateWindowExW(
             WS_EX_TOPMOST,
             class_name,
-            w!("Din 文字识别与翻译 · 识别中..."),
+            trw!(
+                "Din 文字识别与翻译 · 识别中...",
+                "Din text recognition and translation · Reading..."
+            ),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x,
             y,
@@ -420,7 +476,7 @@ pub fn spawn_translate_window(
         let e1 = CreateWindowExW(
             Default::default(),
             w!("EDIT"),
-            w!("正在识别图中文字..."),
+            trw!("正在识别图中文字...", "Reading the text in the image..."),
             edit_style,
             0,
             0,
@@ -434,7 +490,7 @@ pub fn spawn_translate_window(
         let e2 = CreateWindowExW(
             Default::default(),
             w!("EDIT"),
-            w!("等待翻译..."),
+            trw!("等待翻译...", "Waiting to translate..."),
             edit_style,
             0,
             0,
@@ -557,7 +613,7 @@ fn trigger_translation_if_needed(hwnd: HWND, st: &mut TranslateWinState) {
     }
     st.trans_loading = true;
     unsafe {
-        let _ = SetWindowTextW(st.trans_edit, w!("正在翻译..."));
+        let _ = SetWindowTextW(st.trans_edit, trw!("正在翻译...", "Translating..."));
     }
 
     let hwnd_raw = hwnd.0 as isize;
@@ -585,7 +641,7 @@ fn trigger_translation_if_needed(hwnd: HWND, st: &mut TranslateWinState) {
             ai_translator
                 .translate(&req)
                 .or_else(|_| web_translator.translate(&req))
-                .unwrap_or_else(|e| format!("翻译失败：{e}"))
+                .unwrap_or_else(|e| trf!("翻译失败：{e}", "Translation failed: {e}"))
         } else {
             web_translator
                 .translate(&req)
@@ -596,7 +652,7 @@ fn trigger_translation_if_needed(hwnd: HWND, st: &mut TranslateWinState) {
                         Err(e)
                     }
                 })
-                .unwrap_or_else(|e| format!("翻译失败：{e}"))
+                .unwrap_or_else(|e| trf!("翻译失败：{e}", "Translation failed: {e}"))
         };
 
         let mut line_translations: Vec<String> =
@@ -787,19 +843,19 @@ fn render_translate_win(st: &mut TranslateWinState, hdc: HDC) {
         if let Some((pane_x, card1, card2_opt)) = compare_layout {
             surface.fill_rect(pane_x, 0, 1, h - footer_h, palette.border);
             let hdr_h = (34.0 * s).round() as i32;
-            let mini_w = (54.0 * s).round() as i32;
+            let mini_w = button_width(54.0, &[tr!("复制", "Copy")], s);
             let mini_h = (24.0 * s).round() as i32;
 
             let mut cards = vec![(
                 card1,
-                "识别原文",
+                tr!("识别原文", "Original text"),
                 BtnId::CardCopySource,
                 !st.source_full_text.trim().is_empty(),
             )];
             if let Some(card2) = card2_opt {
                 cards.push((
                     card2,
-                    "翻译结果",
+                    tr!("翻译结果", "Translation"),
                     BtnId::CardCopyTrans,
                     !st.full_translated.trim().is_empty(),
                 ));
@@ -832,7 +888,7 @@ fn render_translate_win(st: &mut TranslateWinState, hdc: HDC) {
                 draw_modern_button_themed(
                     &mut surface,
                     brc,
-                    "复制",
+                    tr!("复制", "Copy"),
                     ButtonStyle {
                         variant: ButtonVariant::Secondary,
                         hovered: st.hovered_btn == Some(btn_id),
@@ -858,10 +914,26 @@ fn render_translate_win(st: &mut TranslateWinState, hdc: HDC) {
         let by = fy + (footer_h - pt.btn_h) / 2;
         let has_words = !st.words.is_empty() || !st.source_full_text.trim().is_empty();
 
-        let cmp_w = (94.0 * s).round() as i32;
-        let ovl_w = (94.0 * s).round() as i32;
-        let trans_w = (92.0 * s).round() as i32;
-        let copy_w = (102.0 * s).round() as i32;
+        let copy_labels = [
+            tr!("复制选中", "Copy selected"),
+            tr!("复制全文", "Copy all"),
+        ];
+        let trans_labels = [
+            tr!("隐藏译文", "Hide translation"),
+            tr!("显示译文", "Show translation"),
+        ];
+        let ovl_labels = [
+            tr!("原图选字", "Select on image"),
+            tr!("译文覆盖", "Overlay"),
+        ];
+        let cmp_labels = [
+            tr!("隐藏原文", "Hide original"),
+            tr!("显示原文", "Show original"),
+        ];
+        let cmp_w = button_width(94.0, &cmp_labels, s);
+        let ovl_w = button_width(94.0, &ovl_labels, s);
+        let trans_w = button_width(92.0, &trans_labels, s);
+        let copy_w = button_width(102.0, &copy_labels, s);
 
         let cmp_rc = PhysicalRect::new(w - pad - cmp_w, by, cmp_w as u32, pt.btn_h as u32);
         let ovl_rc = PhysicalRect::new(cmp_rc.x - b_gap - ovl_w, by, ovl_w as u32, pt.btn_h as u32);
@@ -878,26 +950,10 @@ fn render_translate_win(st: &mut TranslateWinState, hdc: HDC) {
             pt.btn_h as u32,
         );
 
-        let copy_label = if has_sel {
-            "复制选中"
-        } else {
-            "复制全文"
-        };
-        let trans_label = if st.show_translation_pane {
-            "隐藏译文"
-        } else {
-            "显示译文"
-        };
-        let ovl_label = if st.show_translation_overlay {
-            "原图选字"
-        } else {
-            "译文覆盖"
-        };
-        let cmp_label = if st.show_compare_pane {
-            "隐藏原文"
-        } else {
-            "显示原文"
-        };
+        let copy_label = copy_labels[usize::from(!has_sel)];
+        let trans_label = trans_labels[usize::from(!st.show_translation_pane)];
+        let ovl_label = ovl_labels[usize::from(!st.show_translation_overlay)];
+        let cmp_label = cmp_labels[usize::from(!st.show_compare_pane)];
 
         draw_modern_button_themed(
             &mut surface,
@@ -971,7 +1027,14 @@ fn render_translate_win(st: &mut TranslateWinState, hdc: HDC) {
 
         // 左侧状态 / 错误原因 / 复制成功 Toast
         if let Some(toast) = st.toast {
-            let tw = (156.0 * s).round() as i32;
+            let toast = format!("✓ {toast}");
+            let tw = fit_width(
+                (156.0 * s).round() as i32,
+                &[&toast],
+                TextStyle::UiCaption,
+                20.0,
+                s,
+            );
             let th = (28.0 * s).round() as i32;
             let tr = PhysicalRect::new(pad, fy + (footer_h - th) / 2, tw as u32, th as u32);
             surface.fill_rounded_rect(tr, th as f32 * 0.5, palette.success_soft);
@@ -980,22 +1043,29 @@ fn render_translate_win(st: &mut TranslateWinState, hdc: HDC) {
                 y: tr.y,
                 width: tw,
                 height: th,
-                text: format!("✓ {toast}"),
+                text: toast,
                 style: TextStyle::UiCaption,
                 align: TextAlign::Center,
                 color: palette.success_text,
             });
         } else {
             let (status, color) = if st.ocr_loading {
-                ("正在识别图中文字...".to_string(), palette.text_hint)
+                (
+                    tr!("正在识别图中文字...", "Reading the text in the image...").to_string(),
+                    palette.text_hint,
+                )
             } else if let Some(err) = &st.ocr_error {
-                (format!("识别失败：{err}"), DANGER)
+                (trf!("识别失败：{err}", "Recognition failed: {err}"), DANGER)
             } else if st.lines.is_empty() {
-                ("未在截图中识别到文字".to_string(), palette.text_hint)
+                (
+                    tr!("未在截图中识别到文字", "No text found in the screenshot").to_string(),
+                    palette.text_hint,
+                )
             } else {
                 (
-                    format!(
+                    trf!(
                         "已识别 {} 行 · 左侧原图拖拽划选或右侧直接复制",
+                        "{} lines found · Drag on the image to select, or copy on the right",
                         st.lines.len()
                     ),
                     palette.text_hint,
@@ -1075,8 +1145,6 @@ unsafe extern "system" fn translate_wnd_proc(
                     let st = &mut *ptr;
                     st.ocr_loading = false;
                     st.provider = payload.provider;
-                    let title = HSTRING::from(format!("Din 文字识别与翻译 · {}", st.provider));
-                    let _ = SetWindowTextW(hwnd, &title);
                     match payload.result {
                         Ok(res) => {
                             st.words.clear();
@@ -1101,28 +1169,10 @@ unsafe extern "system" fn translate_wnd_proc(
                             st.source_full_text = res.full_text();
                             st.lines = res.lines;
                             st.ocr_error = None;
-                            let src_display = if st.source_full_text.trim().is_empty() {
-                                "未在选区内识别到文字。".to_string()
-                            } else {
-                                to_crlf(&st.source_full_text)
-                            };
-                            let _ = SetWindowTextW(st.source_edit, &HSTRING::from(src_display));
-                            if st.source_full_text.trim().is_empty() {
-                                let _ = SetWindowTextW(
-                                    st.trans_edit,
-                                    w!("请尝试放大选区或选择更清晰的文字区域。"),
-                                );
-                            }
                         }
-                        Err(e) => {
-                            st.ocr_error = Some(e.clone());
-                            let hint = format!(
-                                "识别失败：{e}\r\n\r\n排查建议：\r\n1. 打开托盘「设置中心 → 文字识别」\r\n2. 勾选「自动回退至 Windows 原生 OCR」或切换为 Windows 原生 OCR / AI 视觉模型 OCR"
-                            );
-                            let _ = SetWindowTextW(st.source_edit, &HSTRING::from(hint));
-                            let _ = SetWindowTextW(st.trans_edit, w!(""));
-                        }
+                        Err(e) => st.ocr_error = Some(e),
                     }
+                    set_ocr_texts(hwnd, st);
                     let _ = InvalidateRect(hwnd, None, false);
                 }
             }
@@ -1270,9 +1320,9 @@ unsafe extern "system" fn translate_wnd_proc(
                             let text = st.selected_text();
                             if !text.trim().is_empty() && write_text_to_clipboard(&text).is_ok() {
                                 st.toast = Some(if st.has_selection() {
-                                    "已复制选中文字"
+                                    tr!("已复制选中文字", "Selected text copied")
                                 } else {
-                                    "已复制全部原文"
+                                    tr!("已复制全部原文", "All original text copied")
                                 });
                             }
                         }
@@ -1280,7 +1330,7 @@ unsafe extern "system" fn translate_wnd_proc(
                             if !st.source_full_text.trim().is_empty()
                                 && write_text_to_clipboard(&st.source_full_text).is_ok()
                             {
-                                st.toast = Some("已复制识别原文");
+                                st.toast = Some(tr!("已复制识别原文", "Original text copied"));
                             }
                         }
                         BtnId::ToggleTranslate => {
@@ -1298,7 +1348,7 @@ unsafe extern "system" fn translate_wnd_proc(
                             if !st.full_translated.trim().is_empty()
                                 && write_text_to_clipboard(&st.full_translated).is_ok()
                             {
-                                st.toast = Some("已复制翻译结果");
+                                st.toast = Some(tr!("已复制翻译结果", "Translation copied"));
                             }
                         }
                         BtnId::ToggleOverlay => {
@@ -1352,9 +1402,9 @@ unsafe extern "system" fn translate_wnd_proc(
                     let text = st.selected_text();
                     if !text.trim().is_empty() && write_text_to_clipboard(&text).is_ok() {
                         st.toast = Some(if st.has_selection() {
-                            "已复制选中文字"
+                            tr!("已复制选中文字", "Selected text copied")
                         } else {
-                            "已复制全部原文"
+                            tr!("已复制全部原文", "All original text copied")
                         });
                         let _ = InvalidateRect(hwnd, None, false);
                     }

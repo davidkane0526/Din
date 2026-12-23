@@ -16,7 +16,7 @@ pub use draw::{
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect, Rgba, Tr};
 
 use self::draw::{
     dist_to_segment, draw_annotation, draw_styled_segment, draw_text_label, quad_bezier_bounds,
@@ -59,12 +59,12 @@ pub enum ShapeKind {
 impl ShapeKind {
     pub const ALL: [Self; 4] = [Self::Line, Self::Circle, Self::Ellipse, Self::Rect];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Line => "直线",
-            Self::Circle => "圆形",
-            Self::Ellipse => "椭圆",
-            Self::Rect => "矩形",
+            Self::Line => tr!("直线", "Line"),
+            Self::Circle => tr!("圆形", "Circle"),
+            Self::Ellipse => tr!("椭圆", "Ellipse"),
+            Self::Rect => tr!("矩形", "Rectangle"),
         }
     }
 
@@ -76,6 +76,18 @@ impl ShapeKind {
             Self::Rect => Self::Line,
         }
     }
+}
+
+/// 水印没有自定义文字时用的默认文字，跟随界面语言。
+const DEFAULT_WATERMARK: Tr = Tr("仅供内部使用", "Internal use only");
+
+pub fn default_watermark_text() -> &'static str {
+    DEFAULT_WATERMARK.text()
+}
+
+/// 是否仍是某种语言的默认水印文字（用户没有自己改过）。
+pub fn is_default_watermark(text: &str) -> bool {
+    text == DEFAULT_WATERMARK.0 || text == DEFAULT_WATERMARK.1
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,10 +105,10 @@ pub enum MosaicEffect {
 impl MosaicEffect {
     pub const ALL: [Self; 2] = [Self::Pixelate, Self::Blur];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Pixelate => "马赛克",
-            Self::Blur => "高斯模糊",
+            Self::Pixelate => tr!("马赛克", "Mosaic"),
+            Self::Blur => tr!("高斯模糊", "Gaussian blur"),
         }
     }
 }
@@ -484,7 +496,7 @@ impl Default for AnnotationCanvas {
             text_bold: true,
             text_italic: false,
             text_outline: true,
-            watermark_text: "仅供内部使用".into(),
+            watermark_text: default_watermark_text().into(),
             watermark_color: DEFAULT_WATERMARK_COLOR,
             watermark_size: 24,
             watermark_opacity: 28,
@@ -1514,7 +1526,7 @@ impl AnnotationCanvas {
         if self.editing_watermark {
             self.editing_watermark = false;
             if self.watermark_text.trim().is_empty() {
-                self.watermark_text = "仅供内部使用".into();
+                self.watermark_text = default_watermark_text().into();
                 self.sync_active_watermark();
             }
         }
