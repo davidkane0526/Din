@@ -2,6 +2,7 @@ pub mod clipboard;
 pub mod dpi;
 pub mod elevation;
 pub mod error;
+mod exit;
 pub mod hotkey;
 pub mod instance;
 mod language;
@@ -23,6 +24,7 @@ pub use elevation::{
     should_request_admin_on_startup, ELEVATED_HANDOFF_ARG,
 };
 pub use error::PlatformError;
+pub use exit::exit_now;
 pub use hotkey::{
     format_hotkey, is_capture_hotkey_id, parse_hotkey, HotKeyRegistration, ParsedHotKey,
     DEFAULT_CAPTURE_HOTKEY, DEFAULT_PIN_HOTKEY, DEFAULT_QUICK_COPY_HOTKEY,

@@ -29,42 +29,54 @@ jobs:
           $p = Start-Process -FilePath target/release/din.exe -PassThru -RedirectStandardError (Join-Path $dir stderr-snapshot.txt)
           if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; 'timed out' | Set-Content (Join-Path $dir timed-out.txt) }
           "exit $($p.ExitCode)" | Set-Content (Join-Path $dir exit.txt)
-      - name: quit with the settings window open
+      - name: real update, v0.6.25 to v0.6.26, old and new code
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
           Add-Type @'
           using System; using System.Runtime.InteropServices;
+          public struct R { public int L, T, Rt, B; }
           public static class W {
             [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
             [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
           }
           '@
-          Invoke-WebRequest https://github.com/davidkane0526/Din/releases/download/v0.6.26/din.exe -OutFile old.exe
-          foreach ($exe in 'old.exe', 'target/release/din.exe') {
-            foreach ($open in $false, $true) {
-              $name = if ($exe -eq 'old.exe') { 'old' } else { 'new' }
-              $p = Start-Process -FilePath $exe -PassThru -RedirectStandardError "shots/stderr-$name-$open.txt"; Start-Sleep 5
-              $h = [W]::FindWindowW('Din.ControllerWindow', [NullString]::Value)
-              if ($open) { [void][W]::PostMessageW($h, 0x111, [IntPtr]1007, [IntPtr]::Zero); Start-Sleep 4 }
-              $t = [Diagnostics.Stopwatch]::StartNew()
-              [void][W]::PostMessageW($h, 0x111, [IntPtr]1002, [IntPtr]::Zero)
-              if ($open) {
-                # 退出那一刻连拍，看窗口有没有失去材质变透明。
-                $frames = @()
-                while ($frames.Count -lt 40 -and $t.ElapsedMilliseconds -lt 6000) {
-                  $bmp = New-Object Drawing.Bitmap 1024, 768
-                  $g = [Drawing.Graphics]::FromImage($bmp)
-                  $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $g.Dispose()
-                  $frames += , @($t.ElapsedMilliseconds, $p.HasExited, $bmp)
-                  Start-Sleep -Milliseconds 40
-                }
-                foreach ($f in $frames) { $f[2].Save("$PWD/shots/quit_${name}_{0:d5}ms_exited-$($f[1]).png" -f [int]$f[0]) }
-              }
-              $killed = -not $p.WaitForExit(15000)
-              if ($killed) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
-              "$exe settings-open=$open hwnd=$h exit=$($p.ExitCode) killed=$killed after=$($t.ElapsedMilliseconds)ms" | Add-Content shots/quit.txt
+          [void][W]::SetProcessDPIAware()
+          function Grab { $b = New-Object Drawing.Bitmap 1024, 768; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose(); $b }
+          Get-Process SystemPropertiesAdvanced, rundll32 -ErrorAction SilentlyContinue | Out-Null
+          New-Item -ItemType Directory upd-old, upd-new | Out-Null
+          Invoke-WebRequest https://github.com/davidkane0526/Din/releases/download/v0.6.25/din.exe -OutFile upd-old/din.exe
+          # 用本分支代码编一个自称 v0.6.25 的版本，让它走真实的更新流程。
+          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "0\.6\.26"', 'version = "0.6.25"' | Set-Content Cargo.toml -NoNewline
+          cargo build --release
+          Copy-Item target/release/din.exe upd-new/din.exe
+          foreach ($name in 'old', 'new') {
+            $p = Start-Process -FilePath "$PWD/upd-$name/din.exe" -WorkingDirectory "$PWD/upd-$name" -PassThru -RedirectStandardError "shots/stderr-update-$name.txt"
+            Start-Sleep 6
+            $c = [W]::FindWindowW('Din.ControllerWindow', [NullString]::Value)
+            [void][W]::PostMessageW($c, 0x111, [IntPtr]1009, [IntPtr]::Zero); Start-Sleep 4
+            $s = [W]::FindWindowW('Din.SettingsWindow', [NullString]::Value)
+            $r = New-Object R; [void][W]::GetWindowRect($s, [ref]$r)
+            (Grab).Save("$PWD/shots/update_${name}_before.png")
+            [void][W]::SetCursorPos($r.L + 804, $r.T + 366); Start-Sleep -Milliseconds 300
+            [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+            $t = [Diagnostics.Stopwatch]::StartNew(); $keep = New-Object Collections.Queue; $end = $null; $after = 0
+            while ($after -lt 60 -and $t.ElapsedMilliseconds -lt 90000) {
+              $ms = $t.ElapsedMilliseconds; $gone = $p.HasExited
+              $keep.Enqueue(@($ms, $gone, (Grab)))
+              if ($gone) { if ($null -eq $end) { $end = $ms }; $after++ } elseif ($keep.Count -gt 60) { ($keep.Dequeue())[2].Dispose() }
             }
+            foreach ($f in $keep) { $f[2].Save("$PWD/shots/update_${name}_{0:d6}ms_exited-$($f[1]).png" -f [int]$f[0]); $f[2].Dispose() }
+            $code = if ($p.HasExited) { $p.ExitCode } else { 'running' }
+            Start-Sleep 5
+            $v = (Get-Item "upd-$name/din.exe").Length
+            $now = @(Get-Process din -ErrorAction SilentlyContinue).Count
+            "$name controller=$c settings=$s rect=$($r.L),$($r.T),$($r.Rt),$($r.B) exit=$code at=${end}ms size-after=$v running-after=$now" | Add-Content shots/update.txt
+            Get-Process din -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           }
       - name: push to ci/ui-language-shots
         if: always()
