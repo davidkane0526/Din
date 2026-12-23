@@ -12,8 +12,10 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::host::Screen;
+use din_core::ScreenCapture;
 use din_core::{tr, trf, MonitorInfo};
-use din_platform::{enumerate_monitors, local_datetime_stamp};
+use din_platform::local_datetime_stamp;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
@@ -165,7 +167,7 @@ pub fn default_export_log_dir() -> PathBuf {
 pub fn build_diagnostic_log(config: &AppConfig) -> String {
     let exported_at = local_datetime_stamp();
     let data_dir = AppConfig::app_data_dir();
-    let monitors = enumerate_monitors().map_err(|e| e.to_string());
+    let monitors = Screen.monitors().map_err(|e| e.to_string());
     let log_path = log_file_path();
     let error_log = match fs::read_to_string(&log_path) {
         Ok(content) => Ok(Some(content)),

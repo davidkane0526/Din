@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 
 use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect};
-use din_platform::{TrayMenuState, CMD_SETTINGS};
+use din_core::{TrayMenuState, CMD_SETTINGS};
 use windows::Win32::Foundation::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -474,7 +474,7 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         }
         Step::Translate => {
             set_scene(&format!("{t}_translate"));
-            let ocr = controller.borrow().config.to_ocr_config();
+            let ocr = crate::ocr_config::ocr_config(&controller.borrow().config);
             let _ = crate::translate_ui::spawn_translate_window(text_frame(), ocr);
         }
         Step::RecordResult => {

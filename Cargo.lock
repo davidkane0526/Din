@@ -45,6 +45,7 @@ dependencies = [
  "din-platform",
  "din-recorder",
  "din-stitch",
+ "din-ui-core",
  "png",
  "tracing",
  "windows",
@@ -102,6 +103,16 @@ name = "din-stitch"
 version = "0.6.31"
 dependencies = [
  "din-core",
+]
+
+[[package]]
+name = "din-ui-core"
+version = "0.6.31"
+dependencies = [
+ "din-core",
+ "din-stitch",
+ "png",
+ "windows",
 ]
 
 [[package]]

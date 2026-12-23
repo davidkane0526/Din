@@ -18,7 +18,7 @@ description: >-
   - `MINOR`：新增核心功能或重要模块升级（如新工具、热更新、新录屏模式）。
   - `PATCH`：Bug 修复、交互细节与性能微调。
   - 预发布版本使用 `-rc.N` / `-beta.N` 后缀（`scripts/publish_cnb_release.ps1` 会自动将含 `-` 的标签标记为 prerelease）。
-- 版本号**单一事实源**在根目录 `Cargo.toml` 的 `[workspace.package].version`，7 个子 crate 通过 `version.workspace = true` 自动继承；升级版本后运行一次 `cargo check` 或 `cargo test` 同步刷新 `Cargo.lock`。
+- 版本号**单一事实源**在根目录 `Cargo.toml` 的 `[workspace.package].version`，各子 crate 通过 `version.workspace = true` 自动继承；升级版本后运行一次 `cargo check` 或 `cargo test` 同步刷新 `Cargo.lock`。
 - Git 标签格式固定为 `vX.Y.Z`（触发 `.github/workflows/ci.yml` 自动构建与双平台发布）。
 
 ## 2. 收集版本变更

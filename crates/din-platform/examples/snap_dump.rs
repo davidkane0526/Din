@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use din_core::{virtual_bounds, PhysicalPoint};
 use din_platform::{
-    enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, SnapTracker, SnapUpdate,
+    enable_per_monitor_v2, enumerate_monitors, enumerate_visible_windows, SnapTracker,
 };
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -44,13 +44,13 @@ fn main() {
         for update in tracker.drain() {
             let at = started.elapsed().as_millis();
             match update {
-                SnapUpdate::Elements { hwnd, elements } => {
+                din_core::SnapUpdate::Elements { hwnd, elements } => {
                     println!("[{at:>4}ms] tree  {hwnd}: {} elements", elements.len());
                     for e in elements.iter().filter(|e| e.rect.contains(pt)) {
                         println!("          {:?}", e.rect);
                     }
                 }
-                SnapUpdate::Probe { hwnd, chain } => {
+                din_core::SnapUpdate::Probe { hwnd, chain } => {
                     println!("[{at:>4}ms] probe {hwnd} at {pt:?}");
                     for r in chain {
                         println!("          {r:?}");
