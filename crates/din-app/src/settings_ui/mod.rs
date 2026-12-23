@@ -292,10 +292,7 @@ pub(super) const MATERIAL_EDGE_THICKNESS_OPTIONS: [(u32, Tr); 8] = [
     (16, Tr::same("16 DIP")),
 ];
 
-pub(super) const MATERIAL_STYLE_OPTIONS: [(bool, Tr); 2] =
-    [(false, Tr("经典", "Classic")), (true, Tr("新样式", "New"))];
-
-/// 新样式的厚度：四个名称对应 DKMaterial 的预设档位。
+/// 材质厚度：四个名称对应 DKMaterial 的预设档位。
 pub(super) const MATERIAL_STYLE_THICKNESS_OPTIONS: [(u32, Tr); 7] = [
     (0, Tr("超薄", "Thinnest")),
     (17, Tr::same("17%")),
@@ -306,7 +303,7 @@ pub(super) const MATERIAL_STYLE_THICKNESS_OPTIONS: [(u32, Tr); 7] = [
     (100, Tr("厚", "Thick")),
 ];
 
-/// 新样式的强调色浓度与卡片底色共用的档位。
+/// 色调浓度与卡片底色共用的档位。
 pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, Tr); 9] = [
     (0, Tr("关", "Off")),
     (10, Tr::same("10%")),
@@ -327,14 +324,15 @@ pub(super) const MATERIAL_STYLE_PERCENT_OPTIONS: [(u32, Tr); 9] = [
 pub(super) struct MaterialRows {
     /// 色调与材质不透明度。
     pub base: bool,
+    /// 材质厚度与卡片底色：桌面亚克力、持久亚克力的参数。
     pub style: bool,
-    /// 新样式自己的参数。
-    pub style_params: bool,
+    /// 色调浓度，色调为「自动」时不着色。
     pub style_accent: bool,
-    /// 模糊、染色、叠层、饱和度、亮度。
-    pub classic: bool,
+    /// 模糊、饱和度、亮度：液态玻璃与高斯模糊没有材质厚度，仍单独调节。
+    pub optics: bool,
+    /// 染色与叠层，Aero 主窗口也用。
+    pub tinting: bool,
     pub luminosity: bool,
-    pub glass_tone: bool,
     /// 窗口圆角、阴影、玻璃厚度。
     pub shape: bool,
     /// 光照方向与边缘高光，厚度为 0 时没有边可照。
@@ -345,35 +343,31 @@ pub(super) struct MaterialRows {
 impl MaterialRows {
     pub fn of(set: &crate::config::MaterialSet<'_>) -> Self {
         let kind = set.kind;
-        let style = crate::material_host::style_supported(kind);
-        let new_style = style && set.style_new;
-        let popup_acrylic = matches!(kind, "desktop_acrylic" | "mica" | "mica_alt" | "aero");
-        let classic = !new_style && !matches!(kind, "alpha" | "solid");
+        let style = crate::material_host::uses_style(din_platform::MaterialKind::from_key(kind));
+        let optics = matches!(kind, "liquid_glass" | "gaussian_blur");
         let shape = !matches!(kind, "alpha" | "solid" | "gaussian_blur");
         Self {
             base: kind != "solid",
             style,
-            style_params: new_style,
-            style_accent: new_style && set.tint != "auto",
-            classic,
+            style_accent: style && set.tint != "auto",
+            optics,
+            tinting: optics || kind == "aero",
             // DKMaterial 不支持高斯模糊，由截图浮层的软件模糊绘制，会用到系统亮度。
-            luminosity: classic && (popup_acrylic || kind == "gaussian_blur"),
-            glass_tone: classic && (popup_acrylic || kind == "persistent_acrylic"),
+            luminosity: kind == "gaussian_blur",
             shape,
             edge_light: shape && set.edge_thickness > 0,
-            // 悬浮窗口固定单层直出，Mica 主窗口由系统绘制，两者都不读混合策略。
-            blend: classic && shape && !matches!(kind, "mica" | "mica_alt"),
+            // 悬浮窗口固定单层直出，其余材质的主窗口不读混合策略。
+            blend: matches!(kind, "liquid_glass" | "aero"),
         }
     }
 
     pub fn count(&self) -> i32 {
         1 + 2 * i32::from(self.base)
-            + i32::from(self.style)
-            + 2 * i32::from(self.style_params)
+            + 2 * i32::from(self.style)
             + i32::from(self.style_accent)
-            + 5 * i32::from(self.classic)
+            + 3 * i32::from(self.optics)
+            + 2 * i32::from(self.tinting)
             + i32::from(self.luminosity)
-            + i32::from(self.glass_tone)
             + 3 * i32::from(self.shape)
             + 2 * i32::from(self.edge_light)
             + i32::from(self.blend)
@@ -400,18 +394,6 @@ pub(super) const MATERIAL_EDGE_INTENSITY_OPTIONS: [(u32, &str); 7] = [
     (125, "125%"),
     (150, "150%"),
     (200, "200%"),
-];
-
-/// 防发灰强度：浅色主题抬高黑底上的亮度（地板），深色主题压低白底上的亮度（天花板）；0 = 关。
-pub(super) const MATERIAL_GLASS_TONE_OPTIONS: [(u32, Tr); 8] = [
-    (0, Tr("关", "Off")),
-    (20, Tr::same("20%")),
-    (40, Tr::same("40%")),
-    (50, Tr::same("50%")),
-    (60, Tr::same("60%")),
-    (70, Tr::same("70%")),
-    (85, Tr::same("85%")),
-    (100, Tr::same("100%")),
 ];
 
 pub(super) const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, Tr); 3] = [
@@ -596,13 +578,11 @@ pub(super) enum DropdownId {
     MaterialCornerRadius(bool),
     MaterialShadow(bool),
     MaterialEdgeThickness(bool),
-    MaterialStyle(bool),
     MaterialStyleThickness(bool),
     MaterialStyleAccent(bool),
     MaterialStyleFill(bool),
     MaterialEdgeLight(bool),
     MaterialEdgeIntensity(bool),
-    MaterialGlassTone(bool),
     MaterialBlendPolicy(bool),
     FloatingDockLayout,
     HistoryLimit,
@@ -1534,7 +1514,6 @@ pub(super) fn dropdown_option_count(dd_id: DropdownId) -> usize {
         }
         DropdownId::MaterialEdgeLight(_) => MATERIAL_EDGE_LIGHT_OPTIONS.len(),
         DropdownId::MaterialEdgeIntensity(_) => MATERIAL_EDGE_INTENSITY_OPTIONS.len(),
-        DropdownId::MaterialGlassTone(_) => MATERIAL_GLASS_TONE_OPTIONS.len(),
         DropdownId::PinGlowBrightness => PIN_GLOW_BRIGHTNESS_OPTIONS.len(),
         DropdownId::AnnoThickness => ANNO_THICKNESS_OPTIONS.len(),
         DropdownId::AnnoTextSize => ANNO_TEXT_SIZE_OPTIONS.len(),
@@ -3013,13 +2992,6 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
                 persist_config(st, material_toast(dark), false);
             }
         }
-        DropdownId::MaterialStyle(dark) => {
-            if let Some(&(v, _)) = MATERIAL_STYLE_OPTIONS.get(idx) {
-                st.config.set_material_style_new(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
         DropdownId::MaterialStyleThickness(dark) => {
             if let Some(&(v, _)) = MATERIAL_STYLE_THICKNESS_OPTIONS.get(idx) {
                 st.config.set_material_style_thickness(dark, v);
@@ -3051,13 +3023,6 @@ fn apply_dropdown_choice(st: &mut SettingsState, dd_id: DropdownId, idx: usize) 
         DropdownId::MaterialEdgeIntensity(dark) => {
             if let Some(&(v, _)) = MATERIAL_EDGE_INTENSITY_OPTIONS.get(idx) {
                 st.config.set_material_edge_intensity(dark, v);
-                sync_settings_material(st);
-                persist_config(st, material_toast(dark), false);
-            }
-        }
-        DropdownId::MaterialGlassTone(dark) => {
-            if let Some(&(v, _)) = MATERIAL_GLASS_TONE_OPTIONS.get(idx) {
-                st.config.set_material_glass_tone(dark, v);
                 sync_settings_material(st);
                 persist_config(st, material_toast(dark), false);
             }
@@ -3743,7 +3708,6 @@ mod tests {
         let cfg = AppConfig::default();
         for dark in [false, true] {
             let set = cfg.material_set(dark);
-            assert!(!set.style_new, "默认保持经典样式");
             let has = |opts: &[(u32, Tr)], v| opts.iter().any(|(o, _)| *o == v);
             assert!(has(&MATERIAL_STYLE_THICKNESS_OPTIONS, set.style_thickness));
             assert!(has(&MATERIAL_STYLE_PERCENT_OPTIONS, set.style_accent));
@@ -3755,25 +3719,27 @@ mod tests {
     fn material_card_lists_only_effective_params() {
         let mut cfg = AppConfig::default();
         cfg.set_material_tint(false, "indigo");
-        let mut rows = |kind: &str, new_style: bool| {
+        let mut rows = |kind: &str| {
             cfg.set_material_kind(false, kind);
-            cfg.set_material_style_new(false, new_style);
             MaterialRows::of(&cfg.material_set(false))
         };
-        assert_eq!(rows("solid", true).count(), 1);
-        assert_eq!(rows("alpha", true).count(), 3);
-        let acrylic = rows("desktop_acrylic", false);
-        assert!(acrylic.classic && acrylic.luminosity && acrylic.glass_tone && acrylic.blend);
-        assert_eq!(acrylic.count(), 17);
-        let styled = rows("desktop_acrylic", true);
-        assert!(styled.style_params && !styled.classic && !styled.glass_tone && !styled.blend);
-        assert_eq!(styled.count(), 12);
-        assert!(!rows("persistent_acrylic", false).luminosity);
-        let liquid = rows("liquid_glass", true);
-        assert!(!liquid.style && liquid.classic && !liquid.luminosity && !liquid.glass_tone);
-        let mica = rows("mica", true);
-        assert!(!mica.style && mica.classic && !mica.blend);
-        assert!(!rows("gaussian_blur", false).shape);
+        assert_eq!(rows("solid").count(), 1);
+        assert_eq!(rows("alpha").count(), 3);
+        // 亚克力与 Mica 只列材质厚度、色调浓度、卡片底色这一套。
+        for kind in ["desktop_acrylic", "persistent_acrylic", "mica", "mica_alt"] {
+            let r = rows(kind);
+            assert!(r.style && r.style_accent && !r.optics && !r.tinting && !r.blend);
+            assert_eq!(r.count(), 11, "{kind}");
+        }
+        let aero = rows("aero");
+        assert!(aero.style && aero.tinting && !aero.optics && aero.blend);
+        let liquid = rows("liquid_glass");
+        assert!(!liquid.style && liquid.optics && liquid.tinting && !liquid.luminosity);
+        let blur = rows("gaussian_blur");
+        assert!(!blur.shape && blur.optics && blur.luminosity && !blur.blend);
+        cfg.set_material_tint(false, "auto");
+        cfg.set_material_kind(false, "desktop_acrylic");
+        assert!(!MaterialRows::of(&cfg.material_set(false)).style_accent);
     }
 
     #[test]
@@ -3798,9 +3764,6 @@ mod tests {
             assert!(MATERIAL_LUMINOSITY_OPTIONS
                 .iter()
                 .any(|(v, _)| *v == set.luminosity));
-            assert!(MATERIAL_GLASS_TONE_OPTIONS
-                .iter()
-                .any(|(v, _)| *v == set.glass_tone));
             assert!(MATERIAL_EDGE_INTENSITY_OPTIONS
                 .iter()
                 .any(|(v, _)| *v == set.edge_intensity));

@@ -191,15 +191,11 @@ pub struct AppConfig {
     pub material_edge_light: u32,
     /// 浅色主题下立体边的高光强度（0..=200）。
     pub material_edge_intensity: u32,
-    /// 浅色主题下的防发灰强度（0..=100，0 = 关）：白色亚克力盖在黑色窗口上时保留的亮度（DKMaterial 亮度地板）。
-    pub material_glass_tone: u32,
-    /// 浅色主题是否使用 DKMaterial 1.3 的新材质样式（仅桌面亚克力、持久亚克力有效）。
-    pub material_style_new: bool,
-    /// 新样式的厚度（0..=100：0 超薄、33 薄、67 标准、100 厚）。
+    /// 材质厚度（0..=100：0 超薄、33 薄、67 标准、100 厚）。
     pub material_style_thickness: u32,
-    /// 新样式的强调色浓度（0..=100），颜色取自色调；色调为自动时不着色。
+    /// 色调浓度（0..=100），颜色取自色调；色调为自动时不着色。
     pub material_style_accent: u32,
-    /// 新样式叠加的卡片底色（0..=100）。
+    /// 叠加的卡片底色（0..=100）。
     pub material_style_fill: u32,
     /// 深色主题下的材质模式；以上 `material_*` 是浅色主题的那一套。
     pub dark_material_kind: String,
@@ -217,9 +213,6 @@ pub struct AppConfig {
     pub dark_material_edge_thickness: u32,
     pub dark_material_edge_light: u32,
     pub dark_material_edge_intensity: u32,
-    /// 深色主题下的防发灰强度（0..=100，0 = 关）：黑色亚克力盖在白色窗口上时压住的亮度（DKMaterial 亮度天花板）。
-    pub dark_material_glass_tone: u32,
-    pub dark_material_style_new: bool,
     pub dark_material_style_thickness: u32,
     pub dark_material_style_accent: u32,
     pub dark_material_style_fill: u32,
@@ -244,8 +237,10 @@ const MATERIAL_KIND_KEYS: [&str; 9] = [
 
 /// 玻璃厚度默认值：4 DIP、4 层、光从左上、标准强度。
 pub const DEFAULT_EDGE_THICKNESS: u32 = 4;
-/// 新材质样式的默认厚度（百分比，67 = 标准）。
+/// 材质厚度的默认值（百分比，67 = 标准）。
 pub const DEFAULT_STYLE_THICKNESS: u32 = 67;
+/// 选了色调时的默认浓度；色调为「自动」时不着色。
+pub const DEFAULT_STYLE_ACCENT: u32 = 40;
 pub const DEFAULT_EDGE_LIGHT: u32 = 315;
 pub const DEFAULT_EDGE_INTENSITY: u32 = 100;
 
@@ -269,8 +264,6 @@ pub struct MaterialSet<'a> {
     pub edge_thickness: u32,
     pub edge_light: u32,
     pub edge_intensity: u32,
-    pub glass_tone: u32,
-    pub style_new: bool,
     pub style_thickness: u32,
     pub style_accent: u32,
     pub style_fill: u32,
@@ -296,8 +289,6 @@ impl AppConfig {
                 edge_thickness: self.dark_material_edge_thickness,
                 edge_light: self.dark_material_edge_light,
                 edge_intensity: self.dark_material_edge_intensity,
-                glass_tone: self.dark_material_glass_tone,
-                style_new: self.dark_material_style_new,
                 style_thickness: self.dark_material_style_thickness,
                 style_accent: self.dark_material_style_accent,
                 style_fill: self.dark_material_style_fill,
@@ -319,8 +310,6 @@ impl AppConfig {
                 edge_thickness: self.material_edge_thickness,
                 edge_light: self.material_edge_light,
                 edge_intensity: self.material_edge_intensity,
-                glass_tone: self.material_glass_tone,
-                style_new: self.material_style_new,
                 style_thickness: self.material_style_thickness,
                 style_accent: self.material_style_accent,
                 style_fill: self.material_style_fill,
@@ -452,23 +441,6 @@ impl AppConfig {
         }
     }
 
-    pub fn set_material_glass_tone(&mut self, dark: bool, val: u32) {
-        let v = val.clamp(0, 100);
-        if dark {
-            self.dark_material_glass_tone = v;
-        } else {
-            self.material_glass_tone = v;
-        }
-    }
-
-    pub fn set_material_style_new(&mut self, dark: bool, on: bool) {
-        if dark {
-            self.dark_material_style_new = on;
-        } else {
-            self.material_style_new = on;
-        }
-    }
-
     pub fn set_material_style_thickness(&mut self, dark: bool, val: u32) {
         let v = val.min(100);
         if dark {
@@ -539,10 +511,8 @@ impl Default for AppConfig {
             material_edge_thickness: DEFAULT_EDGE_THICKNESS,
             material_edge_light: DEFAULT_EDGE_LIGHT,
             material_edge_intensity: DEFAULT_EDGE_INTENSITY,
-            material_glass_tone: 0,
-            material_style_new: false,
             material_style_thickness: DEFAULT_STYLE_THICKNESS,
-            material_style_accent: 0,
+            material_style_accent: DEFAULT_STYLE_ACCENT,
             material_style_fill: 0,
             dark_material_kind: "desktop_acrylic".into(),
             dark_material_blur: 28,
@@ -559,10 +529,8 @@ impl Default for AppConfig {
             dark_material_edge_thickness: DEFAULT_EDGE_THICKNESS,
             dark_material_edge_light: DEFAULT_EDGE_LIGHT,
             dark_material_edge_intensity: DEFAULT_EDGE_INTENSITY,
-            dark_material_glass_tone: 0,
-            dark_material_style_new: false,
             dark_material_style_thickness: DEFAULT_STYLE_THICKNESS,
-            dark_material_style_accent: 0,
+            dark_material_style_accent: DEFAULT_STYLE_ACCENT,
             dark_material_style_fill: 0,
             ocr_engine: "local".into(),
             ocr_fallback_windows: true,
@@ -979,14 +947,6 @@ impl AppConfig {
             self.material_edge_intensity
         ));
         out.push_str(&format!(
-            "material_glass_tone = {}\n",
-            self.material_glass_tone
-        ));
-        out.push_str(&format!(
-            "material_style_new = {}\n",
-            self.material_style_new
-        ));
-        out.push_str(&format!(
             "material_style_thickness = {}\n",
             self.material_style_thickness
         ));
@@ -1057,14 +1017,6 @@ impl AppConfig {
         out.push_str(&format!(
             "dark_material_edge_intensity = {}\n",
             self.dark_material_edge_intensity
-        ));
-        out.push_str(&format!(
-            "dark_material_glass_tone = {}\n",
-            self.dark_material_glass_tone
-        ));
-        out.push_str(&format!(
-            "dark_material_style_new = {}\n",
-            self.dark_material_style_new
         ));
         out.push_str(&format!(
             "dark_material_style_thickness = {}\n",
@@ -1213,6 +1165,8 @@ impl AppConfig {
         };
         // 旧版配置只有一套材质参数：没写深色那套时沿用浅色的设置。
         let mut dark_seen = [false; 4];
+        // [浅色, 深色]：旧配置里选的是「经典」样式。
+        let mut classic_style = [false; 2];
         for raw in src.lines() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -1455,15 +1409,9 @@ impl AppConfig {
                         cfg.dark_material_edge_intensity = n.clamp(0, 200);
                     }
                 }
-                "material_glass_tone" => {
-                    if let Ok(n) = val.parse::<u32>() {
-                        cfg.material_glass_tone = n.clamp(0, 100);
-                    }
-                }
+                // 0.6.28 及更早可以选「经典」样式，新配置不再写这一项。
                 "material_style_new" => {
-                    if let Ok(b) = val.parse::<bool>() {
-                        cfg.material_style_new = b;
-                    }
+                    classic_style[0] = val.parse::<bool>() == Ok(false);
                 }
                 "material_style_thickness" => {
                     if let Ok(n) = val.parse::<u32>() {
@@ -1480,15 +1428,9 @@ impl AppConfig {
                         cfg.material_style_fill = n.min(100);
                     }
                 }
-                "dark_material_glass_tone" => {
-                    if let Ok(n) = val.parse::<u32>() {
-                        cfg.dark_material_glass_tone = n.clamp(0, 100);
-                    }
-                }
+                // 0.6.28 及更早可以选「经典」样式，新配置不再写这一项。
                 "dark_material_style_new" => {
-                    if let Ok(b) = val.parse::<bool>() {
-                        cfg.dark_material_style_new = b;
-                    }
+                    classic_style[1] = val.parse::<bool>() == Ok(false);
                 }
                 "dark_material_style_thickness" => {
                     if let Ok(n) = val.parse::<u32>() {
@@ -1780,6 +1722,12 @@ impl AppConfig {
         }
         if !dark_seen[3] {
             cfg.dark_material_tint = cfg.material_tint.clone();
+        }
+        // 经典样式已去掉：浓度停在旧默认值 0 会让用户选过的色调消失，换成现在的默认浓度。
+        for (dark, classic) in [false, true].into_iter().zip(classic_style) {
+            if classic && cfg.material_set(dark).style_accent == 0 {
+                cfg.set_material_style_accent(dark, DEFAULT_STYLE_ACCENT);
+            }
         }
         cfg
     }
@@ -2238,6 +2186,27 @@ mod tests {
     }
 
     #[test]
+    fn classic_style_config_keeps_its_tint_visible() {
+        let old =
+            "material_tint = \"teal\"\nmaterial_style_new = false\nmaterial_style_accent = 0\n\
+                   dark_material_style_new = true\ndark_material_style_accent = 0\n";
+        let cfg = AppConfig::from_toml_str(old);
+        assert_eq!(cfg.material_style_accent, DEFAULT_STYLE_ACCENT);
+        assert_eq!(
+            cfg.dark_material_style_accent, 0,
+            "用户在新样式里选的「关」要保留"
+        );
+        // 保存后不再写旧开关，之后再选「关」也不会被改回默认浓度。
+        let saved = AppConfig {
+            material_style_accent: 0,
+            ..cfg
+        }
+        .to_toml_string();
+        assert!(!saved.contains("material_style_new"));
+        assert_eq!(AppConfig::from_toml_str(&saved).material_style_accent, 0);
+    }
+
+    #[test]
     fn removed_update_source_key_is_ignored() {
         let cfg = AppConfig::from_toml_str("update_source = \"cnb\"\nauto_check_update = false\n");
         assert!(!cfg.auto_check_update);
@@ -2270,18 +2239,14 @@ mod tests {
             dark_material_opacity: 82,
             dark_material_tint: "indigo".into(),
             material_edge_thickness: 8,
-            material_style_new: true,
             material_style_thickness: 33,
             material_style_accent: 40,
             material_style_fill: 20,
-            dark_material_style_new: true,
             dark_material_style_thickness: 100,
             dark_material_style_accent: 10,
             dark_material_style_fill: 60,
             material_edge_light: 0,
             material_edge_intensity: 150,
-            material_glass_tone: 60,
-            dark_material_glass_tone: 45,
             dark_material_edge_thickness: 0,
             dark_material_edge_light: 270,
             ocr_engine: "ai".into(),

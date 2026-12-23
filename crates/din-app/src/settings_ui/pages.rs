@@ -32,14 +32,14 @@ use super::{
     ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS,
     HISTORY_LIMIT_OPTIONS, LANGUAGE_OPTIONS, MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS,
     MATERIAL_BRIGHTNESS_OPTIONS, MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS,
-    MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_GLASS_TONE_OPTIONS,
-    MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS,
-    MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS,
-    MATERIAL_STYLE_OPTIONS, MATERIAL_STYLE_PERCENT_OPTIONS, MATERIAL_STYLE_THICKNESS_OPTIONS,
-    MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS,
-    PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS,
-    PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
-    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_KIND_OPTIONS,
+    MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS,
+    MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS, MATERIAL_STYLE_PERCENT_OPTIONS,
+    MATERIAL_STYLE_THICKNESS_OPTIONS, MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS,
+    OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS,
+    PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS,
+    SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
+    WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -417,18 +417,6 @@ fn render_material_set_card(
             ry += pt.row_h;
         }};
     }
-    if rows.style {
-        ctx.segmented_row(
-            ry,
-            tr!("材质样式", "Material style"),
-            None,
-            DropdownId::MaterialStyle(dark),
-            &MATERIAL_STYLE_OPTIONS.map(|(_, l)| l.text()),
-            usize::from(set.style_new),
-            ry < last_row_y,
-        );
-        ry += pt.row_h;
-    }
     slider!(
         tr!("材质不透明度", "Material opacity"),
         DropdownId::MaterialOpacity(dark),
@@ -436,7 +424,7 @@ fn render_material_set_card(
         set.opacity,
         "{}%"
     );
-    if rows.style_params {
+    if rows.style {
         named_slider!(
             tr!("材质厚度", "Material thickness"),
             DropdownId::MaterialStyleThickness(dark),
@@ -458,7 +446,7 @@ fn render_material_set_card(
             set.style_fill
         );
     }
-    if rows.classic {
+    if rows.optics {
         slider!(
             tr!("模糊强度", "Blur strength"),
             DropdownId::MaterialBlur(dark),
@@ -466,6 +454,8 @@ fn render_material_set_card(
             set.blur,
             "{}"
         );
+    }
+    if rows.tinting {
         slider!(
             tr!("染色强度", "Tint amount"),
             DropdownId::MaterialTintStrength(dark),
@@ -480,6 +470,8 @@ fn render_material_set_card(
             set.overlay,
             "{}%"
         );
+    }
+    if rows.optics {
         slider!(
             tr!("色彩饱和度", "Color saturation"),
             DropdownId::MaterialSaturation(dark),
@@ -503,34 +495,6 @@ fn render_material_set_card(
             set.luminosity,
             "{}%"
         );
-    }
-    if rows.glass_tone {
-        // 防发灰（DKMaterial 亮度曲线）：桌面亚克力、持久亚克力有效。
-        // 浅色：白色亚克力盖在黑色窗口上不发灰；深色：黑色亚克力盖在白色窗口上不发灰。
-        {
-            let idx = MATERIAL_GLASS_TONE_OPTIONS
-                .iter()
-                .position(|(v, _)| *v == set.glass_tone)
-                .unwrap_or(0);
-            let label = MATERIAL_GLASS_TONE_OPTIONS
-                .get(idx)
-                .map_or(tr!("关", "Off"), |(_, l)| l.text());
-            ctx.slider_row(
-                ry,
-                if dark {
-                    tr!("白底防发灰", "Prevent graying on white")
-                } else {
-                    tr!("黑底防发灰", "Prevent graying on black")
-                },
-                None,
-                DropdownId::MaterialGlassTone(dark),
-                MATERIAL_GLASS_TONE_OPTIONS.len(),
-                idx,
-                label,
-                ry < last_row_y,
-            );
-            ry += pt.row_h;
-        }
     }
     if rows.shape {
         slider!(
@@ -2471,27 +2435,21 @@ const SEARCH_INDEX: &[SearchEntry] = &[
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: Tr("材质样式", "Material style"),
+        title: Tr("材质厚度", "Material thickness"),
         desc: Tr(
-            "新样式 经典 材质厚度 色调浓度 卡片底色",
-            "New, classic, material thickness, tint strength, card fill",
+            "超薄 薄 标准 厚 亚克力",
+            "Thinnest, thin, normal, thick, acrylic",
         ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: Tr("黑底防发灰", "Prevent graying on black"),
-        desc: Tr(
-            "浅色 亚克力 发灰 亮度地板",
-            "Light theme, acrylic, gray, luminosity floor",
-        ),
+        title: Tr("色调浓度", "Tint strength"),
+        desc: Tr("着色 强调色", "Color, accent"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: Tr("白底防发灰", "Prevent graying on white"),
-        desc: Tr(
-            "深色 亚克力 发灰 亮度天花板",
-            "Dark theme, acrylic, gray, luminosity ceiling",
-        ),
+        title: Tr("卡片底色", "Card fill"),
+        desc: Tr("叠加 底色 发灰", "Overlay, fill, graying"),
     },
     SearchEntry {
         tab: SettingsTab::System,

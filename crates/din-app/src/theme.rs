@@ -82,7 +82,7 @@ impl MaterialTint {
         }
     }
 
-    /// 新材质样式的强调色（`0x00RRGGBB`）；`Auto` 不着色。
+    /// 材质的强调色（`0x00RRGGBB`）；`Auto` 不着色。
     pub const fn accent_rgb(self) -> Option<u32> {
         match self {
             Self::Auto => None,
