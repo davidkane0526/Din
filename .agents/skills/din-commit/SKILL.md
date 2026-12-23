@@ -33,7 +33,7 @@ description: >-
 | `style` | 仅代码格式调整（如 `rustfmt`）或纯视觉样式微调 |
 | `docs` | README、设计文档、注释、Skill 更新 |
 | `test` | 新增或修复单元测试 |
-| `ci` | GitHub Actions、CNB 同步与发布流水线变更 |
+| `ci` | GitHub Actions 与发布流水线变更 |
 | `build` | Cargo 依赖、编译选项、打包脚本调整 |
 | `chore` | 杂项维护、发版升版本号（如 `chore(release): 发布 v0.3.1`） |
 
@@ -64,11 +64,11 @@ fix(updater): 启用系统自动代理并绕过 GitHub API 403 限流
 
 ### 带正文的多要点提交
 ```text
-feat(updater): 支持 CNB/GitHub 更新源切换与应用内一键热更新
+feat(updater): 支持应用内一键热更新
 
-- 设置页新增更新源下拉项（自动 / CNB 国内源 / GitHub），并持久化至 config.toml
+- 设置页新增自动检查更新开关，并持久化至 config.toml
 - 内置零依赖 SHA-256 校验，下载安装包并校验通过后原子替换重启
-- CI 发版同步生成并上传 din.exe.sha256 至 GitHub 与 CNB Releases
+- CI 发版同步生成并上传 din.exe.sha256 至 GitHub Releases
 ```
 
 ### 版本发布提交
