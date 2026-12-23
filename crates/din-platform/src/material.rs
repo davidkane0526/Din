@@ -67,14 +67,14 @@ impl MaterialKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Solid => tr!("纯色（关闭材质）", "Solid color (material off)"),
-            Self::Mica => tr!("Mica 云母", "Mica"),
-            Self::MicaAlt => tr!("Mica Alt（深层云母）", "Mica Alt"),
+            Self::Mica => tr!("云母", "Mica"),
+            Self::MicaAlt => tr!("云母 Alt", "Mica Alt"),
             Self::DesktopAcrylic => tr!("桌面亚克力（推荐）", "Desktop acrylic (recommended)"),
-            Self::Aero => tr!("Aero 毛玻璃", "Aero glass"),
+            Self::Aero => tr!("Aero 玻璃", "Aero glass"),
             Self::GaussianBlur => tr!("高斯模糊", "Gaussian blur"),
-            Self::LiquidGlass => tr!("光学液态玻璃", "Liquid glass"),
-            Self::AlphaTransparency => tr!("透明混合", "Transparent"),
-            Self::PersistentAcrylic => tr!("持久亚克力", "Persistent acrylic"),
+            Self::LiquidGlass => tr!("液态玻璃", "Liquid glass"),
+            Self::AlphaTransparency => tr!("纯透明", "Transparent"),
+            Self::PersistentAcrylic => tr!("常驻亚克力", "Persistent acrylic"),
         }
     }
 
@@ -358,7 +358,7 @@ extern "system" {
 }
 
 /// 材质外观参数配置。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassParams {
     pub rgb: u32,
     pub blur: f32,
@@ -413,7 +413,7 @@ impl GlassParams {
 
 /// 玻璃厚度：沿玻璃轮廓内侧画一圈倒角高光，让面板看起来有厚度；开启玻璃样式时边缘还会折射背景。
 ///
-/// 由桌面亚克力（3）、液态玻璃（6）、持久亚克力（8）画在背后的伴生玻璃里；其他材质不画。
+/// 由桌面亚克力（3）、液态玻璃（6）、常驻亚克力（8）画在背后的伴生玻璃里；其他材质不画。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassEdge {
     /// 整条立体边的宽度（0–16 DIP），0 = 不画。
@@ -450,7 +450,7 @@ impl GlassEdge {
 
 /// 玻璃样式（DKMaterial 1.3 预览）：由厚度统一决定模糊、饱和度与明暗，颜色取自背景。
 ///
-/// 只有桌面亚克力（3）和持久亚克力（8）会画；设置后这两种材质不再使用 [`GlassParams`] 的
+/// 只有桌面亚克力（3）和常驻亚克力（8）会画；设置后这两种材质不再使用 [`GlassParams`] 的
 /// 颜色、模糊、染色、叠层、饱和度、亮度和系统亮度。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassStyle {
@@ -460,7 +460,7 @@ pub struct GlassStyle {
     pub accent_rgb: u32,
     /// 强调色浓度 0..=1，0 = 不着色。
     pub accent: f32,
-    /// 整块玻璃上叠的卡片底色 0..=1。
+    /// 整块玻璃上叠的底色浓度 0..=1。
     pub fill: f32,
 }
 

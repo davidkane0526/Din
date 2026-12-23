@@ -120,7 +120,7 @@ impl DkmPanelSlot {
             )
             .ok()?
         };
-        let mat = WindowMaterial::new_floating(
+        let mat = WindowMaterial::new_floating_unhidden(
             hwnd,
             self.role,
             corner_radius_dip,
@@ -130,6 +130,19 @@ impl DkmPanelSlot {
         self.hwnd = Some(hwnd);
         self.material = Some(mat);
         Some(hwnd)
+    }
+
+    /// 提前建好隐藏的窗口和玻璃。玻璃特效由 DWM 异步编译，要几十毫秒；等面板要出现时才建，
+    /// 面板就会晚到好几帧。
+    fn prepare(&mut self, owner: HWND, monitor: PhysicalRect, scale: f32) {
+        let px = |dip: f32| (dip * scale).round() as u32;
+        // 尺寸只是占位，显示时会改；太小会让玻璃厚度停用，到时又要重新编译。
+        let rect = PhysicalRect::new(monitor.x, monitor.y, px(400.0), px(120.0));
+        let _ = self.ensure_window(owner, rect, 10.0);
+        if let Some(mat) = self.material.as_mut() {
+            mat.on_resize(rect.width, rect.height, 96.0 * scale);
+            mat.set_visible(false);
+        }
     }
 
     fn hide(&mut self) {
@@ -201,6 +214,11 @@ impl DkmPanelSlot {
         }
 
         let moved_or_shown = !self.visible || self.last_rect != rect;
+        if !self.visible {
+            if let Some(mat) = self.material.as_ref() {
+                mat.hide_until_ready();
+            }
+        }
         if moved_or_shown {
             unsafe {
                 let _ = SetWindowPos(
@@ -286,6 +304,7 @@ impl OverlayPanels {
             return;
         }
         let mat_fp = material_config_fingerprint();
+        let toolbar_was_shown = self.toolbar.visible;
 
         // 1. 快捷键提示卡
         if session.show_shortcut_guide() {
@@ -537,6 +556,37 @@ impl OverlayPanels {
         } else {
             self.style_popover.hide();
         }
+
+        self.prepare_next(session, toolbar_was_shown);
+    }
+
+    /// 备好一个还没建的面板。截图一开始先备工具栏；其余的在工具栏出现之后的刷新里
+    /// 每次备一个，不挤在同一帧里。
+    fn prepare_next(&mut self, session: &CaptureSession, toolbar_was_shown: bool) {
+        let next = if self.toolbar.hwnd.is_none() {
+            &mut self.toolbar
+        } else if toolbar_was_shown {
+            let rest = [
+                &mut self.style_bar,
+                &mut self.toolbar_menu,
+                &mut self.style_popover,
+            ];
+            match rest.into_iter().find(|p| p.hwnd.is_none()) {
+                Some(p) => p,
+                None => return,
+            }
+        } else {
+            return;
+        };
+        let Some(mon) = session
+            .monitors
+            .iter()
+            .find(|m| m.bounds.contains(session.cursor))
+            .or(session.monitors.first())
+        else {
+            return;
+        };
+        next.prepare(self.owner, mon.bounds, mon.scale_factor().clamp(1.0, 3.0));
     }
 }
 

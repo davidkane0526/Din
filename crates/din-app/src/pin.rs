@@ -717,11 +717,7 @@ unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
         crate::tray_menu::PopupEntry::Separator,
         item(
             CMD_PIN_TOPMOST,
-            if state.topmost {
-                tr!("✓ 窗口置顶", "✓ Keep on top")
-            } else {
-                tr!("窗口置顶", "Keep on top")
-            },
+            tr!("窗口置顶", "Keep on top"),
             state.topmost,
         ),
         item(CMD_PIN_COLLAPSE, collapse_text, false),
