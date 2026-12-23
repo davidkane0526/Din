@@ -147,14 +147,14 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 
 8 个 crate 保持清晰的单向依赖，不跨层耦合：
 
-- `crates/din-core`：纯几何、物理像素、色彩/HDR 色调映射与图像编解码；**禁止引入任何 Win32 依赖**。
-- `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、图标与主题；除文字与标注的 Direct2D 实现外**禁止调用系统接口**，CI 会在 Linux 上编译检查。
+- `crates/din-core`：纯几何、物理像素、色彩/HDR 色调映射、图像编解码与平台接口（`platform.rs`）；**禁止引入任何 Win32 依赖**。
+- `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、配置，以及各窗口的状态、布局与绘制；除文字与标注的 Direct2D 实现外**禁止调用系统接口**，CI 会在 Linux 上编译检查。
 - `crates/din-platform`：Windows HAL（DPI、多屏、热键、托盘、剪贴板、单实例、内存修剪）。
 - `crates/din-capture`：DXGI / GDI 抓屏与 DWM / UIA 智能吸附。
 - `crates/din-ocr`：多引擎 OCR（本地 MMMojo / Windows 原生 / PP-OCR / AI 三协议）与翻译。
 - `crates/din-stitch`：双向滚动长截图拼接算法。
 - `crates/din-recorder`：原生 Media Foundation MP4 与零依赖 GIF89a 编码。
-- `crates/din-app`：主事件循环、各窗口的 Win32 宿主、配置持久化与在线更新。
+- `crates/din-app`：主事件循环、各窗口的 Win32 宿主与在线更新。
 
 ### 2. 轻量单文件约束
 

@@ -137,8 +137,8 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 
 | Crate | 职责 |
 | :--- | :--- |
-| `din-core` | 物理像素几何、色彩与 HDR ACES 色调映射、帧缓冲及 PNG 编解码，以及吸附窗口、材质取值等共用数据类型（无 Win32 依赖） |
-| `din-ui-core` | 界面核心：9 图层增量渲染画布、标注、截图会话状态机、图标与主题。与平台无关，只有文字和标注加速有单独的 Windows 实现 |
+| `din-core` | 物理像素几何、色彩与 HDR ACES 色调映射、帧缓冲及 PNG 编解码，共用数据类型，以及移植时要实现的截屏、快捷键与托盘接口（无 Win32 依赖） |
+| `din-ui-core` | 界面核心：9 图层增量渲染画布、截图会话状态机，以及配置和各窗口的状态、布局与绘制。与平台无关，只有文字和标注加速有单独的 Windows 实现 |
 | `din-platform` | Windows 系统抽象：PerMonitorV2 DPI、单实例锁、多屏枚举、热键、托盘、剪贴板、注册表设置与内存修剪 |
 | `din-capture` | 屏幕采集后端：DXGI Desktop Duplication 与可复用带光标 GDI 抓屏器 |
 | `din-ocr` | 多引擎 OCR 抽象（Local MMMojo / Windows 原生 / PP-OCR / AI 三协议）、二维码解析与按需翻译 |
