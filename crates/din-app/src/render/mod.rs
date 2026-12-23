@@ -1339,7 +1339,7 @@ mod tests {
 
     #[test]
     fn incremental_render_matches_full_render_pixel_for_pixel() {
-        use din_platform::{SnapElement, SnapWindow};
+        use din_core::{SnapElement, SnapWindow};
         let bounds = PhysicalRect::new(0, 0, 1280, 800);
         let mut pixels = vec![0u8; 1280 * 800 * 4];
         for y in 0..800usize {
@@ -1668,11 +1668,11 @@ mod tests {
 
         // 5.8 工具栏二维码图标出现、点击展开悬浮菜单、切换与复制反馈及收起增量渲染校验
         session.set_qr_results(vec![
-            din_ocr::QrDetection {
+            din_core::QrDetection {
                 text: "https://github.com/davidkane0526/Din".into(),
                 is_url: true,
             },
-            din_ocr::QrDetection {
+            din_core::QrDetection {
                 text: "Din 二维码纯文本内容".into(),
                 is_url: false,
             },

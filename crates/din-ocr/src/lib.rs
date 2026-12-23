@@ -15,7 +15,7 @@ pub use local_ocr::{
     LocalOcrEngine,
 };
 pub use pp_ocr::{PpOcrConfig, PpOcrEngine};
-pub use qr::{decode_qr_bgra, is_safe_http_url, QrDetection};
+pub use qr::decode_qr_bgra;
 pub use translate::{
     auto_target_lang, ocr_and_translate, AiTranslator, AiTranslatorConfig, FreeWebTranslator,
     TranslateError, TranslateLine, TranslateRequest, TranslateResult, Translator, TranslatorKind,

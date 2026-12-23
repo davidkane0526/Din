@@ -6,15 +6,14 @@
 //! - 同步 DWM 深浅标题栏属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`）、透明客户区扩展（`DwmExtendFrameIntoClientArea`）
 //!   以及屏蔽截屏属性（`WDA_EXCLUDEFROMCAPTURE` 透传至 `DKMaterial.BackdropHost`）。
 
-use din_core::{tr, trf};
+use din_core::{tr, trf, BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::sync::Once;
 
 use din_platform::{
-    find_backdrop_host_hwnd, material_ready, BlendPolicy, GlassEdge, GlassFlags, GlassParams,
-    GlassStyle, MaterialBackend, MaterialFallbackReason, MaterialKind, MaterialResult,
-    MaterialSession, SurfaceRole,
+    find_backdrop_host_hwnd, material_ready, GlassFlags, GlassParams, MaterialBackend,
+    MaterialFallbackReason, MaterialResult, MaterialSession, SurfaceRole,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};

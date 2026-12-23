@@ -52,7 +52,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::canvas::COLOR_PALETTE;
-use crate::config::{apply_auto_start, AnnotationPrefs, AppConfig, DataDirSwitchOutcome};
+use crate::config::{AnnotationPrefs, AppConfig, DataDirSwitchOutcome};
 use crate::floating_ui::{
     apply_cursor, apply_window_app_icon, blit_surface_with_overlay_mode, mouse_point,
     track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
@@ -334,7 +334,7 @@ pub(super) struct MaterialRows {
 impl MaterialRows {
     pub fn of(set: &crate::config::MaterialSet<'_>) -> Self {
         let kind = set.kind;
-        let style = crate::material_host::uses_style(din_platform::MaterialKind::from_key(kind));
+        let style = crate::material_host::uses_style(din_core::MaterialKind::from_key(kind));
         let optics = matches!(kind, "liquid_glass" | "gaussian_blur");
         let shape = !matches!(kind, "alpha" | "solid" | "gaussian_blur");
         Self {
@@ -1439,7 +1439,7 @@ fn persist_config(st: &mut SettingsState, notice: &str, sync_autostart: bool) {
         // 管理员开机自启动由计划任务拉起时，普通 Run 注册表项必须移除，
         // 否则普通权限实例可能先抢到单实例锁，管理员实例反而退出。
         let registry_autostart = st.config.auto_start && !st.config.admin_auto_start;
-        if let Err(err) = apply_auto_start(registry_autostart) {
+        if let Err(err) = din_platform::apply_auto_start(registry_autostart) {
             error!("failed to sync auto-start registry: {err}");
         }
     }

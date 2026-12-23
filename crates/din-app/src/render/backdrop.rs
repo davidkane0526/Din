@@ -6,8 +6,8 @@
 //! 效果与系统亚克力一致，并跟随设置里的材质模式、模糊半径与背景不透明度。
 //! 材质模式为"纯色"时保持原来的不透明底色。
 
+use din_core::MaterialKind;
 use din_core::{PhysicalRect, Rgba};
-use din_platform::MaterialKind;
 
 use super::surface::{sd_rounded_box, Surface, UnmaskedBackdrop};
 use crate::material_host::{active_config, MaterialConfig};

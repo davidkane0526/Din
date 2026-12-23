@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Once};
 
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect};
 use din_platform::{
-    read_clipboard_content, write_text_to_clipboard, ClipboardContent, SnapTracker, SnapWindow,
+    read_clipboard_content, write_text_to_clipboard, ClipboardContent, SnapTracker,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -121,7 +121,7 @@ impl Drop for BackBuffer {
     }
 }
 
-type PendingQrResult = Arc<Mutex<Option<(u64, Vec<din_ocr::QrDetection>)>>>;
+type PendingQrResult = Arc<Mutex<Option<(u64, Vec<din_core::QrDetection>)>>>;
 
 struct SharedState {
     controller: HWND,
@@ -366,7 +366,7 @@ impl ActiveOverlay {
         controller: HWND,
         monitors: Vec<MonitorInfo>,
         snapshot: CapturedFrame,
-        snap_windows: Vec<SnapWindow>,
+        snap_windows: Vec<din_core::SnapWindow>,
         snap_tracker: SnapTracker,
         options: OverlayOptions,
     ) -> Result<Self, windows::core::Error> {
@@ -1104,7 +1104,7 @@ fn execute_toolbar_action(shared: &mut SharedState, action: ToolbarAction) {
         }
         ToolbarAction::QrOpenUrl => {
             if let Some(qr) = shared.session.current_qr() {
-                if qr.is_url && din_ocr::is_safe_http_url(&qr.text) {
+                if qr.is_url && din_core::is_safe_http_url(&qr.text) {
                     let _ = std::process::Command::new("explorer.exe")
                         .arg(&qr.text)
                         .spawn();

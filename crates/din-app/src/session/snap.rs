@@ -1,7 +1,7 @@
 //! 元素吸附的纯匹配逻辑：合并点查询链与窗口元素树，生成由内到外的候选层级。
 
 use din_core::{insert_by_key, PhysicalPoint, PhysicalRect};
-use din_platform::{SnapElement, SnapUpdate, SnapWindow};
+use din_core::{SnapElement, SnapUpdate, SnapWindow};
 
 use super::{CaptureSession, DragMode};
 

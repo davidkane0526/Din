@@ -8,8 +8,8 @@
 
 mod layout;
 mod snap;
+use din_core::SnapWindow;
 use din_core::{tr, trf, CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
-use din_platform::SnapWindow;
 
 use crate::canvas::{
     AnnotationCanvas, ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode,
@@ -452,7 +452,7 @@ pub struct CaptureSession {
     pub color_picker: Option<ColorPickerState>,
     pub size_editor: Option<SizeEditorState>,
     pub hovered_size_badge: bool,
-    pub qr_results: Vec<din_ocr::QrDetection>,
+    pub qr_results: Vec<din_core::QrDetection>,
     pub qr_index: usize,
     pub qr_copied: bool,
     pub shift_down: bool,
@@ -687,7 +687,7 @@ impl CaptureSession {
     }
 
     /// 写入后台线程解码得到的二维码结果并刷新工具栏悬浮态。
-    pub fn set_qr_results(&mut self, results: Vec<din_ocr::QrDetection>) {
+    pub fn set_qr_results(&mut self, results: Vec<din_core::QrDetection>) {
         self.qr_results = results;
         self.qr_index = 0;
         self.qr_copied = false;
@@ -698,7 +698,7 @@ impl CaptureSession {
     }
 
     /// 返回当前展示的二维码识别项。
-    pub fn current_qr(&self) -> Option<&din_ocr::QrDetection> {
+    pub fn current_qr(&self) -> Option<&din_core::QrDetection> {
         self.qr_results.get(self.qr_index)
     }
 
@@ -2082,7 +2082,7 @@ fn resize_rect(origin: PhysicalRect, handle: ResizeHandle, pt: PhysicalPoint) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use din_platform::SnapElement;
+    use din_core::SnapElement;
 
     fn test_session() -> CaptureSession {
         let bounds = PhysicalRect::new(0, 0, 1920, 1080);
@@ -2517,11 +2517,11 @@ mod tests {
         assert!(s.qr_menu_layout().is_none());
 
         s.set_qr_results(vec![
-            din_ocr::QrDetection {
+            din_core::QrDetection {
                 text: "https://example.com/qr".into(),
                 is_url: true,
             },
-            din_ocr::QrDetection {
+            din_core::QrDetection {
                 text: "纯文本二维码".into(),
                 is_url: false,
             },

@@ -295,7 +295,7 @@ impl CaptureSession {
         } else {
             0
         };
-        let can_open = qr.is_url && din_ocr::is_safe_http_url(&qr.text);
+        let can_open = qr.is_url && din_core::is_safe_http_url(&qr.text);
 
         let sanitized = qr.text.replace(['\r', '\n', '\t'], " ");
         let raw_text_w =
