@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "din-app"
-version = "0.6.31"
+version = "0.6.32"
 dependencies = [
  "din-capture",
  "din-core",
@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "din-capture"
-version = "0.6.31"
+version = "0.6.32"
 dependencies = [
  "din-core",
  "thiserror",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "din-core"
-version = "0.6.31"
+version = "0.6.32"
 dependencies = [
  "png",
  "thiserror",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "din-ocr"
-version = "0.6.31"
+version = "0.6.32"
 dependencies = [
  "din-core",
  "rqrr",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "din-platform"
-version = "0.6.31"
+version = "0.6.32"
 dependencies = [
  "din-core",
  "thiserror",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "din-recorder"
-version = "0.6.31"
+version = "0.6.32"
 dependencies = [
  "din-core",
  "tracing",
@@ -100,14 +100,14 @@ dependencies = [
 
 [[package]]
 name = "din-stitch"
-version = "0.6.31"
+version = "0.6.32"
 dependencies = [
  "din-core",
 ]
 
 [[package]]
 name = "din-ui-core"
-version = "0.6.31"
+version = "0.6.32"
 dependencies = [
  "din-core",
  "din-stitch",
