@@ -356,6 +356,8 @@ extern "system" {
         accent: f32,
         fill: f32,
     ) -> i32;
+    fn din_material_ready(hwnd: usize) -> i32;
+    fn din_material_host(hwnd: usize) -> usize;
 }
 
 /// 材质外观参数配置。
@@ -655,6 +657,18 @@ pub fn detach_thread_sessions() {
     for hwnd in LIVE_SESSIONS.take_thread(unsafe { GetCurrentThreadId() }) {
         unsafe { dkm_detach(hwnd) };
     }
+}
+
+/// `hwnd` 背后的玻璃特效是否已编译好。编译在挂载之后异步进行，完成前玻璃是空的；
+/// 结果随本线程的消息循环到达，等待时要继续处理消息。没有玻璃的窗口始终返回 `true`。
+pub fn material_ready(hwnd: HWND) -> bool {
+    unsafe { din_material_ready(hwnd.0 as usize) != 0 }
+}
+
+/// `hwnd` 背后的伴生玻璃窗口；Mica、纯色等没有伴生窗口的材质返回 `None`。
+pub fn material_host(hwnd: HWND) -> Option<HWND> {
+    let host = unsafe { din_material_host(hwnd.0 as usize) };
+    (host != 0).then_some(HWND(host as *mut core::ffi::c_void))
 }
 
 /// 绑定单个 `HWND` 的 RAII 材质会话，析构时自动 `dkm_detach`。

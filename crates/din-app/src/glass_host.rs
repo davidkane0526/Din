@@ -155,8 +155,6 @@ struct PanelState {
     want: Frame,
     /// 标准窗口模式下客户区是否带 Alpha（Mica / Aero 由 DWM 从客户区背后透出）。
     translucent: bool,
-    /// 首帧不透明呈现：伴生材质还没合成上屏时标题栏先用不透明底色。
-    first_frame_opaque: bool,
     /// 当前已落地的形态。
     active: Frame,
     hover: Option<CaptionButton>,
@@ -278,28 +276,18 @@ pub(crate) fn set_panel_frame(hwnd: HWND, companion: bool, translucent: bool) {
 ///
 /// 面板首次打开时调用：先隐藏创建、设好状态与材质，再调用本函数，最后显示。这样窗口一出现
 /// 就是最终样子，不会先闪一下系统标题栏或空白的分层窗口。调用方不能持有面板状态的借用。
+/// 玻璃特效编译好之前窗口照常显示、但不出现在屏幕上，见 [`crate::first_frame`]。
 pub(crate) fn prepare_for_show(hwnd: HWND) {
     if hwnd.0.is_null() {
         return;
     }
+    crate::first_frame::hide_until_ready(hwnd);
     unsafe {
         sync_mode(hwnd);
         if is_glass_panel(hwnd) {
             present(hwnd, window_scale_factor(hwnd));
         }
     }
-}
-
-/// 设置面板首帧是否不透明呈现（伴生材质首帧合成完成前使用）。
-pub(crate) fn set_first_frame_opaque(hwnd: HWND, opaque: bool) {
-    if hwnd.0.is_null() {
-        return;
-    }
-    PANELS.with(|m| {
-        if let Some(st) = m.borrow_mut().get_mut(&key(hwnd)) {
-            st.first_frame_opaque = opaque;
-        }
-    });
 }
 
 /// 窗口已显示后立即同步提交一帧分层画面，避免首次 `ShowWindow` 后分层表面停留在透明空帧。
@@ -1146,12 +1134,12 @@ unsafe fn present_inner(hwnd: HWND, scale: f32) {
     );
 }
 
-/// 标题栏底色是否半透明：伴生玻璃或 DWM 材质会从背后透出来，首帧先用不透明底色。
+/// 标题栏底色是否半透明：伴生玻璃或 DWM 材质会从背后透出来。
 fn caption_translucent(hwnd: HWND) -> bool {
     PANELS.with(|m| {
-        m.borrow().get(&key(hwnd)).is_some_and(|st| {
-            !st.first_frame_opaque && (st.active == Frame::Layered || st.translucent)
-        })
+        m.borrow()
+            .get(&key(hwnd))
+            .is_some_and(|st| st.active == Frame::Layered || st.translucent)
     })
 }
 
