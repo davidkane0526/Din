@@ -58,9 +58,7 @@ use crate::floating_ui::{
     track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
 };
 use crate::icons::{draw_settings_icon, SettingsIconKind};
-use crate::material_host::{
-    active_palette, flush_composition, set_active_config, MaterialConfig, WindowMaterial,
-};
+use crate::material_host::{active_palette, set_active_config, MaterialConfig, WindowMaterial};
 use crate::render::Surface;
 use crate::text::FontSet;
 use crate::theme::PanelTheme;
@@ -774,7 +772,6 @@ struct SettingsState {
     edit_bg_brush: HBRUSH,
     material: WindowMaterial,
     /// 伴生材质首帧未合成上屏前先不透明呈现，避免透明到磨砂的可见过渡。
-    material_first_frame_pending: bool,
     syncing_edit: bool,
     scale: f32,
     width: i32,
@@ -1136,7 +1133,6 @@ fn open_settings_window_inner(
             inline_edit_font,
             edit_bg_brush,
             material,
-            material_first_frame_pending: true,
             syncing_edit: false,
             scale,
             width: cw,
@@ -1184,9 +1180,6 @@ fn open_settings_window_inner(
         }
     });
 
-    // 首帧不透明：伴生材质合成是异步的，先以实色呈现，
-    // 等材质首帧上屏后再切回半透明，避免透明到磨砂的可见过渡。
-    crate::glass_host::set_first_frame_opaque(hwnd, true);
     crate::glass_host::prepare_for_show(hwnd);
     bring_settings_to_front(hwnd);
     Ok(())
@@ -1243,7 +1236,7 @@ fn bring_settings_to_front(hwnd: HWND) {
     // 首次 ShowWindow 期间 WM_SHOWWINDOW 到达时 IsWindowVisible 仍为 false，
     // 伴生 BackdropHost 会跳过展示；窗口正式可见后再补一次尺寸与分层提交，确保单次点击即见界面。
     crate::glass_host::present_now(hwnd);
-    let first_frame_pending = SETTINGS_WIN.with(|slot| {
+    SETTINGS_WIN.with(|slot| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
                 if st.width > 0 && st.height > 0 {
@@ -1251,27 +1244,9 @@ fn bring_settings_to_front(hwnd: HWND) {
                         .on_resize(st.width as u32, st.height as u32, 96.0 * st.scale);
                 }
                 st.material.sync();
-                return st.material_first_frame_pending;
             }
         }
-        false
     });
-    if first_frame_pending {
-        // 等伴生材质首帧真正合成上屏，再切回半透明调色板重绘。
-        flush_composition();
-        SETTINGS_WIN.with(|slot| {
-            if let Ok(mut guard) = slot.try_borrow_mut() {
-                if let Some(st) = guard.as_mut() {
-                    st.material_first_frame_pending = false;
-                }
-            }
-        });
-        crate::glass_host::set_first_frame_opaque(hwnd, false);
-        crate::glass_host::present_now(hwnd);
-        unsafe {
-            let _ = InvalidateRect(hwnd, None, false);
-        }
-    }
 }
 
 fn sync_cached_update_into_state(st: &mut SettingsState) {
@@ -1592,7 +1567,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
 
     let pt = settings_theme(st.scale);
     let s = pt.scale;
-    let translucent = st.material.is_translucent() && !st.material_first_frame_pending;
+    let translucent = st.material.is_translucent();
     let palette = active_palette(translucent);
     let (material_status, material_ok) = st.material.status_brief();
     let sidebar_w = settings_sidebar_w(s);
