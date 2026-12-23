@@ -61,11 +61,13 @@ jobs:
                 }
                 foreach ($f in $frames) { $f[2].Save("$PWD/shots/quit_${name}_{0:d5}ms_exited-$($f[1]).png" -f [int]$f[0]) }
               }
-              if (-not $p.WaitForExit(15000)) { Stop-Process -Id $p.Id -Force }
-              "$exe settings-open=$open hwnd=$h exit=$($p.ExitCode) lived=$([int]($p.ExitTime - $p.StartTime).TotalMilliseconds)ms" | Add-Content shots/quit.txt
+              $killed = -not $p.WaitForExit(15000)
+              if ($killed) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
+              "$exe settings-open=$open hwnd=$h exit=$($p.ExitCode) killed=$killed after=$($t.ElapsedMilliseconds)ms" | Add-Content shots/quit.txt
             }
           }
       - name: push to ci/ui-language-shots
+        if: always()
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
