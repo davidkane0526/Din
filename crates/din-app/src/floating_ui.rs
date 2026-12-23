@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use din_core::{PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::SurfaceRole;
+use din_ui_core::placement;
 use din_ui_core::window::FloatingWindow;
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -20,6 +21,9 @@ use windows::Win32::Graphics::Gdi::{
     GetDeviceCaps, InvalidateRect, ReleaseDC, SelectObject, SetWindowRgn, AC_SRC_ALPHA,
     AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HDC,
     LOGPIXELSX, PAINTSTRUCT, RGN_DIFF, RGN_ERROR, SRCCOPY,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -118,18 +122,26 @@ pub(crate) fn compute_floating_bar_pos(
     bar_h: i32,
     scale: f32,
 ) -> (i32, i32) {
-    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let margin = (10.0 * scale).round() as i32;
-    let bar_x = (anchor.right() - bar_w).clamp(8, (screen_w - bar_w - 8).max(8));
-    let bar_y = if anchor.bottom() + margin + bar_h + 8 <= screen_h {
-        anchor.bottom() + margin
-    } else if anchor.y - margin - bar_h >= 8 {
-        anchor.y - margin - bar_h
-    } else {
-        (anchor.bottom() - margin - bar_h).max(8)
-    };
-    (bar_x, bar_y)
+    placement::floating_bar_pos(anchor, (bar_w, bar_h), scale, screen_size())
+}
+
+fn screen_size() -> (i32, i32) {
+    unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+fn window_rect(hwnd: HWND) -> Option<PhysicalRect> {
+    let mut rc = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rc) }.ok()?;
+    Some(rect_from(rc))
+}
+
+fn rect_from(rc: RECT) -> PhysicalRect {
+    PhysicalRect::new(
+        rc.left,
+        rc.top,
+        (rc.right - rc.left).max(0) as u32,
+        (rc.bottom - rc.top).max(0) as u32,
+    )
 }
 
 #[inline]
@@ -779,50 +791,19 @@ impl FloatingTooltip {
         label: &'static str,
         keys: &'static [&'static str],
     ) {
-        let mut bar_rc = RECT::default();
-        unsafe {
-            if GetWindowRect(bar_hwnd, &mut bar_rc).is_err() {
-                return;
-            }
-        }
-
-        let s = self.scale;
-        let t = ToolbarTheme::for_scale(s);
-        let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, s);
-        let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-        let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-        let anchor_cx = bar_rc.left + btn_rect.x + btn_rect.width as i32 / 2;
-        let tip_gap = t.tooltip_gap;
-        let tip_x = (anchor_cx - tip_w / 2).clamp(8, (screen_w - tip_w - 8).max(8));
-        let above_y = bar_rc.top - tip_gap - tip_h;
-        let below_y = bar_rc.bottom + tip_gap;
-        let fits_above = above_y >= 4;
-        let fits_below = below_y + tip_h <= screen_h - 4;
-
-        let tip_y = if let Some(avoid) = avoid_rect {
-            let above_hits = rects_overlap(
-                PhysicalRect::new(tip_x, above_y, tip_w as u32, tip_h as u32),
-                avoid,
-            );
-            let below_hits = rects_overlap(
-                PhysicalRect::new(tip_x, below_y, tip_w as u32, tip_h as u32),
-                avoid,
-            );
-            if fits_above && !above_hits {
-                above_y
-            } else if fits_below && !below_hits {
-                below_y
-            } else if fits_above {
-                above_y
-            } else {
-                below_y.clamp(4, (screen_h - tip_h - 4).max(4))
-            }
-        } else if fits_above {
-            above_y
-        } else {
-            below_y.min((screen_h - tip_h - 4).max(4))
+        let Some(bar) = window_rect(bar_hwnd) else {
+            return;
         };
-
+        let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, self.scale);
+        let gap = ToolbarTheme::for_scale(self.scale).tooltip_gap;
+        let (tip_x, tip_y) = placement::tooltip_pos(
+            bar,
+            btn_rect,
+            avoid_rect,
+            (tip_w, tip_h),
+            gap,
+            screen_size(),
+        );
         self.present_card(tip_x, tip_y, tip_w, tip_h, label, keys);
     }
 
@@ -840,53 +821,26 @@ impl FloatingTooltip {
         label: &'static str,
         keys: &'static [&'static str],
     ) {
-        let mut bar_rc = RECT::default();
-        unsafe {
-            if GetWindowRect(bar_hwnd, &mut bar_rc).is_err() {
-                return;
-            }
-        }
-        let s = self.scale;
-        let t = ToolbarTheme::for_scale(s);
-        let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, s);
-        let mon = unsafe {
-            let hmon = windows::Win32::Graphics::Gdi::MonitorFromWindow(
-                bar_hwnd,
-                windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST,
-            );
-            let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO {
-                cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32,
+        let Some(bar) = window_rect(bar_hwnd) else {
+            return;
+        };
+        let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, self.scale);
+        let work = unsafe {
+            let hmon = MonitorFromWindow(bar_hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            if windows::Win32::Graphics::Gdi::GetMonitorInfoW(hmon, &mut mi).as_bool() {
-                mi.rcWork
+            if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                rect_from(mi.rcWork)
             } else {
-                RECT {
-                    left: 0,
-                    top: 0,
-                    right: GetSystemMetrics(SM_CXSCREEN),
-                    bottom: GetSystemMetrics(SM_CYSCREEN),
-                }
+                let (w, h) = screen_size();
+                PhysicalRect::new(0, 0, w as u32, h as u32)
             }
         };
-        let gap = t.tooltip_gap;
-        let bar_cx = (bar_rc.left + bar_rc.right) / 2;
-        let mon_cx = (mon.left + mon.right) / 2;
-        let left_x = bar_rc.left - gap - tip_w;
-        let right_x = bar_rc.right + gap;
-        let prefer_left = bar_cx > mon_cx;
-        let tip_x = if prefer_left && left_x >= mon.left + 4 {
-            left_x
-        } else if !prefer_left && right_x + tip_w <= mon.right - 4 {
-            right_x
-        } else if left_x >= mon.left + 4 {
-            left_x
-        } else {
-            right_x.min((mon.right - tip_w - 4).max(mon.left + 4))
-        };
-        let btn_cy = bar_rc.top + btn_rect.y + btn_rect.height as i32 / 2;
-        let tip_y =
-            (btn_cy - tip_h / 2).clamp(mon.top + 4, (mon.bottom - tip_h - 4).max(mon.top + 4));
+        let gap = ToolbarTheme::for_scale(self.scale).tooltip_gap;
+        let (tip_x, tip_y) =
+            placement::tooltip_beside_pos(bar, btn_rect, (tip_w, tip_h), gap, work);
         self.present_card(tip_x, tip_y, tip_w, tip_h, label, keys);
     }
 
@@ -953,10 +907,6 @@ impl FloatingTooltip {
     }
 }
 
-fn rects_overlap(a: PhysicalRect, b: PhysicalRect) -> bool {
-    a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
-}
-
 impl Drop for FloatingTooltip {
     fn drop(&mut self) {
         unsafe {
@@ -986,20 +936,8 @@ pub(crate) fn compute_popover_placement(
     item_count: usize,
     scale: f32,
 ) -> Option<PopoverPlacement> {
-    let mut bar_rc = RECT::default();
-    unsafe {
-        if GetWindowRect(bar_hwnd, &mut bar_rc).is_err() {
-            return None;
-        }
-    }
-    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let bar_rc = PhysicalRect::new(
-        bar_rc.left,
-        bar_rc.top,
-        (bar_rc.right - bar_rc.left).max(0) as u32,
-        (bar_rc.bottom - bar_rc.top).max(0) as u32,
-    );
+    let bar_rc = window_rect(bar_hwnd)?;
+    let (screen_w, screen_h) = screen_size();
     Some(compute_popover_placement_in_bounds(
         bar_rc, anchor_btn, card_w, item_count, scale, screen_w, screen_h,
     ))

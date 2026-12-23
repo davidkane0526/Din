@@ -5,7 +5,7 @@ mod model;
 mod options;
 mod pages;
 
-pub use model::{ChoiceEffect, ChoiceNotice, RenderEnv, SettingsModel};
+pub use model::{ChoiceEffect, ChoiceNotice, HotkeyInput, RenderEnv, SettingsModel, UpdateEvent};
 pub use options::*;
 pub use pages::OcrEngineStatus;
 

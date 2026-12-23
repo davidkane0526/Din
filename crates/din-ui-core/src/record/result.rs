@@ -330,3 +330,29 @@ impl ResultModel {
         ]
     }
 }
+
+/// 完成卡片缩略图尺寸（16:9），与卡片顶部的显示区域同比例。
+pub const THUMB_W: u32 = 320;
+
+pub const THUMB_H: u32 = 180;
+
+/// 最近邻下采样首帧，生成卡片缩略图。只做一次，开销可忽略。
+pub fn downscale_bgra(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    let (sw, sh, dw, dh) = (sw as usize, sh as usize, dw as usize, dh as usize);
+    let mut out = vec![0u8; dw * dh * 4];
+    if sw == 0 || sh == 0 {
+        return out;
+    }
+    for y in 0..dh {
+        let sy = (y * sh / dh).min(sh - 1);
+        for x in 0..dw {
+            let sx = (x * sw / dw).min(sw - 1);
+            let si = (sy * sw + sx) * 4;
+            let di = (y * dw + x) * 4;
+            if si + 4 <= src.len() {
+                out[di..di + 4].copy_from_slice(&src[si..si + 4]);
+            }
+        }
+    }
+    out
+}

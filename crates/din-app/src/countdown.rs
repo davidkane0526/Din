@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::sync::Once;
 use std::time::Instant;
 
-use din_core::{tr, PhysicalPoint, PhysicalRect, Rgba};
+use din_core::PhysicalPoint;
 use din_platform::SurfaceRole;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -23,14 +23,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::floating_ui::Win32Window;
 use crate::material_host::{active_palette, WindowMaterial};
-use crate::render::Surface;
-use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
-use crate::theme::ACCENT;
+use crate::text::FontSet;
+use din_ui_core::record::countdown::{render_countdown, SIZE};
 use din_ui_core::window::FloatingWindow;
 
 const CLASS: PCWSTR = w!("Din.CountdownWindow");
-/// 圆的直径（DIP）。
-const SIZE: f32 = 132.0;
 const TIMER_TICK: usize = 1;
 
 static REGISTER: Once = Once::new();
@@ -155,71 +152,11 @@ fn present(st: &mut State) {
     present_at(st, None);
 }
 
-fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
-    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Rgba::new(l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a))
-}
-
 fn present_at(st: &mut State, pos: Option<(i32, i32)>) {
     let n = st.size;
-    let s = st.scale;
     let palette = active_palette(st.material.is_translucent());
-    // 本秒已过去的比例（0→1），进度环随之收拢。
     let frac = st.since.elapsed().as_secs_f32().clamp(0.0, 1.0);
-    {
-        let mut surface = Surface::new_premultiplied(n as usize, n as usize, &mut st.bgra);
-        surface.clear_transparent();
-        let rect = PhysicalRect::new(0, 0, n as u32, n as u32);
-        let r = n as f32 * 0.5;
-        surface.fill_rounded_rect(rect, r, palette.pill_bg);
-        surface.stroke_rounded_rect(rect, r, (1.0 * s).max(1.0), palette.pill_border);
-
-        // 进度环：底环为淡色，剩余部分为强调色，从 12 点方向顺时针。
-        let ring_r = r - 9.0 * s;
-        let ring_w = (3.0 * s).max(2.0);
-        let track = mix(palette.pill_bg, palette.pill_text, 0.22);
-        let steps = 120;
-        let left = 1.0 - frac;
-        for i in 0..steps {
-            let t0 = i as f32 / steps as f32;
-            let t1 = (i + 1) as f32 / steps as f32;
-            let color = if t0 < left { ACCENT } else { track };
-            let a0 = -std::f32::consts::FRAC_PI_2 + t0 * std::f32::consts::TAU;
-            let a1 = -std::f32::consts::FRAC_PI_2 + t1 * std::f32::consts::TAU;
-            surface.draw_line_aa(
-                r + ring_r * a0.cos(),
-                r + ring_r * a0.sin(),
-                r + ring_r * a1.cos(),
-                r + ring_r * a1.sin(),
-                ring_w,
-                color,
-            );
-        }
-    }
-    let line_h = (88.0 * s).round() as i32;
-    let caption_h = (18.0 * s).round() as i32;
-    let texts = vec![
-        TextRun {
-            x: 0,
-            y: (n - line_h) / 2 - (8.0 * s).round() as i32,
-            width: n,
-            height: line_h,
-            text: st.remaining.to_string(),
-            style: TextStyle::UiDisplay,
-            align: TextAlign::Center,
-            color: palette.pill_text,
-        },
-        TextRun {
-            x: 0,
-            y: n / 2 + (24.0 * s).round() as i32,
-            width: n,
-            height: caption_h,
-            text: tr!("即将开始录制", "Starting soon").into(),
-            style: TextStyle::UiCaption,
-            align: TextAlign::Center,
-            color: mix(palette.pill_text, palette.pill_bg, 0.35),
-        },
-    ];
+    let texts = render_countdown(st.remaining, n, st.scale, frac, &palette, &mut st.bgra);
     Win32Window(st.hwnd).present(pos, (n, n), &st.bgra, &st.fonts, &texts);
 }
 

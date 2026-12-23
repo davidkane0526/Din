@@ -79,6 +79,10 @@ use crate::material_host::active_palette;
 use crate::render::Surface;
 use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
 use crate::theme::UiPalette;
+use din_ui_core::caption::{
+    self, caption_button_rect, caption_height, hit_test_frame, hit_test_standard, CaptionButton,
+    CaptionLook, FrameHit,
+};
 use din_ui_core::window::FloatingWindow;
 
 const PANEL_SUBCLASS_ID: usize = 0x4449_4E50; // "DINP"
@@ -106,36 +110,30 @@ const DWMWA_TRANSITIONS_FORCEDISABLED: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(3
 const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
 const DWMWA_BORDER_COLOR: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(34);
 
-/// 标题栏高度（DIP）。
-const CAPTION_H_DIP: f32 = 36.0;
-/// 标题栏按钮宽度（DIP），与 Win11 系统按钮一致。
-const CAPTION_BTN_W_DIP: f32 = 46.0;
-/// 可拖拽缩放的边缘宽度（DIP）。
-const RESIZE_BORDER_DIP: f32 = 6.0;
 /// 窗口圆角半径（DIP），与 DKMaterial 面板玻璃的圆角一致。
 pub(crate) const PANEL_CORNER_DIP: f32 = 8.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CaptionButton {
-    Minimize,
-    Maximize,
-    Close,
+const fn hit_code(hit: FrameHit) -> u32 {
+    match hit {
+        FrameHit::Left => HTLEFT,
+        FrameHit::Right => HTRIGHT,
+        FrameHit::Top => HTTOP,
+        FrameHit::Bottom => HTBOTTOM,
+        FrameHit::TopLeft => HTTOPLEFT,
+        FrameHit::TopRight => HTTOPRIGHT,
+        FrameHit::BottomLeft => HTBOTTOMLEFT,
+        FrameHit::BottomRight => HTBOTTOMRIGHT,
+        FrameHit::Caption => HTCAPTION,
+        FrameHit::Button(CaptionButton::Minimize) => HTMINBUTTON,
+        FrameHit::Button(CaptionButton::Maximize) => HTMAXBUTTON,
+        FrameHit::Button(CaptionButton::Close) => HTCLOSE,
+    }
 }
 
-impl CaptionButton {
-    const ALL: [Self; 3] = [Self::Minimize, Self::Maximize, Self::Close];
-
-    const fn hit_code(self) -> u32 {
-        match self {
-            Self::Minimize => HTMINBUTTON,
-            Self::Maximize => HTMAXBUTTON,
-            Self::Close => HTCLOSE,
-        }
-    }
-
-    fn from_hit(code: u32) -> Option<Self> {
-        Self::ALL.into_iter().find(|b| b.hit_code() == code)
-    }
+fn button_from_code(code: u32) -> Option<CaptionButton> {
+    CaptionButton::ALL
+        .into_iter()
+        .find(|&b| hit_code(FrameHit::Button(b)) == code)
 }
 
 /// 面板的窗口框架形态。两种自绘形态共用同一套标题栏外观与命中测试。
@@ -304,98 +302,6 @@ pub(crate) fn present_now(hwnd: HWND) {
     }
 }
 
-fn caption_height(scale: f32) -> i32 {
-    (CAPTION_H_DIP * scale).round() as i32
-}
-
-/// 标题栏按钮在窗口坐标中的矩形（从右到左：关闭、最大化、最小化）。
-fn caption_button_rect(btn: CaptionButton, window_w: i32, scale: f32) -> PhysicalRect {
-    let bw = (CAPTION_BTN_W_DIP * scale).round() as i32;
-    let h = caption_height(scale);
-    let index_from_right = match btn {
-        CaptionButton::Close => 1,
-        CaptionButton::Maximize => 2,
-        CaptionButton::Minimize => 3,
-    };
-    PhysicalRect::new(window_w - bw * index_from_right, 0, bw as u32, h as u32)
-}
-
-fn rect_contains(r: PhysicalRect, x: i32, y: i32) -> bool {
-    x >= r.x && y >= r.y && x < r.x + r.width as i32 && y < r.y + r.height as i32
-}
-
-/// 纯几何命中测试（窗口坐标）。返回 `None` 表示落在客户区，交给默认处理。
-fn hit_test_frame(x: i32, y: i32, w: i32, h: i32, scale: f32, zoomed: bool) -> Option<u32> {
-    if x < 0 || y < 0 || x >= w || y >= h {
-        return None;
-    }
-    if !zoomed {
-        let b = (RESIZE_BORDER_DIP * scale).round().max(2.0) as i32;
-        let corner = b * 2;
-        let left = x < b;
-        let right = x >= w - b;
-        let top = y < b;
-        let bottom = y >= h - b;
-        let near_left = x < corner;
-        let near_right = x >= w - corner;
-        let near_top = y < corner;
-        let near_bottom = y >= h - corner;
-        if (top && near_left) || (left && near_top) {
-            return Some(HTTOPLEFT);
-        }
-        if (top && near_right) || (right && near_top) {
-            return Some(HTTOPRIGHT);
-        }
-        if (bottom && near_left) || (left && near_bottom) {
-            return Some(HTBOTTOMLEFT);
-        }
-        if (bottom && near_right) || (right && near_bottom) {
-            return Some(HTBOTTOMRIGHT);
-        }
-        if left {
-            return Some(HTLEFT);
-        }
-        if right {
-            return Some(HTRIGHT);
-        }
-        if top {
-            return Some(HTTOP);
-        }
-        if bottom {
-            return Some(HTBOTTOM);
-        }
-    }
-    hit_test_caption(x, y, w, scale)
-}
-
-/// 标题栏范围内的命中测试；标题栏以下返回 `None`。
-fn hit_test_caption(x: i32, y: i32, w: i32, scale: f32) -> Option<u32> {
-    if x < 0 || y < 0 || x >= w || y >= caption_height(scale) {
-        return None;
-    }
-    Some(
-        CaptionButton::ALL
-            .into_iter()
-            .find(|&btn| rect_contains(caption_button_rect(btn, w, scale), x, y))
-            .map_or(HTCAPTION, CaptionButton::hit_code),
-    )
-}
-
-/// 标准窗口模式的客户区命中测试（客户区坐标）。左右下边框仍是系统非客户区，这里只补顶边缩放。
-fn hit_test_standard(x: i32, y: i32, w: i32, scale: f32, zoomed: bool) -> Option<u32> {
-    let b = (RESIZE_BORDER_DIP * scale).round().max(2.0) as i32;
-    if !zoomed && (0..b).contains(&y) && (0..w).contains(&x) {
-        return Some(if x < b * 2 {
-            HTTOPLEFT
-        } else if x >= w - b * 2 {
-            HTTOPRIGHT
-        } else {
-            HTTOP
-        });
-    }
-    hit_test_caption(x, y, w, scale)
-}
-
 /// 把客户区鼠标消息的纵坐标换算成内容坐标。
 fn shift_mouse_y(lparam: LPARAM, top: i32) -> LPARAM {
     let y = (((lparam.0 >> 16) & 0xFFFF) as i16).wrapping_sub(top as i16);
@@ -480,14 +386,14 @@ unsafe extern "system" fn panel_subclass_proc(
                     scale,
                     IsZoomed(hwnd).as_bool(),
                 );
-                if let Some(code) = hit {
-                    return LRESULT(code as isize);
+                if let Some(hit) = hit {
+                    return LRESULT(hit_code(hit) as isize);
                 }
             }
             DefSubclassProc(hwnd, msg, wparam, lparam)
         }
         WM_NCMOUSEMOVE => {
-            let hover = CaptionButton::from_hit(wparam.0 as u32);
+            let hover = button_from_code(wparam.0 as u32);
             let changed = PANELS.with(|m| {
                 let mut map = m.borrow_mut();
                 let Some(st) = map.get_mut(&key(hwnd)) else {
@@ -523,10 +429,8 @@ unsafe extern "system" fn panel_subclass_proc(
             invalidate(hwnd);
             DefSubclassProc(hwnd, msg, wparam, lparam)
         }
-        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK
-            if CaptionButton::from_hit(wparam.0 as u32).is_some() =>
-        {
-            let btn = CaptionButton::from_hit(wparam.0 as u32);
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if button_from_code(wparam.0 as u32).is_some() => {
+            let btn = button_from_code(wparam.0 as u32);
             PANELS.with(|m| {
                 if let Some(st) = m.borrow_mut().get_mut(&key(hwnd)) {
                     st.pressed = btn;
@@ -537,7 +441,7 @@ unsafe extern "system" fn panel_subclass_proc(
             LRESULT(0)
         }
         WM_NCLBUTTONUP => {
-            let released = CaptionButton::from_hit(wparam.0 as u32);
+            let released = button_from_code(wparam.0 as u32);
             let pressed = PANELS.with(|m| {
                 m.borrow_mut()
                     .get_mut(&key(hwnd))
@@ -639,7 +543,7 @@ unsafe fn standard_frame_proc(
             let x = (lparam.0 & 0xFFFF) as i16 as i32 - origin.x;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 - origin.y;
             hit_test_standard(x, y, cr.right, scale, IsZoomed(hwnd).as_bool())
-                .map_or(res, |code| LRESULT(code as isize))
+                .map_or(res, |hit| LRESULT(hit_code(hit) as isize))
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -1195,24 +1099,19 @@ unsafe fn draw_caption(
     let (ww, wh) = (win.width, win.height);
     let active = GetForegroundWindow() == hwnd;
     let cap = caption_height(scale).min(wh);
-    let (hover, pressed) = PANELS.with(|m| {
-        m.borrow()
-            .get(&key(hwnd))
-            .map_or((None, None), |st| (st.hover, st.pressed))
+    let mut look = CaptionLook {
+        active,
+        maximized: zoomed,
+        ..Default::default()
+    };
+    PANELS.with(|m| {
+        if let Some(st) = m.borrow().get(&key(hwnd)) {
+            look.hover = st.hover;
+            look.pressed = st.pressed;
+        }
     });
     let mut surface = Surface::new_premultiplied(ww as usize, wh as usize, win.pixels());
-    surface.fill_rect(0, 0, ww, cap, palette.header_bg);
-    surface.fill_rect(0, cap - 1, ww, 1, palette.divider);
-    for btn in CaptionButton::ALL {
-        let r = caption_button_rect(btn, ww, scale);
-        let is_hover = hover == Some(btn);
-        let is_pressed = is_hover && pressed == Some(btn);
-        let (bg, fg) = caption_button_colors(btn, is_hover, is_pressed, active, palette);
-        if let Some(bg) = bg {
-            surface.fill_rect(r.x, r.y, r.width as i32, r.height as i32, bg);
-        }
-        draw_caption_glyph(&mut surface, btn, r, scale, zoomed, fg);
-    }
+    caption::draw_caption(&mut surface, ww, cap, scale, &look, palette);
     let icon_size = (16.0 * scale).round() as i32;
     let pad = (12.0 * scale).round() as i32;
     let icon_drawn = draw_window_icon(&mut surface, hwnd, (pad, (cap - icon_size) / 2), icon_size);
@@ -1246,91 +1145,6 @@ unsafe fn draw_title(win: &DibCanvas, scale: f32, run: &TextRun) {
         let fonts = cache.entry(font_key).or_insert_with(|| FontSet::new(scale));
         fonts.draw_runs_premultiplied(win.dc, std::slice::from_ref(run));
     });
-}
-
-fn caption_button_colors(
-    btn: CaptionButton,
-    hover: bool,
-    pressed: bool,
-    active: bool,
-    palette: &UiPalette,
-) -> (Option<Rgba>, Rgba) {
-    let idle_fg = if active {
-        palette.text_primary
-    } else {
-        palette.text_muted
-    };
-    if btn == CaptionButton::Close && hover {
-        let bg = if pressed {
-            Rgba::new(0xA3, 0x2A, 0x1E, 0xFF)
-        } else {
-            Rgba::new(0xC4, 0x2B, 0x1C, 0xFF)
-        };
-        return (Some(bg), Rgba::new(0xFF, 0xFF, 0xFF, 0xFF));
-    }
-    if pressed {
-        return (Some(palette.active_bg), idle_fg);
-    }
-    if hover {
-        return (Some(palette.hover), idle_fg);
-    }
-    (None, idle_fg)
-}
-
-fn draw_caption_glyph(
-    surface: &mut Surface<'_>,
-    btn: CaptionButton,
-    r: PhysicalRect,
-    scale: f32,
-    zoomed: bool,
-    color: Rgba,
-) {
-    let cx = (r.x as f32 + r.width as f32 / 2.0).round();
-    let cy = (r.y as f32 + r.height as f32 / 2.0).round();
-    let half = (5.0 * scale).round();
-    let stroke = scale.max(1.0);
-    // 奇数像素粗的横竖线要落在像素中心，否则会糊成两行半透明像素。
-    let snap = if stroke.round() as i32 % 2 == 1 {
-        0.5
-    } else {
-        0.0
-    };
-    match btn {
-        CaptionButton::Minimize => {
-            let y = cy + snap;
-            surface.draw_line_aa(cx - half, y, cx + half, y, stroke, color);
-        }
-        CaptionButton::Maximize => {
-            let s = (half * 2.0) as i32;
-            let x = (cx - half) as i32;
-            let y = (cy - half) as i32;
-            if zoomed {
-                // 还原图标：后方方框只露出上、右两条边，前方是完整方框。
-                let off = (2.0 * scale).round() as i32;
-                let front = s - off;
-                let (x0, y0, x1) = ((x + off) as f32, y as f32 + snap, (x + s) as f32 - snap);
-                surface.draw_line_aa(x0, y0, x1, y0, stroke, color);
-                surface.draw_line_aa(x1, y0, x1, (y + front) as f32, stroke, color);
-                surface.stroke_rounded_rect(
-                    PhysicalRect::new(x, y + off, front as u32, front as u32),
-                    1.0,
-                    stroke,
-                    color,
-                );
-            } else {
-                surface.stroke_rounded_rect(
-                    PhysicalRect::new(x, y, s as u32, s as u32),
-                    1.0,
-                    stroke,
-                    color,
-                );
-            }
-        }
-        CaptionButton::Close => {
-            surface.draw_line_aa(cx - half, cy - half, cx + half, cy + half, stroke, color);
-            surface.draw_line_aa(cx - half, cy + half, cx + half, cy - half, stroke, color);
-        }
-    }
 }
 
 unsafe fn window_title(hwnd: HWND) -> String {
@@ -1639,44 +1453,6 @@ mod tests {
     }
 
     #[test]
-    fn frame_hit_test_edges_caption_and_buttons() {
-        let (w, h, s) = (900, 600, 1.0);
-        assert_eq!(hit_test_frame(0, 300, w, h, s, false), Some(HTLEFT));
-        assert_eq!(hit_test_frame(899, 300, w, h, s, false), Some(HTRIGHT));
-        assert_eq!(hit_test_frame(450, 599, w, h, s, false), Some(HTBOTTOM));
-        assert_eq!(hit_test_frame(450, 0, w, h, s, false), Some(HTTOP));
-        assert_eq!(hit_test_frame(2, 2, w, h, s, false), Some(HTTOPLEFT));
-        assert_eq!(
-            hit_test_frame(898, 598, w, h, s, false),
-            Some(HTBOTTOMRIGHT)
-        );
-        assert_eq!(hit_test_frame(300, 20, w, h, s, false), Some(HTCAPTION));
-        assert_eq!(hit_test_frame(880, 20, w, h, s, false), Some(HTCLOSE));
-        assert_eq!(hit_test_frame(830, 20, w, h, s, false), Some(HTMAXBUTTON));
-        assert_eq!(hit_test_frame(790, 20, w, h, s, false), Some(HTMINBUTTON));
-        assert_eq!(hit_test_frame(300, 300, w, h, s, false), None);
-        // 最大化后没有缩放边，贴边点击落到标题栏或按钮。
-        assert_eq!(hit_test_frame(0, 300, w, h, s, true), None);
-        assert_eq!(hit_test_frame(450, 0, w, h, s, true), Some(HTCAPTION));
-        assert_eq!(hit_test_frame(899, 0, w, h, s, true), Some(HTCLOSE));
-    }
-
-    #[test]
-    fn standard_frame_keeps_system_borders_and_adds_top_edge() {
-        let (w, s) = (900, 1.0);
-        assert_eq!(hit_test_standard(450, 0, w, s, false), Some(HTTOP));
-        assert_eq!(hit_test_standard(3, 3, w, s, false), Some(HTTOPLEFT));
-        assert_eq!(hit_test_standard(897, 3, w, s, false), Some(HTTOPRIGHT));
-        assert_eq!(hit_test_standard(300, 20, w, s, false), Some(HTCAPTION));
-        assert_eq!(hit_test_standard(880, 20, w, s, false), Some(HTCLOSE));
-        assert_eq!(hit_test_standard(830, 20, w, s, false), Some(HTMAXBUTTON));
-        assert_eq!(hit_test_standard(0, 300, w, s, false), None);
-        // 最大化后点屏幕最右上角要能关闭窗口。
-        assert_eq!(hit_test_standard(899, 0, w, s, true), Some(HTCLOSE));
-        assert_eq!(hit_test_standard(450, 0, w, s, true), Some(HTCAPTION));
-    }
-
-    #[test]
     fn client_messages_are_translated_to_content_coordinates() {
         let pack =
             |x: i32, y: i32| LPARAM(((x as u16 as u32) | ((y as u16 as u32) << 16)) as isize);
@@ -1685,14 +1461,6 @@ mod tests {
         assert_eq!(shift_mouse_y(pack(-5, 10), 36), pack(-5, -26));
         assert_eq!(shrink_size_height(pack(900, 600), 54), pack(900, 546));
         assert_eq!(shrink_size_height(pack(0, 0), 36), pack(0, 0));
-    }
-
-    #[test]
-    fn caption_buttons_scale_with_dpi() {
-        let r = caption_button_rect(CaptionButton::Close, 1000, 1.5);
-        assert_eq!((r.x, r.y, r.width, r.height), (1000 - 69, 0, 69, 54));
-        assert_eq!(CaptionButton::from_hit(HTCLOSE), Some(CaptionButton::Close));
-        assert_eq!(CaptionButton::from_hit(HTCAPTION), None);
     }
 
     #[test]
