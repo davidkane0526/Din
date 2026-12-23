@@ -12,8 +12,8 @@ use std::mem::size_of;
 use std::sync::Once;
 
 use din_platform::{
-    find_backdrop_host_hwnd, BlendPolicy, GlassEdge, GlassFlags, GlassParams, GlassStyle,
-    GlassTone, MaterialBackend, MaterialFallbackReason, MaterialKind, MaterialResult,
+    find_backdrop_host_hwnd, material_ready, BlendPolicy, GlassEdge, GlassFlags, GlassParams,
+    GlassStyle, MaterialBackend, MaterialFallbackReason, MaterialKind, MaterialResult,
     MaterialSession, SurfaceRole,
 };
 use windows::core::w;
@@ -29,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::AppConfig;
+use crate::first_frame::hide_until_ready;
 use crate::floating_ui::exclude_window_from_capture;
 use crate::glass_host::{set_panel_frame, PANEL_CORNER_DIP};
 use crate::theme::{MaterialTint, ThemeMode, UiPalette};
@@ -56,9 +57,7 @@ pub struct MaterialConfig {
     /// 光照方向（度，0 上、顺时针）。
     pub edge_light: u32,
     pub edge_intensity: u32,
-    /// 防发灰强度（0..=100，0 = 关）；浅色主题定亮度地板，深色主题定亮度天花板。
-    pub glass_tone: u32,
-    /// 新材质样式；`None` 表示沿用经典参数。
+    /// 材质厚度、色调浓度与卡片底色；液态玻璃等不支持这套参数的材质为 `None`。
     pub style: Option<GlassStyle>,
 }
 
@@ -81,7 +80,6 @@ impl Default for MaterialConfig {
             edge_thickness: crate::config::DEFAULT_EDGE_THICKNESS,
             edge_light: crate::config::DEFAULT_EDGE_LIGHT,
             edge_intensity: crate::config::DEFAULT_EDGE_INTENSITY,
-            glass_tone: 0,
             style: None,
         }
     }
@@ -89,29 +87,26 @@ impl Default for MaterialConfig {
 
 impl MaterialConfig {
     /// 按当前（解析后的）深浅主题，从配置里取对应那一套材质参数。
+    ///
+    /// 当前材质用不到的参数（设置页也不显示）取默认值，不受旧配置里留下的数值影响。
     pub fn from_app_config(cfg: &AppConfig) -> Self {
         let theme_mode = ThemeMode::from_key(&cfg.theme_mode);
         let set = cfg.material_set(theme_mode.resolve_dark());
-        Self {
-            kind: MaterialKind::from_key(set.kind),
+        let kind = MaterialKind::from_key(set.kind);
+        let tint = MaterialTint::from_key(set.tint);
+        let mut out = Self {
+            kind,
             theme_mode,
-            blur: set.blur.clamp(0, 100),
             opacity: set.opacity.clamp(15, 95),
-            tint: MaterialTint::from_key(set.tint),
-            tint_strength: set.tint_strength.clamp(0, 100),
-            overlay: set.overlay.clamp(0, 100),
-            saturation: set.saturation.clamp(0, 200),
-            brightness: set.brightness.clamp(0, 200),
-            luminosity: set.luminosity.clamp(0, 100),
+            tint,
             corner_radius: set.corner_radius.clamp(0, 32),
             shadow: set.shadow.clamp(0, 100),
             blend_policy: BlendPolicy::from_key(set.blend_policy),
             edge_thickness: set.edge_thickness.clamp(0, 16),
             edge_light: set.edge_light % 360,
             edge_intensity: set.edge_intensity.clamp(0, 200),
-            glass_tone: set.glass_tone.clamp(0, 100),
-            style: (set.style_new && style_supported(set.kind)).then(|| {
-                let accent_rgb = MaterialTint::from_key(set.tint).accent_rgb();
+            style: uses_style(kind).then(|| {
+                let accent_rgb = tint.accent_rgb();
                 GlassStyle {
                     thickness: set.style_thickness as f32 / 100.0,
                     accent_rgb: accent_rgb.unwrap_or(0),
@@ -119,7 +114,19 @@ impl MaterialConfig {
                     fill: set.style_fill as f32 / 100.0,
                 }
             }),
+            ..Self::default()
+        };
+        if out.style.is_none() || kind == MaterialKind::Aero {
+            out.tint_strength = set.tint_strength.clamp(0, 100);
+            out.overlay = set.overlay.clamp(0, 100);
         }
+        if out.style.is_none() {
+            out.blur = set.blur.clamp(0, 100);
+            out.saturation = set.saturation.clamp(0, 200);
+            out.brightness = set.brightness.clamp(0, 200);
+            out.luminosity = set.luminosity.clamp(0, 100);
+        }
+        out
     }
 
     /// DKMaterial 的玻璃厚度（立体边）参数。
@@ -129,11 +136,6 @@ impl MaterialConfig {
             light_angle_deg: self.edge_light as f32,
             intensity: self.edge_intensity as f32,
         }
-    }
-
-    /// DKMaterial 的防发灰曲线（按当前深浅主题换算）。
-    pub fn glass_tone(&self) -> GlassTone {
-        GlassTone::from_strength(self.glass_tone, self.is_dark())
     }
 
     pub fn is_dark(&self) -> bool {
@@ -185,17 +187,6 @@ pub fn active_config() -> MaterialConfig {
     }
 }
 
-/// 等待 DWM 把当前已提交的合成帧真正呈现上屏。
-///
-/// 伴生毛玻璃的视觉树提交是异步的：窗口刚显示时材质可能还没合成出来，
-/// 直接用半透明调色板呈现会先露出透明空窗、再变成磨砂。首帧先不透明
-/// 呈现、同步材质后调用本函数等一帧，再切回半透明，就看不到这段过渡。
-pub fn flush_composition() {
-    unsafe {
-        let _ = DwmFlush();
-    }
-}
-
 thread_local! {
     /// 预热用的离屏材质会话：进程内常驻隐藏，避免首次打开菜单/设置时
     /// 才付 DispatcherQueue、Compositor、模糊特效工厂与延迟加载 DLL 的初始化成本。
@@ -213,6 +204,18 @@ unsafe extern "system" fn prewarm_wnd_proc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+/// 材质管线是否已在本进程内成功挂载过（悬浮坞等已先打开时无需再预热）。
+static PIPELINE_WARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 主面板自己的材质是否由 DKMaterial 的玻璃管线绘制。
+fn panel_needs_glass(kind: MaterialKind) -> bool {
+    kind.is_enabled()
+        && !matches!(
+            kind,
+            MaterialKind::Mica | MaterialKind::MicaAlt | MaterialKind::Aero
+        )
+}
+
 /// 预热材质合成管线（启动后空闲时调用一次）。
 ///
 /// 第一次挂载材质要创建 DispatcherQueue 与 WinRT Compositor、编译
@@ -220,11 +223,11 @@ unsafe extern "system" fn prewarm_wnd_proc(
 /// 等 DLL，这些成本若落在用户第一次打开右键菜单/设置中心时，就会
 /// 明显看到材质从透明慢慢合成成磨砂。这里提前用一个离屏小窗走完
 /// 完整挂载+首帧合成流程，再隐藏常驻，后续打开只剩窗口自身创建。
-/// 材质管线是否已在本进程内成功挂载过（悬浮坞等已先打开时无需再预热）。
-static PIPELINE_WARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
+///
+/// Mica 与 Aero 的面板由系统绘制，不需要这条管线，提前准备只会白占内存；
+/// 它们的悬浮窗口要用玻璃时再现场准备，等玻璃就绪才出现。
 pub fn prewarm() {
-    if !active_config().kind.is_enabled()
+    if !panel_needs_glass(active_config().kind)
         || PIPELINE_WARMED.load(std::sync::atomic::Ordering::Relaxed)
     {
         return;
@@ -275,7 +278,9 @@ pub fn prewarm() {
         let mut material = WindowMaterial::new_floating(hwnd, SurfaceRole::Menu, 10.0, 22.0, true);
         material.on_resize(320, 200, 96.0);
         material.sync();
-        flush_composition();
+        unsafe {
+            let _ = DwmFlush();
+        }
         material.set_visible(false);
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
@@ -296,9 +301,17 @@ pub fn active_palette(translucent: bool) -> UiPalette {
     }
 }
 
-/// 新材质样式只由桌面亚克力和持久亚克力绘制。
-pub fn style_supported(kind: &str) -> bool {
-    matches!(kind, "desktop_acrylic" | "persistent_acrylic")
+/// 材质本身或它的悬浮窗口（见 [`WindowMaterial::effective_kind`]）是否用材质厚度、
+/// 色调浓度和卡片底色这套参数。DKMaterial 只有两种亚克力画它。
+pub fn uses_style(kind: MaterialKind) -> bool {
+    matches!(
+        kind,
+        MaterialKind::DesktopAcrylic
+            | MaterialKind::PersistentAcrylic
+            | MaterialKind::Mica
+            | MaterialKind::MicaAlt
+            | MaterialKind::Aero
+    )
 }
 
 /// 宿主窗口材质接入形态。
@@ -341,7 +354,9 @@ impl WindowMaterial {
         mat
     }
 
-    /// 为无边框悬浮窗/气泡创建并立即应用全局材质配置。
+    /// 为无边框悬浮窗/气泡创建并立即应用全局材质配置，必须在窗口第一次显示内容之前调用。
+    ///
+    /// 玻璃特效还没编译好时先把窗口和玻璃一起隐去，就绪后自动出现。
     pub fn new_floating(
         hwnd: HWND,
         role: SurfaceRole,
@@ -361,6 +376,9 @@ impl WindowMaterial {
             last_result: None,
         };
         mat.refresh();
+        if !material_ready(hwnd) {
+            hide_until_ready(hwnd);
+        }
         mat
     }
 
@@ -400,7 +418,14 @@ impl WindowMaterial {
 
         let attach_ok = self
             .session
-            .attach(self.hwnd, self.role, effective_kind, &params)
+            .attach(
+                self.hwnd,
+                self.role,
+                effective_kind,
+                &params,
+                &cfg.glass_edge(),
+                cfg.style.as_ref(),
+            )
             .is_ok();
         let res = self.session.query_result();
         self.last_result = res;
@@ -413,14 +438,6 @@ impl WindowMaterial {
         }
 
         if active {
-            // 立体边由 DKMaterial 画在伴生玻璃里；不画立体边的后端（Mica、Aero 等）会返回 E_NOTIMPL，忽略即可。
-            let _ = self.session.set_glass_edge(&cfg.glass_edge());
-            // 防发灰只有桌面亚克力和持久亚克力会画，其他后端返回 E_NOTIMPL，忽略即可。
-            let _ = self.session.set_glass_tone(&cfg.glass_tone());
-            // 新样式同样只有这两种亚克力会画；会话在上面刚重新挂载，关闭时无需另行清除。
-            if let Some(style) = &cfg.style {
-                let _ = self.session.set_glass_style(style);
-            }
             self.session.set_visible(true);
             self.session.sync();
         } else {
@@ -702,6 +719,45 @@ mod tests {
         });
         assert_eq!(light.kind, MaterialKind::Mica);
         assert_eq!(light.tint, MaterialTint::Auto);
+    }
+
+    #[test]
+    fn style_params_reach_acrylic_and_popups_of_system_materials() {
+        let with = |kind: &str| {
+            MaterialConfig::from_app_config(&AppConfig {
+                theme_mode: "light".into(),
+                material_kind: kind.into(),
+                material_tint: "teal".into(),
+                material_style_thickness: 33,
+                material_style_accent: 50,
+                material_blur: 90,
+                material_tint_strength: 60,
+                ..AppConfig::default()
+            })
+        };
+        let defaults = MaterialConfig::default();
+        for kind in ["desktop_acrylic", "persistent_acrylic", "mica", "mica_alt"] {
+            let cfg = with(kind);
+            let style = cfg.style.expect(kind);
+            assert_eq!((style.thickness, style.accent), (0.33, 0.5));
+            // 设置页不再显示的旧参数不影响外观。
+            assert_eq!(cfg.blur, defaults.blur);
+            assert_eq!(cfg.tint_strength, defaults.tint_strength);
+        }
+        assert_eq!(with("aero").tint_strength, 60);
+        let liquid = with("liquid_glass");
+        assert_eq!((liquid.style, liquid.blur), (None, 90));
+    }
+
+    #[test]
+    fn only_glass_panels_prepare_the_pipeline_early() {
+        use MaterialKind::*;
+        for kind in [Mica, MicaAlt, Aero, Solid] {
+            assert!(!panel_needs_glass(kind), "{kind:?}");
+        }
+        for kind in [DesktopAcrylic, PersistentAcrylic, LiquidGlass] {
+            assert!(panel_needs_glass(kind), "{kind:?}");
+        }
     }
 
     #[test]

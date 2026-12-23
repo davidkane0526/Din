@@ -39,7 +39,7 @@ use crate::icons::{
     draw_checkmark_icon, draw_line_icon, draw_oval_icon, draw_shape_ellipse_icon,
     draw_toolbar_icon_sized,
 };
-use crate::material_host::{active_palette, flush_composition, WindowMaterial};
+use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
 use crate::session::ToolbarAction;
 use crate::text::{measure_text_width, FontSet, TextAlign, TextRun, TextStyle};
@@ -101,9 +101,6 @@ struct MenuState {
     closing: bool,
     /// 菜单曾经成为前台窗口（之后失去前台即关闭）。
     was_foreground: bool,
-    /// 伴生材质首帧还没合成上屏时先用不透明底色呈现，
-    /// 避免第一次打开时能看到菜单从透明慢慢变成磨砂。
-    first_frame_opaque: bool,
 }
 
 thread_local! {
@@ -487,10 +484,7 @@ fn show_custom(
         texts: Vec::new(),
         closing: false,
         was_foreground: false,
-        first_frame_opaque: true,
     };
-    // 首帧先以不透明底色呈现：伴生毛玻璃的合成是异步的，
-    // 直接用半透明调色板会在第一次打开时露出透明空窗再变磨砂。
     menu.present(Some((x, y)));
     menu.material
         .on_resize(width as u32, height as u32, 96.0 * scale);
@@ -501,30 +495,12 @@ fn show_custom(
         let _ = SetForegroundWindow(hwnd);
         SetTimer(hwnd, TIMER_OUTSIDE, 40, None);
     }
-    // 等伴生材质首帧真正合成上屏，再切回半透明调色板重绘一帧；
-    // 两帧之间只差一层底色，不再有透明到磨砂的可见过渡。
-    MENU.with(|slot| {
-        if let Ok(mut guard) = slot.try_borrow_mut() {
-            if let Some(menu) = guard.as_mut() {
-                menu.material.sync();
-            }
-        }
-    });
-    flush_composition();
-    MENU.with(|slot| {
-        if let Ok(mut guard) = slot.try_borrow_mut() {
-            if let Some(menu) = guard.as_mut() {
-                menu.first_frame_opaque = false;
-                menu.present(None);
-            }
-        }
-    });
     Ok(())
 }
 
 impl MenuState {
     fn present(&mut self, pos: Option<(i32, i32)>) {
-        let palette = active_palette(self.material.is_translucent() && !self.first_frame_opaque);
+        let palette = active_palette(self.material.is_translucent());
         self.render(&palette);
         present_layered_premultiplied(
             self.hwnd,

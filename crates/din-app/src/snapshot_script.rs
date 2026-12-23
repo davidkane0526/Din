@@ -364,7 +364,6 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             set_scene(&format!("{t}_settings_material_extra"));
             crate::settings_ui::debug_with_config(|c| {
                 c.set_material_kind(false, "liquid_glass");
-                c.set_material_style_new(false, true);
             });
             crate::settings_ui::debug_select_tab(0, 1_240);
         }

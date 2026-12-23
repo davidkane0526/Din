@@ -37,7 +37,7 @@ pub use language::system_ui_is_chinese;
 pub use material::{
     detach_thread_sessions, find_backdrop_host_hwnd, is_system_dark_mode, material_abi_version,
     material_host, material_last_error, material_ready, query_material_capabilities, BlendPolicy,
-    DkmControlShapeV1, GlassEdge, GlassFlags, GlassParams, GlassStyle, GlassTone, MaterialBackend,
+    DkmControlShapeV1, GlassEdge, GlassFlags, GlassParams, GlassStyle, MaterialBackend,
     MaterialCapabilities, MaterialFallbackReason, MaterialKind, MaterialResult, MaterialSession,
     SurfaceRole,
 };

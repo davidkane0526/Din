@@ -1,4 +1,4 @@
-//! 面板打开时等玻璃特效编译好再出现。
+//! 面板、菜单和悬浮窗打开时等玻璃特效编译好再出现。
 //!
 //! DWM 在材质挂载之后才异步编译玻璃特效（几十毫秒，第一次更久），编译完之前玻璃是空的。
 //! 马上显示窗口，就会看到底色先出来、材质后补上的一次闪烁。这里先用 `DWMWA_CLOAK` 把面板和
@@ -30,7 +30,7 @@ thread_local! {
     static PENDING: RefCell<Vec<Pending>> = const { RefCell::new(Vec::new()) };
 }
 
-/// 隐去还没显示的面板及其玻璃，玻璃就绪后自动出现。隐去失败时窗口照旧直接显示。
+/// 隐去还没显示的窗口及其玻璃，玻璃就绪后自动出现。隐去失败时窗口照旧直接显示。
 pub(crate) fn hide_until_ready(window: HWND) {
     let glass = material_host(window);
     if !cloak(window, true) {
