@@ -116,7 +116,7 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 | `style` | 仅代码格式调整（`rustfmt`）或纯视觉微调 |
 | `docs` | README、贡献指南、注释、文档更新 |
 | `test` | 新增或修复单元测试 |
-| `ci` | GitHub Actions、CNB 同步与发布流水线变更 |
+| `ci` | GitHub Actions 与发布流水线变更 |
 | `build` | Cargo 依赖、编译选项、打包脚本调整 |
 | `chore` | 杂项维护、发版升版本号（如 `chore(release): 发布 Din v0.4.0`） |
 
@@ -224,7 +224,7 @@ cargo build --release
    - 更新根 `Cargo.toml` 的 `[workspace.package].version` 并运行 `cargo test --workspace` 同步 `Cargo.lock`。
    - 核对 `README.md` / 更新日志并提交 `chore(release): 发布 Din v0.4.0 <核心主题>`。
    - 确认 CI 全部通过且单文件便携版真机回归无误。
-3. **合入 `main` 并打附注标签触发 GitHub / CNB 双平台发布**：
+3. **合入 `main` 并打附注标签触发 GitHub 发布**：
    ```bash
    git checkout main
    git pull origin main

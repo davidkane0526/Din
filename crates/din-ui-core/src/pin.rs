@@ -1,6 +1,30 @@
 //! 贴图的显示状态、外框光晕合成与旋转镜像。
 
-use din_core::{CapturedFrame, PhysicalRect, Rgba};
+use din_core::{tr, CapturedFrame, PhysicalRect, Rgba};
+
+use crate::popup_menu::PopupEntry;
+
+use menu::*;
+
+/// 右键菜单的命令号。
+pub mod menu {
+    pub const CMD_PIN_COPY: u32 = 2001;
+    pub const CMD_PIN_SAVE: u32 = 2002;
+    pub const CMD_PIN_OCR: u32 = 2003;
+    pub const CMD_PIN_QR: u32 = 2016;
+    pub const CMD_PIN_ANNOTATE: u32 = 2015;
+    pub const CMD_PIN_ROTATE_CW: u32 = 2004;
+    pub const CMD_PIN_ROTATE_CCW: u32 = 2005;
+    pub const CMD_PIN_FLIP_H: u32 = 2006;
+    pub const CMD_PIN_FLIP_V: u32 = 2007;
+    pub const CMD_PIN_RESET_VIEW: u32 = 2008;
+    pub const CMD_PIN_TOPMOST: u32 = 2009;
+    pub const CMD_PIN_COLLAPSE: u32 = 2010;
+    pub const CMD_PIN_CLICK_THROUGH: u32 = 2011;
+    pub const CMD_PIN_RESTORE_LAST: u32 = 2012;
+    pub const CMD_PIN_HIDE_ALL: u32 = 2013;
+    pub const CMD_PIN_CLOSE: u32 = 2014;
+}
 
 pub const THUMBNAIL_MAX_PX: i32 = 84;
 
@@ -116,6 +140,100 @@ pub struct PinState {
 }
 
 impl PinState {
+    pub fn context_menu(&self, has_history: bool) -> Vec<PopupEntry> {
+        let collapse_text = if self.collapsed {
+            tr!("展开原尺寸", "Restore original size")
+        } else {
+            tr!("折叠为缩略图", "Shrink to thumbnail")
+        };
+        let item = |cmd: u32, label: &str, checked: bool| PopupEntry::Item {
+            cmd: cmd as usize,
+            label: label.to_string(),
+            checked,
+            icon: None,
+        };
+        let mut entries = vec![
+            item(
+                CMD_PIN_COPY,
+                tr!("复制图片 (Ctrl+C)", "Copy image (Ctrl+C)"),
+                false,
+            ),
+            item(
+                CMD_PIN_SAVE,
+                tr!("保存为 PNG (Ctrl+S)", "Save as PNG (Ctrl+S)"),
+                false,
+            ),
+            item(
+                CMD_PIN_OCR,
+                tr!("识别文字 / 翻译 (T)", "Recognize text / translate (T)"),
+                false,
+            ),
+            item(CMD_PIN_QR, tr!("识别二维码 (Q)", "Read QR code (Q)"), false),
+            item(
+                CMD_PIN_ANNOTATE,
+                tr!("编辑标注 (E)", "Edit annotations (E)"),
+                false,
+            ),
+            PopupEntry::Separator,
+            item(
+                CMD_PIN_ROTATE_CW,
+                tr!("顺时针旋转 90° (R)", "Rotate right 90° (R)"),
+                false,
+            ),
+            item(
+                CMD_PIN_ROTATE_CCW,
+                tr!("逆时针旋转 90° (Shift+R)", "Rotate left 90° (Shift+R)"),
+                false,
+            ),
+            item(
+                CMD_PIN_FLIP_H,
+                tr!("水平镜像 (H)", "Flip horizontally (H)"),
+                false,
+            ),
+            item(
+                CMD_PIN_FLIP_V,
+                tr!("垂直镜像 (V)", "Flip vertically (V)"),
+                false,
+            ),
+            item(
+                CMD_PIN_RESET_VIEW,
+                tr!("还原 100% 与不透明 (0)", "Reset to 100% and opaque (0)"),
+                false,
+            ),
+            PopupEntry::Separator,
+            item(
+                CMD_PIN_TOPMOST,
+                tr!("窗口置顶", "Keep on top"),
+                self.topmost,
+            ),
+            item(CMD_PIN_COLLAPSE, collapse_text, false),
+            item(
+                CMD_PIN_CLICK_THROUGH,
+                tr!("鼠标穿透 (托盘可恢复)", "Click-through (undo from tray)"),
+                false,
+            ),
+            PopupEntry::Separator,
+        ];
+        if has_history {
+            entries.push(item(
+                CMD_PIN_RESTORE_LAST,
+                tr!("恢复上次关闭的贴图", "Reopen last closed pin"),
+                false,
+            ));
+        }
+        entries.push(item(
+            CMD_PIN_HIDE_ALL,
+            tr!("隐藏全部贴图", "Hide all pins"),
+            false,
+        ));
+        entries.push(item(
+            CMD_PIN_CLOSE,
+            tr!("关闭贴图 (Esc)", "Close pin (Esc)"),
+            false,
+        ));
+        entries
+    }
+
     pub fn display_image_size(&self) -> (i32, i32) {
         if self.collapsed {
             let fw = self.frame.width() as f32;

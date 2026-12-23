@@ -11,9 +11,11 @@
 
 pub mod appearance;
 pub mod canvas;
+pub mod caption;
 pub mod color_picker;
 pub mod config;
 pub mod controls;
+pub mod diagnostics;
 pub mod history;
 pub mod history_view;
 pub mod host;
@@ -23,6 +25,7 @@ pub mod image_editor;
 pub mod paint;
 pub mod pin;
 pub mod pin_viewport;
+pub mod placement;
 pub mod popover;
 pub mod popup_menu;
 pub mod record;
@@ -37,6 +40,7 @@ pub mod text;
 pub mod theme;
 pub mod toast;
 pub mod translate;
+pub mod update;
 pub mod widgets;
 pub mod window;
 

@@ -8,8 +8,8 @@ use std::mem::size_of;
 
 use din_core::TrayMenuState;
 use din_platform::{SurfaceRole, TrayIcon};
+pub use din_ui_core::popup_menu::PopupEntry;
 use din_ui_core::popup_menu::{build_entries, Entry, PopupMenu, CORNER_DIP};
-pub use din_ui_core::popup_menu::{PopupEntry, PopupIcon};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{

@@ -23,9 +23,7 @@ use windows::Win32::UI::Input::Ime::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, UnregisterHotKey,
-    HOT_KEY_MODIFIERS, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME,
-    VK_LEFT, VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_PRIOR, VK_RETURN, VK_RIGHT,
-    VK_SHIFT, VK_TAB, VK_UP,
+    HOT_KEY_MODIFIERS, VK_CONTROL, VK_ESCAPE, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
@@ -53,6 +51,7 @@ use crate::session::{
 };
 use crate::size_editor::SizeEditorHit;
 use crate::text::FontSet;
+use din_ui_core::session::KeyAction;
 
 pub const WM_CAPTURE_DONE: u32 = WM_USER + 201;
 const WM_SNAP_READY: u32 = WM_USER + 202;
@@ -1059,439 +1058,40 @@ fn execute_toolbar_action(shared: &mut SharedState, action: ToolbarAction) {
 }
 
 fn handle_key_down(ctx: &WindowCtx, vk: u16) {
-    let ctrl_down = unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 };
-    let shift_down = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
+    let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 };
+    let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
     let mut shared = ctx.shared.borrow_mut();
-    shared.session.shift_down = shift_down;
-
-    // 调色板弹窗打开时优先拦截键盘输入（吸管模式仅放行 Esc 与 Shift 切换颜色格式）。
-    if shared.session.color_picker.is_some() {
-        if shared.session.is_color_picker_eyedropper() {
-            if vk == VK_ESCAPE.0 {
-                if let Some(picker) = shared.session.color_picker.as_mut() {
-                    picker.eyedropper_active = false;
-                }
-                shared.invalidate_all();
-            } else if vk == VK_SHIFT.0 {
-                shared.session.toggle_color_format();
-                shared.invalidate_all();
-            }
-            return;
-        }
-        match vk {
-            x if x == VK_ESCAPE.0 => {
-                let close_menu = shared
-                    .session
-                    .color_picker
-                    .as_ref()
-                    .is_some_and(|p| p.format_menu_open);
-                if close_menu {
-                    if let Some(picker) = shared.session.color_picker.as_mut() {
-                        picker.format_menu_open = false;
-                    }
-                } else {
-                    shared.session.cancel_color_picker();
-                }
-                shared.invalidate_all();
-            }
-            x if x == VK_RETURN.0 => {
-                shared.session.confirm_color_picker();
-                shared.invalidate_all();
-            }
-            x if x == VK_BACK.0 => {
-                let changed = shared
-                    .session
-                    .color_picker
-                    .as_mut()
-                    .is_some_and(|p| p.backspace());
-                if changed {
-                    shared.session.sync_color_picker_preview();
-                    shared.invalidate_all();
-                }
-            }
-            x if x == b'A' as u16 && ctrl_down => {
-                if let Some(picker) = shared.session.color_picker.as_mut() {
-                    picker.select_all_focused();
-                    shared.invalidate_all();
-                }
-            }
-            x if x == b'V' as u16 && ctrl_down => {
-                if let Ok(Some(ClipboardContent::Text(text))) = read_clipboard_content() {
-                    let changed = shared
-                        .session
-                        .color_picker
-                        .as_mut()
-                        .is_some_and(|p| p.paste_text(&text));
-                    if changed {
-                        shared.session.sync_color_picker_preview();
-                        shared.invalidate_all();
-                    }
-                }
-            }
-            _ => {}
-        }
-        return;
-    }
-
-    // 选区尺寸与坐标内联编辑条打开时优先拦截键盘输入（支持全选、左右/Home/End 光标与选区、Ctrl+C/V、Tab 切换、上下步进、Enter 确认、Esc 回滚）。
-    if shared.session.size_editor.is_some() {
-        match vk {
-            x if x == VK_ESCAPE.0 => {
-                shared.session.cancel_size_editor();
-                shared.invalidate_all();
-            }
-            x if x == VK_RETURN.0 => {
-                if shared.session.confirm_size_editor() {
-                    shared.schedule_qr_scan();
-                }
-                shared.invalidate_all();
-            }
-            x if x == VK_TAB.0 => {
-                shared.session.sync_size_editor_preview();
-                if let Some(ed) = shared.session.size_editor.as_mut() {
-                    ed.cycle_focus(shift_down);
-                }
-                shared.invalidate_all();
-            }
-            x if x == VK_BACK.0 => {
-                if shared
-                    .session
-                    .size_editor
-                    .as_mut()
-                    .is_some_and(|e| e.backspace())
-                {
-                    shared.invalidate_all();
-                }
-            }
-            x if x == VK_DELETE.0 => {
-                if shared
-                    .session
-                    .size_editor
-                    .as_mut()
-                    .is_some_and(|e| e.delete())
-                {
-                    shared.invalidate_all();
-                }
-            }
-            x if x == VK_LEFT.0 => {
-                if shared
-                    .session
-                    .size_editor
-                    .as_mut()
-                    .is_some_and(|e| e.move_caret_left(shift_down))
-                {
-                    shared.invalidate_all();
-                }
-            }
-            x if x == VK_RIGHT.0 => {
-                if shared
-                    .session
-                    .size_editor
-                    .as_mut()
-                    .is_some_and(|e| e.move_caret_right(shift_down))
-                {
-                    shared.invalidate_all();
-                }
-            }
-            x if x == VK_HOME.0 => {
-                if shared
-                    .session
-                    .size_editor
-                    .as_mut()
-                    .is_some_and(|e| e.move_caret_home(shift_down))
-                {
-                    shared.invalidate_all();
-                }
-            }
-            x if x == VK_END.0 => {
-                if shared
-                    .session
-                    .size_editor
-                    .as_mut()
-                    .is_some_and(|e| e.move_caret_end(shift_down))
-                {
-                    shared.invalidate_all();
-                }
-            }
-            x if x == b'A' as u16 && ctrl_down => {
-                if let Some(ed) = shared.session.size_editor.as_mut() {
-                    ed.select_all();
-                }
-                shared.invalidate_all();
-            }
-            x if x == b'C' as u16 && ctrl_down => {
-                if let Some(ed) = &shared.session.size_editor {
-                    let text = ed.copy_text();
-                    if !text.is_empty() {
-                        let _ = write_text_to_clipboard(&text);
-                    }
-                }
-            }
-            x if x == b'V' as u16 && ctrl_down => {
-                if let Ok(Some(ClipboardContent::Text(text))) = read_clipboard_content() {
-                    if shared
-                        .session
-                        .size_editor
-                        .as_mut()
-                        .is_some_and(|e| e.paste_text(&text))
-                    {
-                        shared.session.sync_size_editor_preview();
-                        shared.invalidate_all();
-                    }
-                }
-            }
-            x if x == VK_UP.0 => {
-                let step = if shift_down { 10 } else { 1 };
-                if shared
-                    .session
-                    .size_editor
-                    .as_mut()
-                    .is_some_and(|e| e.step_focused(step))
-                {
-                    shared.session.sync_size_editor_preview();
-                    shared.invalidate_all();
-                }
-            }
-            x if x == VK_DOWN.0 => {
-                let step = if shift_down { -10 } else { -1 };
-                if shared
-                    .session
-                    .size_editor
-                    .as_mut()
-                    .is_some_and(|e| e.step_focused(step))
-                {
-                    shared.session.sync_size_editor_preview();
-                    shared.invalidate_all();
-                }
-            }
-            _ => {}
-        }
-        return;
-    }
-
-    // 正在输入文字时，屏蔽单键快捷键，Esc 仅结束本次文字输入。
-    if shared.session.canvas.is_editing_text() {
-        if vk == VK_ESCAPE.0 {
-            shared.session.canvas.commit_text();
-            shared.invalidate_all();
-        }
-        return;
-    }
-
-    // 正在连续绘制折线时：Enter 结束提交、Esc 取消草稿、Backspace 撤回上一个折点。
-    if shared.session.canvas.is_drawing_polyline() {
-        match vk {
-            x if x == VK_ESCAPE.0 => {
-                shared.session.canvas.cancel_polyline();
-                shared.invalidate_all();
-                return;
-            }
-            x if x == VK_RETURN.0 => {
-                shared.session.canvas.commit_polyline();
-                shared.invalidate_all();
-                return;
-            }
-            x if x == VK_BACK.0 => {
-                shared.session.canvas.pop_polyline_vertex();
-                shared.invalidate_all();
-                return;
-            }
-            x if x == VK_SHIFT.0 => {
-                let pt = shared.session.cursor;
-                shared.session.on_mouse_move(pt);
-                shared.invalidate_all();
-                return;
-            }
-            _ => {}
-        }
-    }
-
-    if shared.pin_viewport.is_some() {
-        let view = shared
-            .session
-            .selection
-            .expect("pin viewport has a selection");
-        let (page_x, page_y) = (view.width as i32 * 9 / 10, view.height as i32 * 9 / 10);
-        let (dx, dy) = match vk {
-            x if x == VK_PRIOR.0 => {
-                if shift_down {
-                    (-page_x, 0)
-                } else {
-                    (0, -page_y)
-                }
-            }
-            x if x == VK_NEXT.0 => {
-                if shift_down {
-                    (page_x, 0)
-                } else {
-                    (0, page_y)
-                }
-            }
-            x if x == VK_HOME.0 => (i32::MIN, i32::MIN),
-            x if x == VK_END.0 => (i32::MAX, i32::MAX),
-            _ => (0, 0),
-        };
-        if dx != 0 || dy != 0 {
-            shared.scroll_pin_view(dx, dy);
-            return;
-        }
-    }
-
-    match vk {
-        x if x == VK_ESCAPE.0 => {
-            if shared.session.toolbar_menu != ToolbarMenu::None {
-                shared.session.toolbar_menu = ToolbarMenu::None;
-                shared.invalidate_all();
-            } else {
-                shared.finish(CaptureOutcome::Cancelled);
-            }
-        }
-        x if x == b'2' as u16 && shift_down && !ctrl_down && shared.session.selection.is_some() => {
-            shared.session.select_arrow_group_tool(ToolKind::Polyline);
-            shared.invalidate_all();
-        }
-        x if x == b'3' as u16 && shift_down && !ctrl_down && shared.session.selection.is_some() => {
-            shared.session.select_arrow_group_tool(ToolKind::Arrow);
-            shared.invalidate_all();
-        }
-        x if x == b'8' as u16 && shift_down && !ctrl_down && shared.session.selection.is_some() => {
-            shared.session.select_text_group_tool(ToolKind::Text);
-            shared.invalidate_all();
-        }
-        x if x == VK_OEM_MINUS.0
-            && shift_down
-            && !ctrl_down
-            && shared.session.selection.is_some() =>
-        {
-            shared.session.select_text_group_tool(ToolKind::Watermark);
-            shared.invalidate_all();
-        }
-        x if x == VK_RETURN.0 => {
-            if let Some(outcome) = shared.session.confirm_copy() {
-                shared.finish(outcome);
-            }
-        }
-        x if x == VK_F2.0 => {
-            if let Some(outcome) = shared.session.confirm_pin() {
-                shared.finish(outcome);
-            }
-        }
-        x if x == b'T' as u16 && !ctrl_down => {
-            if let Some(outcome) = shared.session.confirm_translate() {
-                shared.finish(outcome);
-            }
-        }
-        x if x == b'L' as u16 && !ctrl_down => {
-            if let Some(outcome) = shared.session.confirm_long_screenshot() {
-                shared.finish(outcome);
-            }
-        }
-        x if x == b'G' as u16 && !ctrl_down => {
-            if let Some(outcome) = shared.session.confirm_record_screen() {
-                shared.finish(outcome);
-            }
-        }
-        x if x == VK_TAB.0 && !ctrl_down => {
-            if shared.session.toggle_snap_mode() {
-                shared.query_snap();
-                shared.invalidate_all();
-            }
-        }
-        x if x == b'Z' as u16 && ctrl_down => {
-            if shared.session.canvas.undo() {
-                shared.invalidate_all();
-            }
-        }
-        x if x == b'Y' as u16 && ctrl_down => {
-            if shared.session.canvas.redo() {
-                shared.invalidate_all();
-            }
-        }
-        x if x == VK_SHIFT.0 => {
-            shared.session.toggle_color_format();
-            shared.invalidate_all();
-        }
-        x if x == b'C' as u16 => {
-            if ctrl_down {
-                if let Some(outcome) = shared.session.confirm_copy() {
-                    shared.finish(outcome);
-                }
-            } else if let Some(outcome) = shared.session.confirm_copy_color() {
-                shared.finish(outcome);
-            }
-        }
-        x if x == b'S' as u16 && ctrl_down => {
-            if let Some(outcome) = shared.session.confirm_save() {
-                shared.finish(outcome);
-            }
-        }
-        x if x == b'A' as u16 && ctrl_down => {
-            shared.session.select_all();
-            if let Some(outcome) = shared.session.finish_quick_copy_if_ready() {
-                shared.finish(outcome);
-                return;
-            }
+    let scrollable = shared.pin_viewport.is_some();
+    match shared.session.key_down(vk, ctrl, shift, scrollable) {
+        KeyAction::None => {}
+        KeyAction::Redraw => shared.invalidate_all(),
+        KeyAction::SelectionChanged => {
             shared.schedule_qr_scan();
             shared.invalidate_all();
         }
-        x if x == b'R' as u16 && !ctrl_down => {
-            if shift_down {
-                if let Some(outcome) = shared.session.repeat_last_selection() {
-                    shared.finish(outcome);
-                }
-            } else if shared.session.restore_last_selection().is_some() {
-                if let Some(outcome) = shared.session.finish_quick_copy_if_ready() {
-                    shared.finish(outcome);
-                    return;
-                }
-                shared.schedule_qr_scan();
-                shared.invalidate_all();
-            }
-        }
-        x if (x == VK_OEM_COMMA.0 || x == VK_OEM_PERIOD.0) && !ctrl_down => {
-            shared.finish(CaptureOutcome::OpenHistory);
-        }
-        x if x == b'M' as u16 && !ctrl_down => {
-            shared.session.toggle_ruler();
+        KeyAction::QuerySnap => {
+            shared.query_snap();
             shared.invalidate_all();
         }
-        // WASD 逐像素微调光标位置，便于精准取色与对齐。
-        x if x == b'W' as u16 && !ctrl_down => nudge_cursor(&mut shared, 0, -1),
-        x if x == b'S' as u16 && !ctrl_down => nudge_cursor(&mut shared, 0, 1),
-        x if x == b'A' as u16 && !ctrl_down => nudge_cursor(&mut shared, -1, 0),
-        x if x == b'D' as u16 && !ctrl_down => nudge_cursor(&mut shared, 1, 0),
-        x if x == VK_LEFT.0 => adjust_selection_by_key(&mut shared, -1, 0, ctrl_down, shift_down),
-        x if x == VK_RIGHT.0 => adjust_selection_by_key(&mut shared, 1, 0, ctrl_down, shift_down),
-        x if x == VK_UP.0 => adjust_selection_by_key(&mut shared, 0, -1, ctrl_down, shift_down),
-        x if x == VK_DOWN.0 => adjust_selection_by_key(&mut shared, 0, 1, ctrl_down, shift_down),
-        _ => {}
-    }
-}
-
-fn nudge_cursor(shared: &mut SharedState, dx: i32, dy: i32) {
-    let bounds = shared.session.desktop_bounds();
-    let nx = (shared.session.cursor.x + dx).clamp(bounds.x, bounds.right() - 1);
-    let ny = (shared.session.cursor.y + dy).clamp(bounds.y, bounds.bottom() - 1);
-    let offset = shared.pin_view_offset();
-    unsafe {
-        let _ = SetCursorPos(nx - offset.x, ny - offset.y);
-    }
-    shared.session.on_mouse_move(PhysicalPoint::new(nx, ny));
-    shared.invalidate_all();
-}
-
-fn adjust_selection_by_key(shared: &mut SharedState, dx: i32, dy: i32, fast: bool, resize: bool) {
-    let step = if fast { 10 } else { 1 };
-    if shared.session.selection.is_some() {
-        if resize {
-            shared.session.resize_by(dx * step, dy * step);
-        } else {
-            shared.session.nudge(dx * step, dy * step);
+        KeyAction::MoveCursor(to) => {
+            let offset = shared.pin_view_offset();
+            unsafe {
+                let _ = SetCursorPos(to.x - offset.x, to.y - offset.y);
+            }
+            shared.invalidate_all();
         }
-        shared.schedule_qr_scan();
-        shared.invalidate_all();
-    } else {
-        nudge_cursor(shared, dx * step, dy * step);
+        KeyAction::ScrollPin(dx, dy) => shared.scroll_pin_view(dx, dy),
+        KeyAction::CopyText(text) => {
+            let _ = write_text_to_clipboard(&text);
+        }
+        KeyAction::Paste => {
+            if let Ok(Some(ClipboardContent::Text(text))) = read_clipboard_content() {
+                if shared.session.paste_text(&text) {
+                    shared.invalidate_all();
+                }
+            }
+        }
+        KeyAction::Finish(outcome) => shared.finish(outcome),
     }
 }
 
