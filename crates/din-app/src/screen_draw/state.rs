@@ -1,6 +1,6 @@
 //! 屏幕画笔（Epic Pen）纯状态机与数据结构。
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, PhysicalPoint, PhysicalRect, Rgba};
 
 use crate::canvas::snap_45_degrees;
 
@@ -77,13 +77,13 @@ impl DrawShapeKind {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Line => "直线",
-            Self::Arrow => "箭头",
-            Self::Circle => "圆形",
-            Self::Ellipse => "椭圆",
-            Self::Rect => "矩形",
+            Self::Line => tr!("直线", "Line"),
+            Self::Arrow => tr!("箭头", "Arrow"),
+            Self::Circle => tr!("圆形", "Circle"),
+            Self::Ellipse => tr!("椭圆", "Ellipse"),
+            Self::Rect => tr!("矩形", "Rectangle"),
         }
     }
 }

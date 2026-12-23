@@ -11,7 +11,7 @@ use windows::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LoadLibraryExW, LoadLibraryW, LOAD_WITH_ALTERED_SEARCH_PATH,
 };
 
-use din_core::PhysicalRect;
+use din_core::{tr, trf, PhysicalRect};
 
 use crate::{OcrError, OcrLine, OcrResult, OcrWord};
 
@@ -259,9 +259,9 @@ pub fn recognize_image_native(
 ) -> Result<OcrResult, OcrError> {
     let api = load_mojo_api(&spec.mojo_dll).map_err(OcrError::Failed)?;
     let session_lock = GLOBAL_SESSION.get_or_init(|| Mutex::new(None));
-    let mut guard = session_lock
-        .lock()
-        .map_err(|_| OcrError::Failed("本地 OCR 会话锁异常".into()))?;
+    let mut guard = session_lock.lock().map_err(|_| {
+        OcrError::Failed(tr!("本地 OCR 会话锁异常", "Local OCR session lock error").into())
+    })?;
 
     let key = (spec.component_path.clone(), spec.runtime_dir.clone());
     let abs_path = canonical_windows_path(image_path);
@@ -281,9 +281,15 @@ pub fn recognize_image_native(
             *guard = Some(session);
         }
 
-        let session = guard
-            .as_mut()
-            .ok_or_else(|| OcrError::Failed("本地 OCR 会话初始化失败".into()))?;
+        let session = guard.as_mut().ok_or_else(|| {
+            OcrError::Failed(
+                tr!(
+                    "本地 OCR 会话初始化失败",
+                    "Couldn't start the local OCR session"
+                )
+                .into(),
+            )
+        })?;
         session.last_used = Instant::now();
 
         if let Err(err) = wait_ready(
@@ -315,7 +321,13 @@ pub fn recognize_image_native(
             if reused && attempt == 0 {
                 continue;
             }
-            return Err(OcrError::Failed("发送本地 OCR 识别请求失败".into()));
+            return Err(OcrError::Failed(
+                tr!(
+                    "发送本地 OCR 识别请求失败",
+                    "Couldn't send the local OCR request"
+                )
+                .into(),
+            ));
         }
 
         match wait_task_result(
@@ -334,7 +346,8 @@ pub fn recognize_image_native(
                 if let Ok(mut st) = session.shared.state.lock() {
                     st.pending_dims.remove(&task_id);
                 }
-                let disconnected = err.contains("超时") || err.contains("断开");
+                let disconnected = err.contains(tr!("超时", "timeout"))
+                    || err.contains(tr!("断开", "disconnected"));
                 if disconnected {
                     *guard = None;
                 }
@@ -346,7 +359,13 @@ pub fn recognize_image_native(
         }
     }
 
-    Err(OcrError::Failed("本地 OCR 重试后仍未成功".into()))
+    Err(OcrError::Failed(
+        tr!(
+            "本地 OCR 重试后仍未成功",
+            "Local OCR still failed after a retry"
+        )
+        .into(),
+    ))
 }
 
 /// 识别等待时间随图片大小增加：普通截图 12 秒，长截图最多 30 秒。
@@ -378,7 +397,7 @@ fn load_mojo_api(mojo_dll: &Path) -> Result<MojoApi, String> {
     let lock = LOADED_MOJO.get_or_init(|| Mutex::new(None));
     let mut guard = lock
         .lock()
-        .map_err(|_| "本地 OCR 运行库锁异常".to_string())?;
+        .map_err(|_| tr!("本地 OCR 运行库锁异常", "Local OCR runtime lock error").to_string())?;
     if let Some((_, api)) = guard.as_ref() {
         return Ok(*api);
     }
@@ -400,7 +419,13 @@ fn load_mojo_api(mojo_dll: &Path) -> Result<MojoApi, String> {
                 LOAD_WITH_ALTERED_SEARCH_PATH,
             )
             .or_else(|_| LoadLibraryW(PCWSTR(full_wide.as_ptr())))
-            .map_err(|e| format!("加载 {} 失败：{e}", mojo_dll.display()))?,
+            .map_err(|e| {
+                trf!(
+                    "加载 {} 失败：{e}",
+                    "Couldn't load {}: {e}",
+                    mojo_dll.display()
+                )
+            })?,
         };
 
         let api = resolve_api(module)?;
@@ -414,8 +439,14 @@ unsafe fn resolve_api(module: HMODULE) -> Result<MojoApi, String> {
     macro_rules! load_sym {
         ($name:literal, $ty:ty) => {{
             let cname = CString::new($name).map_err(|e| e.to_string())?;
-            let proc = GetProcAddress(module, PCSTR(cname.as_ptr() as *const u8))
-                .ok_or_else(|| format!("mmmojo 缺少导出符号：{}", $name))?;
+            let proc =
+                GetProcAddress(module, PCSTR(cname.as_ptr() as *const u8)).ok_or_else(|| {
+                    trf!(
+                        "mmmojo 缺少导出符号：{}",
+                        "mmmojo is missing the export {}",
+                        $name
+                    )
+                })?;
             std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(proc)
         }};
     }
@@ -455,7 +486,11 @@ fn start_session(
     let env = unsafe { (api.create_env)() };
     if env.is_null() {
         return Err(OcrError::Failed(
-            "CreateMMMojoEnvironment 返回空指针".into(),
+            tr!(
+                "CreateMMMojoEnvironment 返回空指针",
+                "CreateMMMojoEnvironment returned a null pointer"
+            )
+            .into(),
         ));
     }
 
@@ -534,7 +569,7 @@ fn wait_ready(shared: &SessionShared, timeout: Duration) -> Result<(), OcrError>
     let mut guard = shared
         .state
         .lock()
-        .map_err(|_| OcrError::Failed("状态锁异常".into()))?;
+        .map_err(|_| OcrError::Failed(tr!("状态锁异常", "State lock error").into()))?;
 
     while guard.phase == SessionPhase::Pending {
         let now = Instant::now();
@@ -549,7 +584,13 @@ fn wait_ready(shared: &SessionShared, timeout: Duration) -> Result<(), OcrError>
             }
         }
         if now >= deadline {
-            return Err(OcrError::Failed("等待本地 OCR 子进程握手超时".into()));
+            return Err(OcrError::Failed(
+                tr!(
+                    "等待本地 OCR 子进程握手超时",
+                    "Timed out waiting for the local OCR process to connect"
+                )
+                .into(),
+            ));
         }
         let mut wait_dur = deadline - now;
         if shared.protocol == NativeOcrProtocol::V3Exe && guard.connected {
@@ -561,22 +602,26 @@ fn wait_ready(shared: &SessionShared, timeout: Duration) -> Result<(), OcrError>
                 }
             }
         }
-        let (next, _) = shared
-            .cv
-            .wait_timeout(guard, wait_dur)
-            .map_err(|_| OcrError::Failed("等待状态异常".into()))?;
+        let (next, _) = shared.cv.wait_timeout(guard, wait_dur).map_err(|_| {
+            OcrError::Failed(tr!("等待状态异常", "Error while waiting for a state change").into())
+        })?;
         guard = next;
     }
 
     match guard.phase {
         SessionPhase::Ready => Ok(()),
-        SessionPhase::Failed => Err(OcrError::Failed(
-            guard
-                .last_error
-                .clone()
-                .unwrap_or_else(|| "本地 OCR 子进程初始化失败".into()),
+        SessionPhase::Failed => Err(OcrError::Failed(guard.last_error.clone().unwrap_or_else(
+            || {
+                tr!(
+                    "本地 OCR 子进程初始化失败",
+                    "The local OCR process couldn't start up"
+                )
+                .into()
+            },
+        ))),
+        SessionPhase::Pending => Err(OcrError::Failed(
+            tr!("本地 OCR 子进程未就绪", "The local OCR process isn't ready").into(),
         )),
-        SessionPhase::Pending => Err(OcrError::Failed("本地 OCR 子进程未就绪".into())),
     }
 }
 
@@ -589,26 +634,28 @@ fn wait_task_result(
     let mut guard = shared
         .state
         .lock()
-        .map_err(|_| "任务状态锁异常".to_string())?;
+        .map_err(|_| tr!("任务状态锁异常", "Task state lock error").to_string())?;
 
     loop {
         if let Some(res) = guard.completed.remove(&task_id) {
             return res;
         }
         if guard.phase == SessionPhase::Failed {
-            return Err(guard
-                .last_error
-                .clone()
-                .unwrap_or_else(|| "本地 OCR 子进程已断开".into()));
+            return Err(guard.last_error.clone().unwrap_or_else(|| {
+                tr!(
+                    "本地 OCR 子进程已断开",
+                    "The local OCR process disconnected"
+                )
+                .into()
+            }));
         }
         let now = Instant::now();
         if now >= deadline {
-            return Err("本地 OCR 识别超时".into());
+            return Err(tr!("本地 OCR 识别超时", "Local OCR timed out").into());
         }
-        let (next, _) = shared
-            .cv
-            .wait_timeout(guard, deadline - now)
-            .map_err(|_| "等待识别结果异常".to_string())?;
+        let (next, _) = shared.cv.wait_timeout(guard, deadline - now).map_err(|_| {
+            tr!("等待识别结果异常", "Error while waiting for the result").to_string()
+        })?;
         guard = next;
     }
 }
@@ -678,7 +725,13 @@ unsafe extern "C" fn cb_remote_connect(is_connected: u8, user_data: *mut c_void)
         } else {
             st.phase = SessionPhase::Failed;
             if st.last_error.is_none() {
-                st.last_error = Some("本地 OCR IPC 通道连接失败".into());
+                st.last_error = Some(
+                    tr!(
+                        "本地 OCR IPC 通道连接失败",
+                        "Couldn't open the local OCR IPC channel"
+                    )
+                    .into(),
+                );
             }
         }
         shared.cv.notify_all();
@@ -693,7 +746,13 @@ unsafe extern "C" fn cb_remote_disconnect(user_data: *mut c_void) {
     if let Ok(mut st) = shared.state.lock() {
         st.phase = SessionPhase::Failed;
         if st.last_error.is_none() {
-            st.last_error = Some("本地 OCR 子进程连接已断开".into());
+            st.last_error = Some(
+                tr!(
+                    "本地 OCR 子进程连接已断开",
+                    "The local OCR process connection was lost"
+                )
+                .into(),
+            );
         }
         shared.cv.notify_all();
     }
@@ -708,7 +767,10 @@ unsafe extern "C" fn cb_launch_failed(error_code: c_int, user_data: *mut c_void)
     let shared = &*(user_data as *const SessionShared);
     if let Ok(mut st) = shared.state.lock() {
         st.phase = SessionPhase::Failed;
-        st.last_error = Some(format!("本地 OCR 子进程启动失败（错误码 {error_code}）"));
+        st.last_error = Some(trf!(
+            "本地 OCR 子进程启动失败（错误码 {error_code}）",
+            "The local OCR process couldn't start (error {error_code})"
+        ));
         shared.cv.notify_all();
     }
 }
@@ -726,7 +788,7 @@ unsafe extern "C" fn cb_mojo_error(
         let slice = std::slice::from_raw_parts(error_buf as *const u8, error_size as usize);
         String::from_utf8_lossy(slice).trim().to_string()
     } else {
-        "未知 Mojo 错误".to_string()
+        tr!("未知 Mojo 错误", "Unknown Mojo error").to_string()
     };
     if let Ok(mut st) = shared.state.lock() {
         st.last_error = Some(detail);
@@ -747,7 +809,13 @@ fn handle_push_message(shared: &SessionShared, request_id: u32, payload: &[u8]) 
                         st.phase = SessionPhase::Ready;
                     } else {
                         st.phase = SessionPhase::Failed;
-                        st.last_error = Some("本地 OCR 组件报告不支持当前环境".into());
+                        st.last_error = Some(
+                            tr!(
+                                "本地 OCR 组件报告不支持当前环境",
+                                "The local OCR component doesn't support this environment"
+                            )
+                            .into(),
+                        );
                     }
                     shared.cv.notify_all();
                 }
@@ -777,8 +845,10 @@ fn handle_push_message(shared: &SessionShared, request_id: u32, payload: &[u8]) 
                                 st.phase = SessionPhase::Ready;
                             } else {
                                 st.phase = SessionPhase::Failed;
-                                st.last_error =
-                                    Some(format!("本地 OCR v3 初始化失败（错误码 {err_code}）"));
+                                st.last_error = Some(trf!(
+                                    "本地 OCR v3 初始化失败（错误码 {err_code}）",
+                                    "Local OCR v3 couldn't start (error {err_code})"
+                                ));
                             }
                             shared.cv.notify_all();
                         }
@@ -1029,7 +1099,13 @@ fn decode_v4_response(
 
     let id = task_id?;
     if err_code != 0 {
-        return Some((id, Err(format!("本地 OCR 引擎返回错误码 {err_code}"))));
+        return Some((
+            id,
+            Err(trf!(
+                "本地 OCR 引擎返回错误码 {err_code}",
+                "The local OCR engine returned error {err_code}"
+            )),
+        ));
     }
     let ocr = res_bytes
         .map(|b| decode_result_container(b, 3, 4, 5, fallback_dims))
@@ -1075,7 +1151,10 @@ fn decode_v3_response(data: &[u8], fallback_dims: (u32, u32)) -> Option<V3Messag
             if err_code != 0 {
                 Some(V3Message::Result(
                     task_id,
-                    Err(format!("本地 OCR 引擎返回错误码 {err_code}")),
+                    Err(trf!(
+                        "本地 OCR 引擎返回错误码 {err_code}",
+                        "The local OCR engine returned error {err_code}"
+                    )),
                 ))
             } else {
                 let ocr = res_bytes

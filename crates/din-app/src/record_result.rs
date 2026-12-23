@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 
-use din_core::{PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, trf, PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::SurfaceRole;
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::floating_ui::{
-    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, mouse_point,
+    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, button_width, mouse_point,
     track_mouse_leave, window_scale_factor, CursorKind, WM_MOUSELEAVE,
 };
 use crate::material_host::{active_palette, WindowMaterial};
@@ -131,7 +131,7 @@ fn play_rect(st: &CardState) -> PhysicalRect {
 }
 
 fn copy_rect(st: &CardState) -> PhysicalRect {
-    let w = scaled(150.0, st.scale);
+    let w = button_width(150.0, &[tr!("复制到剪贴板", "Copy to clipboard")], st.scale);
     let h = scaled(34.0, st.scale);
     PhysicalRect::new(
         st.width - w - scaled(16.0, st.scale),
@@ -143,7 +143,7 @@ fn copy_rect(st: &CardState) -> PhysicalRect {
 
 fn reveal_rect(st: &CardState) -> PhysicalRect {
     let copy = copy_rect(st);
-    let w = scaled(110.0, st.scale);
+    let w = button_width(110.0, &[tr!("打开文件夹", "Open folder")], st.scale);
     PhysicalRect::new(
         copy.x - w - scaled(10.0, st.scale),
         copy.y,
@@ -220,7 +220,7 @@ pub fn show(result: RecordResult) {
         CreateWindowExW(
             WS_EX_TOPMOST,
             CARD_CLASS,
-            w!("编辑录屏"),
+            trw!("编辑录屏", "Screen recording"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x,
             y,
@@ -240,14 +240,15 @@ pub fn show(result: RecordResult) {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| result.path.display().to_string());
-    let mut meta = format!(
+    let mut meta = trf!(
         "{} · {} · {} 帧",
+        "{} · {} · {} frames",
         format_ms(result.duration_ms),
         format_bytes(result.bytes),
         result.frames
     );
     if result.dropped > 0 {
-        meta.push_str(&format!(" · 丢 {} 帧", result.dropped));
+        meta.push_str(&trf!(" · 丢 {} 帧", " · {} dropped", result.dropped));
     }
 
     let material = WindowMaterial::new_panel(hwnd, SurfaceRole::MainPanel);
@@ -560,7 +561,7 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
 
     let text_y = (bar_h - scaled(20.0, s)) / 2;
     let meta = if st.copied {
-        "已复制到剪贴板".to_string()
+        tr!("已复制到剪贴板", "Copied to clipboard").to_string()
     } else {
         format!("{} · {}", st.name, st.meta)
     };
@@ -580,7 +581,7 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
             y: text_y,
             width: reveal.width as i32,
             height: scaled(20.0, s),
-            text: "打开文件夹".into(),
+            text: tr!("打开文件夹", "Open folder").into(),
             style: TextStyle::UiSemibold,
             align: TextAlign::Center,
             color: palette.text_primary,
@@ -590,7 +591,7 @@ fn render_bar(st: &mut CardState, hdc: HDC) {
             y: text_y,
             width: copy.width as i32,
             height: scaled(20.0, s),
-            text: "复制到剪贴板".into(),
+            text: tr!("复制到剪贴板", "Copy to clipboard").into(),
             style: TextStyle::UiSemibold,
             align: TextAlign::Center,
             color: WHITE,
@@ -744,13 +745,19 @@ unsafe extern "system" fn card_wnd_proc(
                         if copy_file_to_clipboard(hwnd, &p) {
                             // 文件已进剪贴板，窗口不再停留；用一条轻提示告知复制成功。
                             close_card();
-                            crate::toast::show_pill_toast("已复制到剪贴板".into());
+                            crate::toast::show_pill_toast(
+                                tr!("已复制到剪贴板", "Copied to clipboard").into(),
+                            );
                         } else {
                             ACTIVE_CARD.with(|slot| {
                                 let mut slot = slot.borrow_mut();
                                 if let Some(st) = slot.as_mut() {
                                     st.copied = false;
-                                    st.meta = "复制失败，请用「打开文件夹」".into();
+                                    st.meta = tr!(
+                                        "复制失败，请用「打开文件夹」",
+                                        "Copy failed. Use \"Open folder\" instead."
+                                    )
+                                    .into();
                                 }
                             });
                             let _ = InvalidateRect(hwnd, None, false);

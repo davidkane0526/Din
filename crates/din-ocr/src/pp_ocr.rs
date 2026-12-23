@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use din_core::CapturedFrame;
+use din_core::{tr, CapturedFrame};
 
 use crate::local_ocr::{run_cli_ocr, write_temp_png};
 use crate::{OcrEngine, OcrError, OcrProviderKind, OcrResult};
@@ -51,7 +51,7 @@ impl OcrEngine for PpOcrEngine {
     }
 
     fn name(&self) -> &'static str {
-        "PP-OCRv4 离线引擎"
+        tr!("PP-OCRv4 离线引擎", "PP-OCRv4 offline engine")
     }
 
     fn is_available(&self) -> bool {
@@ -70,7 +70,11 @@ impl OcrEngine for PpOcrEngine {
     fn recognize(&self, frame: &CapturedFrame) -> Result<OcrResult, OcrError> {
         if !self.is_available() {
             return Err(OcrError::NotConfigured(
-                "尚未配置 PP-OCRv4 模型目录或推理子进程路径".into(),
+                tr!(
+                    "尚未配置 PP-OCRv4 模型目录或推理子进程路径",
+                    "No PP-OCRv4 model folder or worker program path is set"
+                )
+                .into(),
             ));
         }
 
@@ -85,7 +89,7 @@ impl OcrEngine for PpOcrEngine {
             .arg(model_dir)
             .arg("--threads")
             .arg(self.config.threads.max(1).to_string());
-        let res = run_cli_ocr(cmd, "PP-OCRv4 子进程");
+        let res = run_cli_ocr(cmd, tr!("PP-OCRv4 子进程", "PP-OCRv4 worker"));
         let _ = fs::remove_file(&temp_png);
         res
     }

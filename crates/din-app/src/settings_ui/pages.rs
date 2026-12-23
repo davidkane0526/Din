@@ -10,15 +10,15 @@
 //! - 配置迁移（独立菜单，仅提供导出配置与导入配置）；
 //! - 关于（查看软件版本、检测更新源、自动/手动检查更新与导出诊断日志）。
 
-use din_core::PhysicalRect;
+use din_core::{tr, trf, PhysicalRect, Tr};
 use din_ocr::create_engine;
 use din_platform::MAX_EXTRA_CAPTURE_HOTKEYS;
 
 use crate::canvas::COLOR_PALETTE;
 use crate::config::{AnnotationPrefs, AppConfig};
 use crate::floating_ui::{
-    draw_modern_button_themed, draw_modern_input_themed, draw_panel_card_themed,
-    draw_progress_button, ButtonStyle, ButtonVariant,
+    button_width, draw_modern_button_themed, draw_modern_input_themed, draw_panel_card_themed,
+    draw_progress_button, fit_width, ButtonStyle, ButtonVariant,
 };
 use crate::icons::draw_app_icon;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
@@ -27,19 +27,19 @@ use crate::updater::CURRENT_VERSION;
 
 use super::controls::{draw_mini_checkerboard, InputAccessory, PageCtx, PathAction, PathKind};
 use super::{
-    ActiveHotkeys, ControlId, DropdownId, HitItem, HotkeyTarget, InputId, MaterialRows, PathField,
-    SettingsTab, AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
-    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS,
-    MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
-    MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LIGHT_OPTIONS,
-    MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_GLASS_TONE_OPTIONS, MATERIAL_KIND_OPTIONS,
-    MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS,
-    MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS, MATERIAL_STYLE_OPTIONS,
-    MATERIAL_STYLE_PERCENT_OPTIONS, MATERIAL_STYLE_THICKNESS_OPTIONS, MATERIAL_TINT_OPTIONS,
-    MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS,
-    PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS,
-    PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS,
-    WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    language_index, ActiveHotkeys, ControlId, DropdownId, HitItem, HotkeyTarget, InputId,
+    MaterialRows, PathField, SettingsTab, AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS,
+    ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS,
+    HISTORY_LIMIT_OPTIONS, LANGUAGE_OPTIONS, MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS,
+    MATERIAL_BRIGHTNESS_OPTIONS, MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS,
+    MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_GLASS_TONE_OPTIONS,
+    MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS,
+    MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS,
+    MATERIAL_STYLE_OPTIONS, MATERIAL_STYLE_PERCENT_OPTIONS, MATERIAL_STYLE_THICKNESS_OPTIONS,
+    MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS,
+    PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS,
+    PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
+    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -56,7 +56,8 @@ pub(super) struct TabView<'a> {
     pub download_progress: Option<crate::updater::DownloadProgress>,
     pub update_anim: super::UpdateAnim,
     pub update_status: Option<&'a (bool, String, Option<String>)>,
-    pub material_status: &'a str,
+    /// 一行短状态 + 是否正常。
+    pub material_status: (&'a str, bool),
     pub confirm_reset: bool,
 }
 
@@ -70,22 +71,6 @@ const GLOW_SWATCH_COLORS: [din_core::Rgba; 7] = [
     din_core::Rgba::new(0x22, 0xC5, 0x5E, 0xFF),
     din_core::Rgba::new(0xF5, 0xF5, 0xF5, 0xFF),
 ];
-
-/// 把材质引擎的完整状态压成一行短文字：「已激活 · 持久亚克力」。
-fn short_material_status(full: &str) -> (String, bool) {
-    if let Some(rest) = full.strip_prefix("已激活：") {
-        let name = rest.split('（').next().unwrap_or(rest).trim();
-        return (format!("已激活 · {name}"), true);
-    }
-    if let Some(rest) = full.strip_prefix("已降级：") {
-        let name = rest.split('（').next().unwrap_or(rest).trim();
-        return (format!("已降级 · {name}"), false);
-    }
-    if full.contains("纯色") && full.starts_with("已关闭") {
-        return ("已关闭 · 纯色".to_string(), true);
-    }
-    (full.split('（').next().unwrap_or(full).to_string(), false)
-}
 
 /// 分发绘制当前激活的设置分页，返回内容区底部的逻辑 Y 坐标（用于计算滚动高度）。
 pub(super) fn render_active_tab(
@@ -114,8 +99,29 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     let group_gap = (28.0 * s).round() as i32;
     let title_h = (48.0 * s).round() as i32;
 
+    // 语言放在最前面，标题两种文字都写，误切到看不懂的语言也找得回来。
+    ctx.draw_section_title(cy, "语言 / Language");
+    cy += title_h;
+    let card_h = pt.card_pad_y * 2 + pt.row_h;
+    draw_panel_card_themed(
+        ctx.surface,
+        PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
+        pt,
+        &ctx.palette,
+    );
+    ctx.segmented_row(
+        cy + pt.card_pad_y,
+        tr!("界面语言", "Display language"),
+        Some(tr!("Display language", "界面语言")),
+        DropdownId::Language,
+        &LANGUAGE_OPTIONS.map(|(_, l)| l.text()),
+        language_index(cfg),
+        false,
+    );
+    cy += card_h + group_gap;
+
     // 分组 1：启动与权限
-    ctx.draw_section_title(cy, "启动与权限");
+    ctx.draw_section_title(cy, tr!("启动与权限", "Startup and permissions"));
     cy += title_h;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 3;
     draw_panel_card_themed(
@@ -127,8 +133,8 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     let mut ry = cy + pt.card_pad_y;
     ctx.checkbox_row(
         ry,
-        "开机后自动启动 Din",
-        Some("登录当前用户后自动运行"),
+        tr!("开机后自动启动 Din", "Start Din when Windows starts"),
+        Some(tr!("登录当前用户后自动运行", "Runs after you sign in")),
         cfg.auto_start,
         ControlId::CheckAutoStart,
         true,
@@ -136,8 +142,11 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     ry += pt.row_h;
     ctx.checkbox_row(
         ry,
-        "启动时以管理员身份运行",
-        Some("每次启动请求 UAC 授权，可截取管理员窗口"),
+        tr!("启动时以管理员身份运行", "Run as administrator"),
+        Some(tr!(
+            "每次启动请求 UAC 授权，可截取管理员窗口",
+            "Asks for UAC approval at each start, so Din can capture administrator windows"
+        )),
         cfg.run_as_admin,
         ControlId::CheckRunAsAdmin,
         true,
@@ -145,8 +154,11 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     ry += pt.row_h;
     ctx.checkbox_row(
         ry,
-        "管理员开机自启动",
-        Some("通过计划任务在登录时以管理员身份启动，不弹 UAC"),
+        tr!("管理员开机自启动", "Start as administrator at sign-in"),
+        Some(tr!(
+            "通过计划任务在登录时以管理员身份启动，不弹 UAC",
+            "Uses a scheduled task, so there is no UAC prompt"
+        )),
         cfg.admin_auto_start,
         ControlId::CheckAdminAutoStart,
         false,
@@ -154,7 +166,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     cy += card_h + group_gap;
 
     // 分组 2：桌面悬浮画笔
-    ctx.draw_section_title(cy, "桌面悬浮画笔");
+    ctx.draw_section_title(cy, tr!("桌面悬浮画笔", "Floating pen"));
     cy += title_h;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 2;
     draw_panel_card_themed(
@@ -166,8 +178,11 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     let mut ry = cy + pt.card_pad_y;
     ctx.checkbox_row(
         ry,
-        "显示悬浮画笔图标",
-        Some("在桌面边缘常驻画笔入口"),
+        tr!("显示悬浮画笔图标", "Show the floating pen icon"),
+        Some(tr!(
+            "在桌面边缘常驻画笔入口",
+            "Keeps the pen at the edge of the desktop"
+        )),
         cfg.show_floating_dock,
         ControlId::CheckShowFloatingDock,
         true,
@@ -179,17 +194,17 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         .unwrap_or(0);
     ctx.segmented_row(
         ry,
-        "展开方向",
+        tr!("展开方向", "Opens as"),
         None,
         DropdownId::FloatingDockLayout,
-        &FLOATING_DOCK_LAYOUT_OPTIONS.map(|(_, l)| l),
+        &FLOATING_DOCK_LAYOUT_OPTIONS.map(|(_, l)| l.text()),
         layout_idx,
         false,
     );
     cy += card_h + group_gap;
 
     // 分组 3：数据
-    ctx.draw_section_title(cy, "数据");
+    ctx.draw_section_title(cy, tr!("数据", "Data"));
     cy += title_h;
     let card_h = pt.card_pad_y * 2 + pt.row_h + path_h;
     draw_panel_card_themed(
@@ -202,11 +217,11 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     let limit_label = HISTORY_LIMIT_OPTIONS
         .iter()
         .find(|(v, _)| *v == cfg.history_limit)
-        .map(|(_, l)| *l)
-        .unwrap_or("保留 50 条");
+        .map(|(_, l)| l.text())
+        .unwrap_or(tr!("保留 50 条", "Keep 50"));
     ctx.dropdown_row(
         ry,
-        "截图历史保留条数",
+        tr!("截图历史保留条数", "Screenshot history limit"),
         None,
         limit_label,
         DropdownId::HistoryLimit,
@@ -217,21 +232,21 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     let data_dir = AppConfig::app_data_dir().to_string_lossy().into_owned();
     let actions = [
         PathAction {
-            label: "更改...",
+            label: tr!("更改...", "Change..."),
             id: ControlId::BrowseDataDir,
             variant: ButtonVariant::Secondary,
             disabled: false,
             width_dp: 68.0,
         },
         PathAction {
-            label: "打开",
+            label: tr!("打开", "Open"),
             id: ControlId::OpenConfigDir,
             variant: ButtonVariant::Primary,
             disabled: false,
             width_dp: 58.0,
         },
         PathAction {
-            label: "恢复默认",
+            label: tr!("恢复默认", "Reset"),
             id: ControlId::ResetDataDir,
             variant: ButtonVariant::Secondary,
             disabled: !is_custom_dir,
@@ -240,8 +255,8 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     ];
     ctx.path_preview_row(
         ry,
-        "配置与数据目录",
-        Some("存放配置、截图历史与日志"),
+        tr!("配置与数据目录", "Config and data folder"),
+        Some(tr!("存放配置、截图历史与日志", "Config, history, logs")),
         PathKind::Folder,
         &data_dir,
         "",
@@ -251,7 +266,7 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
     cy += card_h + group_gap;
 
     // 分组 4：外观（主题 + 材质引擎状态）
-    ctx.draw_section_title(cy, "外观");
+    ctx.draw_section_title(cy, tr!("外观", "Appearance"));
     cy += title_h;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 2;
     draw_panel_card_themed(
@@ -267,16 +282,22 @@ fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32)
         .unwrap_or(0);
     ctx.segmented_row(
         ry,
-        "主题",
+        tr!("主题", "Theme"),
         None,
         DropdownId::ThemeMode,
-        &THEME_MODE_OPTIONS.map(|(_, l)| l),
+        &THEME_MODE_OPTIONS.map(|(_, l)| l.text()),
         theme_idx,
         true,
     );
     ry += pt.row_h;
-    let (status_text, status_ok) = short_material_status(view.material_status);
-    ctx.status_row(ry, "材质引擎状态", None, &status_text, status_ok);
+    let (status_text, status_ok) = view.material_status;
+    ctx.status_row(
+        ry,
+        tr!("材质引擎状态", "Material status"),
+        None,
+        status_text,
+        status_ok,
+    );
     cy += card_h + group_gap;
 
     // 分组 5：只显示当前主题那一套材质；切换主题后这里跟着换成另一套。
@@ -295,9 +316,9 @@ fn render_material_set_card(
     let s = ctx.scale();
     let set = cfg.material_set(dark);
     let title = if dark {
-        "深色主题材质"
+        tr!("深色主题材质", "Material for dark theme")
     } else {
-        "浅色主题材质"
+        tr!("浅色主题材质", "Material for light theme")
     };
     ctx.draw_section_title(cy, title);
     cy += (48.0 * s).round() as i32;
@@ -317,12 +338,15 @@ fn render_material_set_card(
     let kind_label = MATERIAL_KIND_OPTIONS
         .iter()
         .find(|(k, _)| *k == set.kind)
-        .map(|(_, l)| *l)
-        .unwrap_or(MATERIAL_KIND_OPTIONS[0].1);
+        .map(|(_, l)| l.text())
+        .unwrap_or(MATERIAL_KIND_OPTIONS[0].1.text());
     ctx.dropdown_row(
         ry,
-        "背景材质",
-        Some("窗口背景的模糊与透光效果"),
+        tr!("背景材质", "Background material"),
+        Some(tr!(
+            "窗口背景的模糊与透光效果",
+            "Blur and transparency of window backgrounds"
+        )),
         kind_label,
         DropdownId::MaterialKind(dark),
         ry < last_row_y,
@@ -335,11 +359,11 @@ fn render_material_set_card(
     let tint_label = MATERIAL_TINT_OPTIONS
         .iter()
         .find(|(k, _)| *k == set.tint)
-        .map(|(_, l)| *l)
-        .unwrap_or(MATERIAL_TINT_OPTIONS[0].1);
+        .map(|(_, l)| l.text())
+        .unwrap_or(MATERIAL_TINT_OPTIONS[0].1.text());
     ctx.dropdown_row(
         ry,
-        "色调",
+        tr!("色调", "Tint"),
         None,
         tint_label,
         DropdownId::MaterialTint(dark),
@@ -349,7 +373,7 @@ fn render_material_set_card(
     {
         let rgb = MaterialTint::from_key(set.tint).glass_rgb(dark);
         let color = din_core::Rgba::new((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 0xFF);
-        let lw = measure_text_width("色调", TextStyle::UiBody, s);
+        let lw = measure_text_width(tr!("色调", "Tint"), TextStyle::UiBody, s);
         let r = 6.0 * s;
         let cx = ctx.inner_x() as f32 + lw + 10.0 * s + r;
         let cyc = ry as f32 + pt.row_h as f32 * 0.5;
@@ -387,7 +411,7 @@ fn render_material_set_card(
                 $dd,
                 count,
                 idx,
-                $opts[idx].1,
+                $opts[idx].1.text(),
                 ry < last_row_y,
             );
             ry += pt.row_h;
@@ -396,17 +420,17 @@ fn render_material_set_card(
     if rows.style {
         ctx.segmented_row(
             ry,
-            "材质样式",
+            tr!("材质样式", "Material style"),
             None,
             DropdownId::MaterialStyle(dark),
-            &MATERIAL_STYLE_OPTIONS.map(|(_, l)| l),
+            &MATERIAL_STYLE_OPTIONS.map(|(_, l)| l.text()),
             usize::from(set.style_new),
             ry < last_row_y,
         );
         ry += pt.row_h;
     }
     slider!(
-        "材质不透明度",
+        tr!("材质不透明度", "Material opacity"),
         DropdownId::MaterialOpacity(dark),
         MATERIAL_OPACITY_OPTIONS,
         set.opacity,
@@ -414,21 +438,21 @@ fn render_material_set_card(
     );
     if rows.style_params {
         named_slider!(
-            "材质厚度",
+            tr!("材质厚度", "Material thickness"),
             DropdownId::MaterialStyleThickness(dark),
             MATERIAL_STYLE_THICKNESS_OPTIONS,
             set.style_thickness
         );
         if rows.style_accent {
             named_slider!(
-                "色调浓度",
+                tr!("色调浓度", "Tint strength"),
                 DropdownId::MaterialStyleAccent(dark),
                 MATERIAL_STYLE_PERCENT_OPTIONS,
                 set.style_accent
             );
         }
         named_slider!(
-            "卡片底色",
+            tr!("卡片底色", "Card fill"),
             DropdownId::MaterialStyleFill(dark),
             MATERIAL_STYLE_PERCENT_OPTIONS,
             set.style_fill
@@ -436,35 +460,35 @@ fn render_material_set_card(
     }
     if rows.classic {
         slider!(
-            "模糊强度",
+            tr!("模糊强度", "Blur strength"),
             DropdownId::MaterialBlur(dark),
             MATERIAL_BLUR_OPTIONS,
             set.blur,
             "{}"
         );
         slider!(
-            "染色强度",
+            tr!("染色强度", "Tint amount"),
             DropdownId::MaterialTintStrength(dark),
             MATERIAL_TINT_STRENGTH_OPTIONS,
             set.tint_strength,
             "{}%"
         );
         slider!(
-            "叠层浓度",
+            tr!("叠层浓度", "Overlay strength"),
             DropdownId::MaterialOverlay(dark),
             MATERIAL_OVERLAY_OPTIONS,
             set.overlay,
             "{}%"
         );
         slider!(
-            "色彩饱和度",
+            tr!("色彩饱和度", "Color saturation"),
             DropdownId::MaterialSaturation(dark),
             MATERIAL_SATURATION_OPTIONS,
             set.saturation,
             "{}%"
         );
         slider!(
-            "画面亮度",
+            tr!("画面亮度", "Brightness"),
             DropdownId::MaterialBrightness(dark),
             MATERIAL_BRIGHTNESS_OPTIONS,
             set.brightness,
@@ -473,7 +497,7 @@ fn render_material_set_card(
     }
     if rows.luminosity {
         slider!(
-            "系统亮度",
+            tr!("系统亮度", "System luminosity"),
             DropdownId::MaterialLuminosity(dark),
             MATERIAL_LUMINOSITY_OPTIONS,
             set.luminosity,
@@ -490,14 +514,13 @@ fn render_material_set_card(
                 .unwrap_or(0);
             let label = MATERIAL_GLASS_TONE_OPTIONS
                 .get(idx)
-                .map(|(_, l)| *l)
-                .unwrap_or("关");
+                .map_or(tr!("关", "Off"), |(_, l)| l.text());
             ctx.slider_row(
                 ry,
                 if dark {
-                    "白底防发灰"
+                    tr!("白底防发灰", "Prevent graying on white")
                 } else {
-                    "黑底防发灰"
+                    tr!("黑底防发灰", "Prevent graying on black")
                 },
                 None,
                 DropdownId::MaterialGlassTone(dark),
@@ -511,14 +534,14 @@ fn render_material_set_card(
     }
     if rows.shape {
         slider!(
-            "窗口圆角",
+            tr!("窗口圆角", "Window corner radius"),
             DropdownId::MaterialCornerRadius(dark),
             MATERIAL_CORNER_RADIUS_OPTIONS,
             set.corner_radius,
             "{} DIP"
         );
         slider!(
-            "阴影强度",
+            tr!("阴影强度", "Shadow strength"),
             DropdownId::MaterialShadow(dark),
             MATERIAL_SHADOW_OPTIONS,
             set.shadow,
@@ -529,7 +552,7 @@ fn render_material_set_card(
             let label = MATERIAL_EDGE_THICKNESS_OPTIONS
                 .iter()
                 .find(|(v, _)| *v == set.edge_thickness)
-                .map(|(_, l)| *l)
+                .map(|(_, l)| l.text())
                 .unwrap_or("4 DIP");
             let idx = MATERIAL_EDGE_THICKNESS_OPTIONS
                 .iter()
@@ -537,7 +560,7 @@ fn render_material_set_card(
                 .unwrap_or(3);
             ctx.slider_row(
                 ry,
-                "玻璃厚度",
+                tr!("玻璃厚度", "Glass thickness"),
                 None,
                 DropdownId::MaterialEdgeThickness(dark),
                 MATERIAL_EDGE_THICKNESS_OPTIONS.len(),
@@ -553,15 +576,15 @@ fn render_material_set_card(
             let label = MATERIAL_EDGE_LIGHT_OPTIONS
                 .iter()
                 .find(|(v, _)| *v == set.edge_light)
-                .map(|(_, l)| *l)
-                .unwrap_or("左上");
+                .map(|(_, l)| l.text())
+                .unwrap_or(tr!("左上", "Top left"));
             let idx = MATERIAL_EDGE_LIGHT_OPTIONS
                 .iter()
                 .position(|(v, _)| *v == set.edge_light)
                 .unwrap_or(7);
             ctx.slider_row(
                 ry,
-                "光照方向",
+                tr!("光照方向", "Light direction"),
                 None,
                 DropdownId::MaterialEdgeLight(dark),
                 MATERIAL_EDGE_LIGHT_OPTIONS.len(),
@@ -572,7 +595,7 @@ fn render_material_set_card(
             ry += pt.row_h;
         }
         slider!(
-            "边缘高光",
+            tr!("边缘高光", "Edge highlight"),
             DropdownId::MaterialEdgeIntensity(dark),
             MATERIAL_EDGE_INTENSITY_OPTIONS,
             set.edge_intensity,
@@ -589,10 +612,10 @@ fn render_material_set_card(
         .unwrap_or(0);
     ctx.segmented_row(
         ry,
-        "混合策略",
+        tr!("混合策略", "Blending"),
         None,
         DropdownId::MaterialBlendPolicy(dark),
-        &MATERIAL_BLEND_POLICY_OPTIONS.map(|(_, l)| l),
+        &MATERIAL_BLEND_POLICY_OPTIONS.map(|(_, l)| l.text()),
         bp_idx,
         false,
     );
@@ -617,8 +640,11 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
 
     ctx.checkbox_row(
         ry,
-        "显示快捷键提示卡",
-        Some("唤起截图时在屏幕角落显示，自动避让选区"),
+        tr!("显示快捷键提示卡", "Show the shortcut card"),
+        Some(tr!(
+            "唤起截图时在屏幕角落显示，自动避让选区",
+            "Appears in a screen corner while capturing and stays clear of your selection"
+        )),
         cfg.show_shortcut_guide,
         ControlId::CheckShowGuide,
         true,
@@ -627,17 +653,17 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
 
     ctx.segmented_row(
         ry,
-        "默认元素吸附模式",
+        tr!("默认元素吸附模式", "Snap to by default"),
         None,
         DropdownId::SnapMode,
-        &SNAP_MODE_OPTIONS.map(|(_, l)| l),
+        &SNAP_MODE_OPTIONS.map(|(_, l)| l.text()),
         usize::from(cfg.default_window_snap),
         false,
     );
     cy += card1_h + (28.0 * s).round() as i32;
 
     // 卡片 2：桌面贴图行为与光晕边框外观
-    ctx.draw_section_title(cy, "贴图边框与光晕");
+    ctx.draw_section_title(cy, tr!("贴图边框与光晕", "Pin border and glow"));
     cy += (48.0 * s).round() as i32;
 
     let card2_h = pt.card_pad_y * 2 + pt.row_h * 7;
@@ -655,10 +681,10 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .unwrap_or(0);
     ctx.segmented_row(
         ry2,
-        "边框样式",
+        tr!("边框样式", "Border style"),
         None,
         DropdownId::PinCardStyle,
-        &PIN_CARD_STYLE_OPTIONS.map(|(_, l)| l),
+        &PIN_CARD_STYLE_OPTIONS.map(|(_, l)| l.text()),
         pin_style_idx,
         true,
     );
@@ -670,7 +696,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .unwrap_or(0);
     ctx.swatch_row(
         ry2,
-        "光晕颜色",
+        tr!("光晕颜色", "Glow color"),
         None,
         DropdownId::PinGlowColor,
         &GLOW_SWATCH_COLORS,
@@ -685,10 +711,10 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .unwrap_or(1);
     ctx.segmented_row(
         ry2,
-        "光晕粗细",
+        tr!("光晕粗细", "Glow width"),
         None,
         DropdownId::PinGlowThickness,
-        &PIN_GLOW_THICKNESS_OPTIONS.map(|(_, l)| l),
+        &PIN_GLOW_THICKNESS_OPTIONS.map(|(_, l)| l.text()),
         glow_thickness_idx,
         true,
     );
@@ -700,7 +726,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .unwrap_or(2);
     ctx.slider_row(
         ry2,
-        "光晕亮度",
+        tr!("光晕亮度", "Glow brightness"),
         None,
         DropdownId::PinGlowBrightness,
         PIN_GLOW_BRIGHTNESS_OPTIONS.len(),
@@ -716,10 +742,13 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         .unwrap_or(0);
     ctx.segmented_row(
         ry2,
-        "光晕显示",
-        Some("悬停时显示：未悬停只留中性灰影"),
+        tr!("光晕显示", "Show glow"),
+        Some(tr!(
+            "悬停时显示：未悬停只留中性灰影",
+            "On hover: otherwise only a neutral gray shadow"
+        )),
         DropdownId::PinGlowDisplay,
-        &PIN_GLOW_DISPLAY_OPTIONS.map(|(_, l)| l),
+        &PIN_GLOW_DISPLAY_OPTIONS.map(|(_, l)| l.text()),
         glow_display_idx,
         true,
     );
@@ -728,11 +757,11 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
     let pin_dbl_label = PIN_DBLCLK_OPTIONS
         .iter()
         .find(|(k, _)| *k == cfg.pin_double_click)
-        .map(|(_, l)| *l)
-        .unwrap_or("关闭贴图");
+        .map(|(_, l)| l.text())
+        .unwrap_or(tr!("关闭贴图", "Close the pin"));
     ctx.dropdown_row(
         ry2,
-        "双击贴图操作",
+        tr!("双击贴图操作", "Double-click a pin to"),
         None,
         pin_dbl_label,
         DropdownId::PinDoubleClick,
@@ -742,7 +771,7 @@ fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
 
     ctx.checkbox_row(
         ry2,
-        "新建贴图时默认窗口置顶",
+        tr!("新建贴图时默认窗口置顶", "Keep new pins on top"),
         None,
         cfg.pin_default_topmost,
         ControlId::CheckPinTopmost,
@@ -767,13 +796,19 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
     );
     let mut ry = cy + pt.card_pad_y;
 
-    let left_w = (150.0 * s).round() as i32;
+    let left_w = fit_width(
+        (150.0 * s).round() as i32,
+        &[tr!("自定义快捷色板", "Quick colors")],
+        TextStyle::UiBody,
+        12.0,
+        s,
+    );
     ctx.texts.push(TextRun {
         x: ix,
         y: ry,
         width: left_w,
         height: pt.row_h,
-        text: "自定义快捷色板".into(),
+        text: tr!("自定义快捷色板", "Quick colors").into(),
         style: TextStyle::UiBody,
         align: TextAlign::Left,
         color: ctx.palette.text_primary,
@@ -791,7 +826,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
         ctx.surface
             .stroke_rounded_rect(sw_rc, 5.0 * s, 1.0, ctx.palette.border);
     }
-    let rp_w = (112.0 * s).round() as i32;
+    let rp_w = button_width(112.0, &[tr!("恢复默认色板", "Reset colors")], s);
     let rp_rc = PhysicalRect::new(
         ctx.content_x + ctx.content_w - pt.card_pad_x - rp_w,
         ry + (pt.row_h - pt.btn_h) / 2,
@@ -802,7 +837,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
     draw_modern_button_themed(
         ctx.surface,
         rp_rc,
-        "恢复默认色板",
+        tr!("恢复默认色板", "Reset colors"),
         ButtonStyle {
             variant: ButtonVariant::Secondary,
             hovered: ctx.hovered == Some(ControlId::ResetPalette),
@@ -823,8 +858,8 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     ctx.slider_row(
         ry,
-        "线条粗细",
-        Some("默认画笔与图形线宽"),
+        tr!("线条粗细", "Line width"),
+        Some(tr!("默认画笔与图形线宽", "Default for pen and shapes")),
         DropdownId::AnnoThickness,
         ANNO_THICKNESS_OPTIONS.len(),
         ANNO_THICKNESS_OPTIONS
@@ -838,7 +873,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     ctx.slider_row(
         ry,
-        "默认文本标注字号",
+        tr!("默认文本标注字号", "Default text size"),
         None,
         DropdownId::AnnoTextSize,
         ANNO_TEXT_SIZE_OPTIONS.len(),
@@ -853,7 +888,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     ctx.slider_row(
         ry,
-        "矩形默认圆角半径",
+        tr!("矩形默认圆角半径", "Default rectangle corner radius"),
         None,
         DropdownId::AnnoCornerRadius,
         ANNO_CORNER_RADIUS_OPTIONS.len(),
@@ -868,8 +903,11 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     ctx.checkbox_row(
         ry,
-        "文字描边",
-        Some("新文字默认带描边，提高可读性"),
+        tr!("文字描边", "Text outline"),
+        Some(tr!(
+            "新文字默认带描边，提高可读性",
+            "New text gets an outline, so it's easier to read"
+        )),
         anno.text_outline,
         ControlId::CheckTextOutline,
         false,
@@ -877,7 +915,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
     cy += card1_h + (28.0 * s).round() as i32;
 
     // 卡片 2：斜铺水印默认设置
-    ctx.draw_section_title(cy, "平铺水印默认样式");
+    ctx.draw_section_title(cy, tr!("平铺水印默认样式", "Tiled watermark defaults"));
     cy += (48.0 * s).round() as i32;
 
     let card2_h = pt.card_pad_y * 2 + pt.row_h * 4;
@@ -891,10 +929,13 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     ctx.input_row(
         ry2,
-        "默认水印文案",
+        tr!("默认水印文案", "Watermark text"),
         None,
         &anno.watermark_text,
-        "输入默认水印文字（如：仅供内部使用）",
+        tr!(
+            "输入默认水印文字（如：仅供内部使用）",
+            "Enter default watermark text (e.g. Internal use only)"
+        ),
         false,
         InputId::WatermarkText,
         InputAccessory::None,
@@ -904,7 +945,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     ctx.slider_row(
         ry2,
-        "水印倾斜角度",
+        tr!("水印倾斜角度", "Watermark angle"),
         None,
         DropdownId::WatermarkAngle,
         WATERMARK_ANGLE_OPTIONS.len(),
@@ -919,7 +960,7 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     ctx.slider_row(
         ry2,
-        "水印不透明度",
+        tr!("水印不透明度", "Watermark opacity"),
         None,
         DropdownId::WatermarkOpacity,
         WATERMARK_OPACITY_OPTIONS.len(),
@@ -934,9 +975,9 @@ fn render_annotation_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
 
     ctx.action_row(
         ry2,
-        "恢复标注默认参数",
+        tr!("恢复标注默认参数", "Reset annotation defaults"),
         None,
-        "重置标注偏好",
+        tr!("重置标注偏好", "Reset annotation"),
         124.0,
         ButtonVariant::Secondary,
         *anno == AnnotationPrefs::default(),
@@ -964,8 +1005,11 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
 
     ctx.checkbox_row(
         ry,
-        "自动保存",
-        Some("截图复制或贴图时自动保存 PNG 到下方目录"),
+        tr!("自动保存", "Auto-save"),
+        Some(tr!(
+            "截图复制或贴图时自动保存 PNG 到下方目录",
+            "Saves a PNG to the folder below whenever you copy or pin a screenshot"
+        )),
         cfg.auto_save,
         ControlId::CheckAutoSave,
         true,
@@ -974,14 +1018,14 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
 
     let save_actions = [
         PathAction {
-            label: "更改...",
+            label: tr!("更改...", "Change..."),
             id: ControlId::BrowseFolder(PathField::SaveDir),
             variant: ButtonVariant::Secondary,
             disabled: false,
             width_dp: 68.0,
         },
         PathAction {
-            label: "打开",
+            label: tr!("打开", "Open"),
             id: ControlId::OpenSaveDir,
             variant: ButtonVariant::Primary,
             disabled: false,
@@ -990,11 +1034,11 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
     ];
     ry += ctx.path_preview_row(
         ry,
-        "默认保存目录",
+        tr!("默认保存目录", "Default save folder"),
         None,
         PathKind::Folder,
         &cfg.save_dir,
-        "未设置",
+        tr!("未设置", "Not set"),
         &save_actions,
         true,
     );
@@ -1005,23 +1049,29 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
         .unwrap_or(0);
     ctx.segmented_row(
         ry,
-        "文件命名格式",
+        tr!("文件命名格式", "File name format"),
         None,
         DropdownId::SaveNameFormat,
-        &SAVE_NAME_FORMAT_OPTIONS.map(|(_, l)| l),
+        &SAVE_NAME_FORMAT_OPTIONS.map(|(_, l)| l.text()),
         fmt_idx,
         true,
     );
     ry += pt.row_h;
 
-    let lbl_w = (128.0 * s).round() as i32;
+    let lbl_w = fit_width(
+        (128.0 * s).round() as i32,
+        &[tr!("文件名前缀", "File name prefix")],
+        TextStyle::UiBody,
+        12.0,
+        s,
+    );
     let gap = (8.0 * s).round() as i32;
     ctx.texts.push(TextRun {
         x: ix,
         y: ry,
         width: lbl_w,
         height: pt.row_h,
-        text: "文件名前缀".into(),
+        text: tr!("文件名前缀", "File name prefix").into(),
         style: TextStyle::UiBody,
         align: TextAlign::Left,
         color: ctx.palette.text_primary,
@@ -1057,7 +1107,7 @@ fn render_save_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i3
         y: ry,
         width: (ctx.content_x + ctx.content_w - pt.card_pad_x - prefix_rect.right() - gap).max(80),
         height: pt.row_h,
-        text: format!("示例：{sample_name}"),
+        text: trf!("示例：{sample_name}", "Example: {sample_name}"),
         style: TextStyle::UiCaption,
         align: TextAlign::LeftEllipsis,
         color: ctx.palette.text_hint,
@@ -1072,7 +1122,7 @@ fn ocr_path_actions(field: PathField, is_folder: bool, has_value: bool) -> Vec<P
         ControlId::BrowseFile(field)
     };
     let mut actions = vec![PathAction {
-        label: "选择...",
+        label: tr!("选择...", "Choose..."),
         id: browse_id,
         variant: ButtonVariant::Secondary,
         disabled: false,
@@ -1080,7 +1130,7 @@ fn ocr_path_actions(field: PathField, is_folder: bool, has_value: bool) -> Vec<P
     }];
     if has_value {
         actions.push(PathAction {
-            label: "清除",
+            label: tr!("清除", "Clear"),
             id: ControlId::ClearPath(field),
             variant: ButtonVariant::Secondary,
             disabled: false,
@@ -1110,11 +1160,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
     let ocr_label = OCR_OPTIONS
         .iter()
         .find(|(k, _)| *k == cfg.ocr_engine)
-        .map(|(_, l)| *l)
-        .unwrap_or("本地 OCR");
+        .map(|(_, l)| l.text())
+        .unwrap_or(tr!("本地 OCR", "Local OCR"));
     ctx.dropdown_row(
         ry,
-        "默认文字识别引擎",
+        tr!("默认文字识别引擎", "Default OCR engine"),
         None,
         ocr_label,
         DropdownId::OcrEngine,
@@ -1124,8 +1174,14 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
 
     ctx.checkbox_row(
         ry,
-        "失败时回退到 Windows OCR",
-        Some("首选引擎未配置或不可用时自动回退"),
+        tr!(
+            "失败时回退到 Windows OCR",
+            "Fall back to Windows OCR on failure"
+        ),
+        Some(tr!(
+            "首选引擎未配置或不可用时自动回退",
+            "Used when the chosen engine isn't set up or available"
+        )),
         cfg.ocr_fallback_windows,
         ControlId::CheckOcrFallback,
         true,
@@ -1140,17 +1196,20 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             .native_launch_spec()
             .is_some();
     let status_text = if is_native_direct {
-        "已就绪 · 内置直连"
+        tr!("已就绪 · 内置直连", "Ready · Built-in connection")
     } else if engine_ready {
-        "已就绪"
+        tr!("已就绪", "Ready")
     } else if cfg.ocr_fallback_windows {
-        "待配置 · 先用 Windows OCR"
+        tr!(
+            "待配置 · 先用 Windows OCR",
+            "Not set up · Using Windows OCR"
+        )
     } else {
-        "待配置"
+        tr!("待配置", "Not set up")
     };
     ctx.status_row(
         ry,
-        "当前引擎状态",
+        tr!("当前引擎状态", "Engine status"),
         None,
         status_text,
         engine_ready || is_native_direct,
@@ -1163,7 +1222,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
 
     // 卡片 2：当前引擎专属参数配置（Windows 原生 OCR 无需参数，不展示空说明卡片）
     cy += (22.0 * s).round() as i32;
-    ctx.draw_section_title(cy, "引擎参数配置");
+    ctx.draw_section_title(cy, tr!("引擎参数配置", "Engine settings"));
     cy += (48.0 * s).round() as i32;
 
     match cfg.ocr_engine.as_str() {
@@ -1179,9 +1238,12 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
 
             ctx.action_row(
                 r2,
-                "扫描本机 OCR 组件与运行库",
+                tr!(
+                    "扫描本机 OCR 组件与运行库",
+                    "Look for OCR components on this PC"
+                ),
                 None,
-                "自动检测路径",
+                tr!("自动检测路径", "Detect paths"),
                 124.0,
                 ButtonVariant::Primary,
                 false,
@@ -1197,11 +1259,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             );
             r2 += ctx.path_preview_row(
                 r2,
-                "桥接程序路径",
+                tr!("桥接程序路径", "Bridge program path"),
                 None,
                 PathKind::File,
                 &cfg.local_ocr_bridge,
-                "未设置（可选）",
+                tr!("未设置（可选）", "Not set (optional)"),
                 &bridge_actions,
                 true,
             );
@@ -1213,11 +1275,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             );
             r2 += ctx.path_preview_row(
                 r2,
-                "OCR 组件路径",
+                tr!("OCR 组件路径", "OCR component path"),
                 None,
                 PathKind::File,
                 &cfg.local_ocr_exe,
-                "未设置",
+                tr!("未设置", "Not set"),
                 &exe_actions,
                 true,
             );
@@ -1229,11 +1291,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             );
             ctx.path_preview_row(
                 r2,
-                "运行库目录",
+                tr!("运行库目录", "Runtime folder"),
                 None,
                 PathKind::Folder,
                 &cfg.local_ocr_dir,
-                "未设置（可选）",
+                tr!("未设置（可选）", "Not set (optional)"),
                 &dir_actions,
                 false,
             );
@@ -1256,11 +1318,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             );
             r2 += ctx.path_preview_row(
                 r2,
-                "推理子进程路径",
+                tr!("推理子进程路径", "Worker program path"),
                 None,
                 PathKind::File,
                 &cfg.pp_ocr_worker,
-                "未设置",
+                tr!("未设置", "Not set"),
                 &worker_actions,
                 true,
             );
@@ -1272,11 +1334,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             );
             ctx.path_preview_row(
                 r2,
-                "模型目录路径",
+                tr!("模型目录路径", "Model folder"),
                 None,
                 PathKind::Folder,
                 &cfg.pp_ocr_models,
-                "未设置",
+                tr!("未设置", "Not set"),
                 &models_actions,
                 false,
             );
@@ -1295,11 +1357,11 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             let proto_label = AI_PROTOCOL_OPTIONS
                 .iter()
                 .find(|(k, _)| *k == cfg.ai_ocr_protocol)
-                .map(|(_, l)| *l)
-                .unwrap_or("OpenAI 兼容协议");
+                .map(|(_, l)| l.text())
+                .unwrap_or(tr!("OpenAI 兼容协议", "OpenAI-compatible"));
             ctx.dropdown_row(
                 r2,
-                "接口协议",
+                tr!("接口协议", "API protocol"),
                 None,
                 proto_label,
                 DropdownId::AiProtocol,
@@ -1309,19 +1371,43 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
 
             let (ep_hint, model_hint, key_hint) = match cfg.ai_ocr_protocol.as_str() {
                 "ollama" => (
-                    "例如 http://127.0.0.1:11434（支持填基础地址或 /api/chat）",
-                    "填写本机视觉模型名称（如 qwen2.5vl / llava）",
-                    "本地 Ollama 通常可留空",
+                    tr!(
+                        "例如 http://127.0.0.1:11434（支持填基础地址或 /api/chat）",
+                        "e.g. http://127.0.0.1:11434 (base URL or /api/chat)"
+                    ),
+                    tr!(
+                        "填写本机视觉模型名称（如 qwen2.5vl / llava）",
+                        "Local vision model name (e.g. qwen2.5vl / llava)"
+                    ),
+                    tr!("本地 Ollama 通常可留空", "Usually empty for local Ollama"),
                 ),
                 "anthropic" => (
-                    "填写兼容 Anthropic Messages 协议的地址（如 .../v1/messages）",
-                    "填写支持视觉输入的模型名称",
-                    "点击输入或粘贴 API Key",
+                    tr!(
+                        "填写兼容 Anthropic Messages 协议的地址（如 .../v1/messages）",
+                        "Anthropic Messages-compatible URL (e.g. .../v1/messages)"
+                    ),
+                    tr!(
+                        "填写支持视觉输入的模型名称",
+                        "Name of a model that accepts images"
+                    ),
+                    tr!(
+                        "点击输入或粘贴 API Key",
+                        "Click to type or paste the API key"
+                    ),
                 ),
                 _ => (
-                    "填写 OpenAI 兼容地址（支持填 /v1 或 /v1/chat/completions）",
-                    "填写支持视觉输入的模型名称",
-                    "点击输入或粘贴 API Key（本地接口可留空）",
+                    tr!(
+                        "填写 OpenAI 兼容地址（支持填 /v1 或 /v1/chat/completions）",
+                        "OpenAI-compatible URL (/v1 or /v1/chat/completions)"
+                    ),
+                    tr!(
+                        "填写支持视觉输入的模型名称",
+                        "Name of a model that accepts images"
+                    ),
+                    tr!(
+                        "点击输入或粘贴 API Key（本地接口可留空）",
+                        "Click to type or paste the API key (optional for local)"
+                    ),
                 ),
             };
 
@@ -1339,7 +1425,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             r2 += pt.row_h;
             ctx.input_row(
                 r2,
-                "视觉模型名称",
+                tr!("视觉模型名称", "Vision model name"),
                 None,
                 &cfg.ai_ocr_model,
                 model_hint,
@@ -1365,7 +1451,14 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             );
             r2 += pt.row_h;
 
-            let test_w = (120.0 * s).round() as i32;
+            let test_w = button_width(
+                120.0,
+                &[
+                    tr!("正在测试...", "Testing..."),
+                    tr!("测试 AI 连接", "Test connection"),
+                ],
+                s,
+            );
             let test_rc = PhysicalRect::new(
                 ctx.content_x + ctx.content_w - pt.card_pad_x - test_w,
                 r2 + (pt.row_h - pt.btn_h) / 2,
@@ -1374,17 +1467,23 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
             );
             let test_disabled = view.ai_testing || !engine_ready;
             let test_label = if view.ai_testing {
-                "正在测试..."
+                tr!("正在测试...", "Testing...")
             } else {
-                "测试 AI 连接"
+                tr!("测试 AI 连接", "Test connection")
             };
-            let lbl_w = (88.0 * s).round() as i32;
+            let lbl_w = fit_width(
+                (88.0 * s).round() as i32,
+                &[tr!("连接测试", "Connection")],
+                TextStyle::UiBody,
+                12.0,
+                s,
+            );
             ctx.texts.push(TextRun {
                 x: ix,
                 y: r2,
                 width: lbl_w,
                 height: pt.row_h,
-                text: "连接测试".into(),
+                text: tr!("连接测试", "Connection").into(),
                 style: TextStyle::UiBody,
                 align: TextAlign::Left,
                 color: ctx.palette.text_primary,
@@ -1396,7 +1495,7 @@ fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) ->
                     y: r2,
                     width: (test_rc.x - status_x - (12.0 * s).round() as i32).max(60),
                     height: pt.row_h,
-                    text: "正在发送握手测试...".into(),
+                    text: tr!("正在发送握手测试...", "Sending a test request...").into(),
                     style: TextStyle::UiCaption,
                     align: TextAlign::LeftEllipsis,
                     color: ctx.palette.text_hint,
@@ -1450,7 +1549,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
     let ix = ctx.inner_x();
 
     // 1. 全局快捷键自定义录制卡片
-    ctx.draw_section_title(cy, "全局快捷键");
+    ctx.draw_section_title(cy, tr!("全局快捷键", "Global shortcuts"));
     cy += (48.0 * s).round() as i32;
 
     enum ShortcutRowKind {
@@ -1468,27 +1567,27 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
     let mut hk_rows = Vec::with_capacity(4 + cfg.hotkey_capture_extra.len());
     hk_rows.push(ShortcutRowKind::Hotkey {
         target: HotkeyTarget::Capture,
-        label: "全局唤起截图".into(),
+        label: tr!("全局唤起截图", "Start a capture").into(),
         display: if cfg.hotkey_capture.is_empty() {
-            format!("默认 ({})", view.active_hotkeys.capture)
+            trf!("默认 ({})", "Default ({})", view.active_hotkeys.capture)
         } else {
             view.active_hotkeys.capture.clone()
         },
         action_id: ControlId::ResetHotkey(HotkeyTarget::Capture),
-        action_label: "默认",
+        action_label: tr!("默认", "Default"),
         action_enabled: !cfg.hotkey_capture.is_empty(),
     });
     for (i, spec) in cfg.hotkey_capture_extra.iter().enumerate() {
         let display = match view.active_hotkeys.capture_extra.get(i) {
             Some(Some(bound)) => bound.clone(),
-            _ => format!("{spec} (被占用)"),
+            _ => trf!("{spec} (被占用)", "{spec} (in use)"),
         };
         hk_rows.push(ShortcutRowKind::Hotkey {
             target: HotkeyTarget::CaptureExtra(i),
-            label: format!("附加截图快捷键 {}", i + 1),
+            label: trf!("附加截图快捷键 {}", "Extra capture shortcut {}", i + 1),
             display,
             action_id: ControlId::RemoveCaptureHotkey(i),
-            action_label: "删除",
+            action_label: tr!("删除", "Delete"),
             action_enabled: true,
         });
     }
@@ -1499,32 +1598,37 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
     }
     hk_rows.push(ShortcutRowKind::Hotkey {
         target: HotkeyTarget::QuickCopy,
-        label: "一键框选复制到剪贴板".into(),
+        label: tr!("一键框选复制到剪贴板", "Select and copy to clipboard").into(),
         display: if cfg.hotkey_quick_copy.is_empty() {
-            format!(
+            trf!(
                 "默认 ({})",
+                "Default ({})",
                 view.active_hotkeys
                     .quick_copy
                     .as_deref()
-                    .unwrap_or("未绑定")
+                    .unwrap_or(tr!("未绑定", "Not set"))
             )
         } else {
             view.active_hotkeys
                 .quick_copy
                 .clone()
-                .unwrap_or_else(|| format!("{} (被占用)", cfg.hotkey_quick_copy))
+                .unwrap_or_else(|| trf!("{} (被占用)", "{} (in use)", cfg.hotkey_quick_copy))
         },
         action_id: ControlId::ResetHotkey(HotkeyTarget::QuickCopy),
-        action_label: "默认",
+        action_label: tr!("默认", "Default"),
         action_enabled: !cfg.hotkey_quick_copy.is_empty(),
     });
     hk_rows.push(ShortcutRowKind::Hotkey {
         target: HotkeyTarget::Pin,
-        label: "剪贴板一键贴图".into(),
+        label: tr!("剪贴板一键贴图", "Pin the clipboard").into(),
         display: if cfg.hotkey_pin.is_empty() {
-            format!(
+            trf!(
                 "默认 ({})",
-                view.active_hotkeys.pin.as_deref().unwrap_or("未绑定")
+                "Default ({})",
+                view.active_hotkeys
+                    .pin
+                    .as_deref()
+                    .unwrap_or(tr!("未绑定", "Not set"))
             )
         } else {
             view.active_hotkeys
@@ -1533,19 +1637,20 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                 .unwrap_or_else(|| cfg.hotkey_pin.clone())
         },
         action_id: ControlId::ResetHotkey(HotkeyTarget::Pin),
-        action_label: "默认",
+        action_label: tr!("默认", "Default"),
         action_enabled: !cfg.hotkey_pin.is_empty(),
     });
     hk_rows.push(ShortcutRowKind::Hotkey {
         target: HotkeyTarget::TogglePins,
-        label: "隐藏 / 显示全部贴图".into(),
+        label: tr!("隐藏 / 显示全部贴图", "Hide / show all pins").into(),
         display: if cfg.hotkey_toggle_pins.is_empty() {
-            format!(
+            trf!(
                 "默认 ({})",
+                "Default ({})",
                 view.active_hotkeys
                     .toggle_pins
                     .as_deref()
-                    .unwrap_or("未绑定")
+                    .unwrap_or(tr!("未绑定", "Not set"))
             )
         } else {
             view.active_hotkeys
@@ -1554,19 +1659,20 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                 .unwrap_or_else(|| cfg.hotkey_toggle_pins.clone())
         },
         action_id: ControlId::ResetHotkey(HotkeyTarget::TogglePins),
-        action_label: "默认",
+        action_label: tr!("默认", "Default"),
         action_enabled: !cfg.hotkey_toggle_pins.is_empty(),
     });
     hk_rows.push(ShortcutRowKind::Hotkey {
         target: HotkeyTarget::ScreenDraw,
-        label: "屏幕画笔".into(),
+        label: tr!("屏幕画笔", "Screen pen").into(),
         display: if cfg.hotkey_screen_draw.is_empty() {
-            format!(
+            trf!(
                 "默认 ({})",
+                "Default ({})",
                 view.active_hotkeys
                     .screen_draw
                     .as_deref()
-                    .unwrap_or("未绑定")
+                    .unwrap_or(tr!("未绑定", "Not set"))
             )
         } else {
             view.active_hotkeys
@@ -1575,7 +1681,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                 .unwrap_or_else(|| cfg.hotkey_screen_draw.clone())
         },
         action_id: ControlId::ResetHotkey(HotkeyTarget::ScreenDraw),
-        action_label: "默认",
+        action_label: tr!("默认", "Default"),
         action_enabled: !cfg.hotkey_screen_draw.is_empty(),
     });
 
@@ -1587,7 +1693,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
         &ctx.palette,
     );
     let mut hky = cy + pt.card_pad_y;
-    let reset_w = (68.0 * s).round() as i32;
+    let reset_w = button_width(68.0, &[tr!("默认", "Default"), tr!("删除", "Delete")], s);
     let rec_w = (210.0 * s).round() as i32;
     let gap = (10.0 * s).round() as i32;
 
@@ -1626,7 +1732,10 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
 
                 let is_recording = view.recording_hotkey == Some(*target);
                 let rec_text = if is_recording {
-                    "请按下新快捷键 (Esc 取消)"
+                    tr!(
+                        "请按下新快捷键 (Esc 取消)",
+                        "Press a shortcut (Esc to cancel)"
+                    )
                 } else {
                     display.as_str()
                 };
@@ -1678,8 +1787,9 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                     y: hky,
                     width: (rec_rc.x - ix - gap).max(100),
                     height: pt.row_h,
-                    text: format!(
+                    text: trf!(
                         "添加自定义截图快捷键（最多 {} 个附加）",
+                        "Add your own capture shortcuts (up to {})",
                         MAX_EXTRA_CAPTURE_HOTKEYS
                     ),
                     style: TextStyle::UiCaption,
@@ -1688,9 +1798,12 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
                 });
                 let is_recording = view.recording_hotkey == Some(HotkeyTarget::NewCaptureExtra);
                 let add_label = if is_recording {
-                    "请按下新快捷键 (Esc 取消)"
+                    tr!(
+                        "请按下新快捷键 (Esc 取消)",
+                        "Press a shortcut (Esc to cancel)"
+                    )
                 } else {
-                    "+ 添加截图快捷键"
+                    tr!("+ 添加截图快捷键", "+ Add capture shortcut")
                 };
                 let add_rc = PhysicalRect::new(
                     rec_rc.x,
@@ -1733,7 +1846,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
         y: cy,
         width: ctx.content_w,
         height: (22.0 * s).round() as i32,
-        text: "点击按键框录制，支持 F1~F24、PrintScreen、小键盘，可搭配 Ctrl / Alt / Shift".into(),
+        text: tr!("点击按键框录制，支持 F1~F24、PrintScreen、小键盘，可搭配 Ctrl / Alt / Shift", "Click a shortcut to record it. F1–F24, PrintScreen and numpad keys work, with or without Ctrl / Alt / Shift.").into(),
         style: TextStyle::UiCaption,
         align: TextAlign::Left,
         color: ctx.palette.text_muted,
@@ -1741,47 +1854,113 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
     cy += (22.0 * s).round() as i32 + (12.0 * s).round() as i32;
 
     // 2. 内置快捷键参考表
-    ctx.draw_section_title(cy, "截图、标注与贴图内置快捷键");
+    ctx.draw_section_title(
+        cy,
+        tr!(
+            "截图、标注与贴图内置快捷键",
+            "Built-in shortcuts for capture, annotation and pins"
+        ),
+    );
     cy += (48.0 * s).round() as i32;
 
     let items: [(&str, &str); 14] = [
         (
             "W / A / S / D",
-            "逐像素（1px）微调鼠标光标位置，精准对齐与取色",
+            tr!(
+                "逐像素（1px）微调鼠标光标位置，精准对齐与取色",
+                "Move the pointer 1 px at a time to align or pick a color"
+            ),
         ),
         (
-            "鼠标滚轮",
-            "未框选时切换父/子 UI 吸附；标注时调粗细/圆角/不透明度",
+            tr!("鼠标滚轮", "Mouse wheel"),
+            tr!(
+                "未框选时切换父/子 UI 吸附；标注时调粗细/圆角/不透明度",
+                "Before selecting: snap level. Annotating: width, radius or opacity"
+            ),
         ),
-        ("Tab", "切换「窗口内 UI 元素」与「仅顶层窗口」吸附模式"),
         (
-            "方向键",
-            "1px 移动选区（Shift 调大小 / Ctrl 10px 快速步进）",
+            "Tab",
+            tr!(
+                "切换「窗口内 UI 元素」与「仅顶层窗口」吸附模式",
+                "Snap to elements inside windows, or to windows only"
+            ),
         ),
-        ("M", "开关屏幕像素标尺与全屏十字测距参考线"),
+        (
+            tr!("方向键", "Arrow keys"),
+            tr!(
+                "1px 移动选区（Shift 调大小 / Ctrl 10px 快速步进）",
+                "Move the selection 1 px (Shift: resize, Ctrl: 10 px steps)"
+            ),
+        ),
+        (
+            "M",
+            tr!(
+                "开关屏幕像素标尺与全屏十字测距参考线",
+                "Show or hide the pixel ruler and crosshair guides"
+            ),
+        ),
         (
             "Shift+2 / 3",
-            "快速切换「折线」（支持连续点选与 45° 吸附）/「箭头」",
+            tr!(
+                "快速切换「折线」（支持连续点选与 45° 吸附）/「箭头」",
+                "Polyline (click points, snaps to 45°) / arrow"
+            ),
         ),
-        ("Shift+8 / -", "快速切换「文本标注」/「斜铺防截屏水印」工具"),
+        (
+            "Shift+8 / -",
+            tr!(
+                "快速切换「文本标注」/「斜铺防截屏水印」工具",
+                "Text annotation / tiled watermark"
+            ),
+        ),
         (
             "Ctrl+Z / Y",
-            "撤销或重做矢量标注（点击已选色块可弹出自定义调色板）",
+            tr!(
+                "撤销或重做矢量标注（点击已选色块可弹出自定义调色板）",
+                "Undo or redo (click the selected color to open the palette)"
+            ),
         ),
-        ("R / Shift+R", "恢复上次截图选区 / 立即重复复制上次选区"),
-        (", / .", "打开截图历史中心查看并复用历史截图"),
+        (
+            "R / Shift+R",
+            tr!(
+                "恢复上次截图选区 / 立即重复复制上次选区",
+                "Restore the last selection / copy it again right away"
+            ),
+        ),
+        (
+            ", / .",
+            tr!(
+                "打开截图历史中心查看并复用历史截图",
+                "Open screenshot history to view and reuse captures"
+            ),
+        ),
         (
             "Shift / C",
-            "切换 HEX / RGB 色值格式 / 复制色值（记录最近 10 个）",
+            tr!(
+                "切换 HEX / RGB 色值格式 / 复制色值（记录最近 10 个）",
+                "Switch HEX / RGB / copy the color (keeps the last 10)"
+            ),
         ),
-        ("L / G", "对选区或悬停区域启动长截图 / 区域 MP4·GIF 录屏"),
+        (
+            "L / G",
+            tr!(
+                "对选区或悬停区域启动长截图 / 区域 MP4·GIF 录屏",
+                "Scrolling capture / MP4 or GIF recording of the area"
+            ),
+        ),
         (
             "T / E / F2",
-            "OCR 识别翻译 / 贴图二次标注 / 将选区贴图到桌面",
+            tr!(
+                "OCR 识别翻译 / 贴图二次标注 / 将选区贴图到桌面",
+                "OCR and translate / annotate a pin / pin the selection"
+            ),
         ),
         (
             "Ctrl+S / Enter",
-            "保存为 PNG / 复制到剪贴板（Esc 或右键退出）",
+            tr!(
+                "保存为 PNG / 复制到剪贴板（Esc 或右键退出）",
+                "Save as PNG / copy to clipboard (Esc or right-click exits)"
+            ),
         ),
     ];
     let row_h = (42.0 * s).round() as i32;
@@ -1831,7 +2010,7 @@ fn render_shortcuts_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i
 fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) -> i32 {
     let pt = ctx.pt;
     let s = ctx.scale();
-    ctx.draw_section_title(cy, "备份");
+    ctx.draw_section_title(cy, tr!("备份", "Backup"));
     cy += (48.0 * s).round() as i32;
     let card_h = pt.card_pad_y * 2 + pt.row_h * 2;
     draw_panel_card_themed(
@@ -1844,9 +2023,9 @@ fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mu
 
     ctx.action_row(
         ry,
-        "导出当前配置",
+        tr!("导出当前配置", "Export current config"),
         None,
-        "导出配置",
+        tr!("导出配置", "Export"),
         108.0,
         ButtonVariant::Primary,
         false,
@@ -1857,9 +2036,9 @@ fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mu
 
     ctx.action_row(
         ry,
-        "导入配置文件",
+        tr!("导入配置文件", "Import a config file"),
         None,
-        "导入配置",
+        tr!("导入配置", "Import"),
         108.0,
         ButtonVariant::Secondary,
         false,
@@ -1868,7 +2047,7 @@ fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mu
     );
     cy += card_h + (28.0 * s).round() as i32;
 
-    ctx.draw_section_title(cy, "重置");
+    ctx.draw_section_title(cy, tr!("重置", "Reset"));
     cy += (48.0 * s).round() as i32;
     let card2_h = pt.card_pad_y * 2 + pt.row_h;
     draw_panel_card_themed(
@@ -1879,16 +2058,22 @@ fn render_config_migration_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mu
     );
     ctx.action_row(
         cy + pt.card_pad_y,
-        "恢复全部默认设置",
+        tr!("恢复全部默认设置", "Restore all default settings"),
         Some(if view.confirm_reset {
-            "所有设置都会恢复为默认值，再点一次确认"
+            tr!(
+                "所有设置都会恢复为默认值，再点一次确认",
+                "Every setting goes back to its default. Click again to confirm."
+            )
         } else {
-            "不影响截图历史与已保存图片"
+            tr!(
+                "不影响截图历史与已保存图片",
+                "Keeps your screenshot history and saved images"
+            )
         }),
         if view.confirm_reset {
-            "确认恢复"
+            tr!("确认恢复", "Confirm")
         } else {
-            "恢复默认"
+            tr!("恢复默认", "Reset")
         },
         108.0,
         ButtonVariant::Danger,
@@ -1925,7 +2110,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     let badge_y = hero_y + (pt.row_h * 2 - badge_h) / 2;
     let mut badge_right = right_edge;
     if let Some(latest) = view.update_available {
-        let upd_tag = format!("可更新至 {latest}");
+        let upd_tag = trf!("可更新至 {latest}", "{latest} available");
         let tw = measure_text_width(&upd_tag, TextStyle::UiCaption, s).ceil() as i32;
         let bw = tw + (20.0 * s).round() as i32;
         let brc = PhysicalRect::new(badge_right - bw, badge_y, bw as u32, badge_h as u32);
@@ -1979,7 +2164,11 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         y: hero_y + pt.row_h,
         width: text_w,
         height: pt.row_h,
-        text: "钉住屏幕灵感 · 原生轻量 Windows 截图与贴图工作台".into(),
+        text: tr!(
+            "钉住屏幕灵感 · 原生轻量 Windows 截图与贴图工作台",
+            "A light, native Windows tool for screenshots and pins"
+        )
+        .into(),
         style: TextStyle::UiCaption,
         align: TextAlign::LeftEllipsis,
         color: ctx.palette.text_hint,
@@ -1999,7 +2188,7 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     // 2. 自动检查更新开关
     ctx.checkbox_row(
         ry,
-        "启动时自动检查更新",
+        tr!("启动时自动检查更新", "Check for updates at startup"),
         None,
         view.config.auto_check_update,
         ControlId::CheckAutoCheckUpdate,
@@ -2008,7 +2197,11 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     ry += pt.row_h;
 
     // 3. 版本更新（左侧标签 + 中间状态文字 + 右侧按钮，进度在按钮内填充）
-    let upd_w = (108.0 * s).round() as i32;
+    let upd_w = button_width(
+        108.0,
+        &[tr!("检查更新", "Check now"), tr!("立即更新", "Update now")],
+        s,
+    );
     let upd_rc = PhysicalRect::new(
         right_edge - upd_w,
         ry + (pt.row_h - pt.btn_h) / 2,
@@ -2019,25 +2212,31 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     let upd_label = if view.update_installing {
         match view.download_progress {
             Some(p) => match p.fraction() {
-                Some(f) => format!("下载 {}%", (f * 100.0) as u32),
-                None => format!("下载 {} KB", p.received / 1024),
+                Some(f) => trf!("下载 {}%", "{}% done", (f * 100.0) as u32),
+                None => trf!("下载 {} KB", "{} KB", p.received / 1024),
             },
-            None => "准备下载".into(),
+            None => tr!("准备下载", "Preparing").into(),
         }
     } else if view.update_checking {
-        "正在检查".into()
+        tr!("正在检查", "Checking").into()
     } else if view.update_available.is_some() {
-        "立即更新".into()
+        tr!("立即更新", "Update now").into()
     } else {
-        "检查更新".to_string()
+        tr!("检查更新", "Check now").to_string()
     };
-    let lbl_w = (80.0 * s).round() as i32;
+    let lbl_w = fit_width(
+        (80.0 * s).round() as i32,
+        &[tr!("版本更新", "Updates")],
+        TextStyle::UiBody,
+        12.0,
+        s,
+    );
     ctx.texts.push(TextRun {
         x: ix,
         y: ry,
         width: lbl_w,
         height: pt.row_h,
-        text: "版本更新".into(),
+        text: tr!("版本更新", "Updates").into(),
         style: TextStyle::UiBody,
         align: TextAlign::Left,
         color: ctx.palette.text_primary,
@@ -2096,9 +2295,9 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     // 项目源码与发布页面
     ctx.action_row(
         ry,
-        "项目主页",
+        tr!("项目主页", "Project page"),
         None,
-        "访问 GitHub",
+        tr!("访问 GitHub", "Open GitHub"),
         108.0,
         ButtonVariant::Secondary,
         false,
@@ -2110,9 +2309,12 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
     // 导出诊断日志（便于反馈与排查问题）
     ctx.action_row(
         ry,
-        "诊断与排错",
-        Some("导出诊断日志，便于反馈与排查问题"),
-        "导出日志",
+        tr!("诊断与排错", "Diagnostics"),
+        Some(tr!(
+            "导出诊断日志，便于反馈与排查问题",
+            "Export a log to help report and track down problems"
+        )),
+        tr!("导出日志", "Export log"),
         108.0,
         ButtonVariant::Secondary,
         false,
@@ -2127,7 +2329,11 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
         y: footer_y,
         width: ctx.content_w,
         height: footer_h,
-        text: "MIT License · 开源维护于 github.com/davidkane0526/Din".into(),
+        text: tr!(
+            "MIT License · 开源维护于 github.com/davidkane0526/Din",
+            "MIT License · Open source at github.com/davidkane0526/Din"
+        )
+        .into(),
         style: TextStyle::UiCaption,
         align: TextAlign::Center,
         color: ctx.palette.text_hint,
@@ -2139,380 +2345,454 @@ fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) -> i
 /// 搜索索引条目：标题 + 说明 + 所属分页。新增设置项时同步登记，否则搜不到。
 struct SearchEntry {
     tab: SettingsTab,
-    title: &'static str,
-    desc: &'static str,
+    title: Tr,
+    desc: Tr,
 }
 
 const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry {
         tab: SettingsTab::System,
-        title: "开机后自动启动 Din",
-        desc: "登录当前用户后自动运行 自启",
+        title: Tr("开机后自动启动 Din", "Start Din when Windows starts"),
+        desc: Tr(
+            "登录当前用户后自动运行 自启",
+            "Runs after you sign in, autostart",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "启动时以管理员身份运行",
-        desc: "每次启动请求 UAC 授权 管理员 提权",
+        title: Tr("启动时以管理员身份运行", "Run as administrator"),
+        desc: Tr(
+            "每次启动请求 UAC 授权 管理员 提权",
+            "Asks for UAC approval at each start, admin",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "管理员开机自启动",
-        desc: "计划任务 登录时免 UAC 管理员 自启",
+        title: Tr("管理员开机自启动", "Start as administrator at sign-in"),
+        desc: Tr(
+            "计划任务 登录时免 UAC 管理员 自启",
+            "Scheduled task, no UAC at sign-in, admin autostart",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "显示悬浮画笔图标",
-        desc: "桌面边缘常驻画笔入口 悬浮",
+        title: Tr("显示悬浮画笔图标", "Show the floating pen icon"),
+        desc: Tr(
+            "桌面边缘常驻画笔入口 悬浮",
+            "Pen at the edge of the desktop",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "展开方向",
-        desc: "竖向工具坞 横向工具栏 悬浮画笔",
+        title: Tr("展开方向", "Opens as"),
+        desc: Tr(
+            "竖向工具坞 横向工具栏 悬浮画笔",
+            "Vertical dock, horizontal toolbar, floating pen",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "截图历史保留条数",
-        desc: "历史记录保留数量",
+        title: Tr("截图历史保留条数", "Screenshot history limit"),
+        desc: Tr("历史记录保留数量", "How many screenshots to keep"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "配置与数据目录",
-        desc: "存放配置 截图历史 日志 路径",
+        title: Tr("配置与数据目录", "Config and data folder"),
+        desc: Tr(
+            "存放配置 截图历史 日志 路径",
+            "Config, screenshot history, logs, path",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "主题",
-        desc: "浅色 深色 跟随系统 外观",
+        title: Tr("界面语言", "Display language"),
+        desc: Tr("中文 英文 English 切换语言", "Chinese, English, 中文"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "材质引擎状态",
-        desc: "材质激活状态",
+        title: Tr("主题", "Theme"),
+        desc: Tr("浅色 深色 跟随系统 外观", "Light, dark, system, appearance"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "背景材质",
-        desc: "桌面亚克力 Mica 云母 高斯模糊 液态玻璃 毛玻璃 纯色",
+        title: Tr("材质引擎状态", "Material status"),
+        desc: Tr("材质激活状态", "Whether the material is active"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "色调",
-        desc: "中性 冷灰 石墨 靛蓝 青绿 琥珀 玫瑰",
+        title: Tr("背景材质", "Background material"),
+        desc: Tr(
+            "桌面亚克力 Mica 云母 高斯模糊 液态玻璃 毛玻璃 纯色",
+            "Desktop acrylic, Mica, Gaussian blur, liquid glass, Aero, solid color",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "模糊强度",
-        desc: "材质模糊",
+        title: Tr("色调", "Tint"),
+        desc: Tr(
+            "中性 冷灰 石墨 靛蓝 青绿 琥珀 玫瑰",
+            "Neutral, slate, graphite, indigo, teal, amber, rose",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "材质不透明度",
-        desc: "蒙版浓度 透明度",
+        title: Tr("模糊强度", "Blur strength"),
+        desc: Tr("材质模糊", "Material blur"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "染色强度",
-        desc: "Tint",
+        title: Tr("材质不透明度", "Material opacity"),
+        desc: Tr("蒙版浓度 透明度", "Mask strength, transparency"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "叠层浓度",
-        desc: "Overlay",
+        title: Tr("染色强度", "Tint amount"),
+        desc: Tr::same("Tint"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "色彩饱和度",
-        desc: "Saturation",
+        title: Tr("叠层浓度", "Overlay strength"),
+        desc: Tr::same("Overlay"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "画面亮度",
-        desc: "Brightness",
+        title: Tr("色彩饱和度", "Color saturation"),
+        desc: Tr::same("Saturation"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "系统亮度",
-        desc: "Luminosity",
+        title: Tr("画面亮度", "Brightness"),
+        desc: Tr::same("Brightness"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "材质样式",
-        desc: "新样式 经典 材质厚度 色调浓度 卡片底色",
+        title: Tr("系统亮度", "System luminosity"),
+        desc: Tr::same("Luminosity"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "黑底防发灰",
-        desc: "浅色 亚克力 发灰 亮度地板",
+        title: Tr("材质样式", "Material style"),
+        desc: Tr(
+            "新样式 经典 材质厚度 色调浓度 卡片底色",
+            "New, classic, material thickness, tint strength, card fill",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "白底防发灰",
-        desc: "深色 亚克力 发灰 亮度天花板",
+        title: Tr("黑底防发灰", "Prevent graying on black"),
+        desc: Tr(
+            "浅色 亚克力 发灰 亮度地板",
+            "Light theme, acrylic, gray, luminosity floor",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "窗口圆角",
-        desc: "Corner Radius",
+        title: Tr("白底防发灰", "Prevent graying on white"),
+        desc: Tr(
+            "深色 亚克力 发灰 亮度天花板",
+            "Dark theme, acrylic, gray, luminosity ceiling",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "阴影强度",
-        desc: "Shadow",
+        title: Tr("窗口圆角", "Window corner radius"),
+        desc: Tr::same("Corner Radius"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: "混合策略",
-        desc: "多层合成 单层直出 校准亚克力 Blend",
+        title: Tr("阴影强度", "Shadow strength"),
+        desc: Tr::same("Shadow"),
+    },
+    SearchEntry {
+        tab: SettingsTab::System,
+        title: Tr("混合策略", "Blending"),
+        desc: Tr(
+            "多层合成 单层直出 校准亚克力 Blend",
+            "Layered, single layer, calibrated, blend",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "显示快捷键提示卡",
-        desc: "唤起截图时屏幕角落提示",
+        title: Tr("显示快捷键提示卡", "Show the shortcut card"),
+        desc: Tr(
+            "唤起截图时屏幕角落提示",
+            "Hint in a screen corner while capturing",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "默认元素吸附模式",
-        desc: "智能最小元素 仅顶层窗口 吸附",
+        title: Tr("默认元素吸附模式", "Snap to by default"),
+        desc: Tr(
+            "智能最小元素 仅顶层窗口 吸附",
+            "Smallest element, windows only, snapping",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "边框样式",
-        desc: "蓝光晕 极简灰影 贴图",
+        title: Tr("边框样式", "Border style"),
+        desc: Tr("蓝光晕 极简灰影 贴图", "Blue glow, subtle gray, pin"),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "光晕颜色",
-        desc: "蓝色 青色 紫色 粉色 橙色 绿色 白色 贴图",
+        title: Tr("光晕颜色", "Glow color"),
+        desc: Tr(
+            "蓝色 青色 紫色 粉色 橙色 绿色 白色 贴图",
+            "Blue, cyan, purple, pink, orange, green, white, pin",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "光晕粗细",
-        desc: "贴图光晕",
+        title: Tr("光晕粗细", "Glow width"),
+        desc: Tr("贴图光晕", "Pin glow"),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "光晕亮度",
-        desc: "贴图光晕",
+        title: Tr("光晕亮度", "Glow brightness"),
+        desc: Tr("贴图光晕", "Pin glow"),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "光晕显示",
-        desc: "始终显示 悬停时显示 贴图",
+        title: Tr("光晕显示", "Show glow"),
+        desc: Tr("始终显示 悬停时显示 贴图", "Always, on hover, pin"),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "双击贴图操作",
-        desc: "关闭贴图 还原原始尺寸",
+        title: Tr("双击贴图操作", "Double-click a pin to"),
+        desc: Tr(
+            "关闭贴图 还原原始尺寸",
+            "Close the pin, restore original size",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Capture,
-        title: "新建贴图时默认窗口置顶",
-        desc: "贴图置顶",
+        title: Tr("新建贴图时默认窗口置顶", "Keep new pins on top"),
+        desc: Tr("贴图置顶", "Pin on top"),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "自定义快捷色板",
-        desc: "标注颜色 色板",
+        title: Tr("自定义快捷色板", "Quick colors"),
+        desc: Tr("标注颜色 色板", "Annotation colors, palette"),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "线条粗细",
-        desc: "默认画笔与图形线宽 标注",
+        title: Tr("线条粗细", "Line width"),
+        desc: Tr(
+            "默认画笔与图形线宽 标注",
+            "Default for pen and shapes, annotation",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "默认文本标注字号",
-        desc: "文字大小 标注",
+        title: Tr("默认文本标注字号", "Default text size"),
+        desc: Tr("文字大小 标注", "Font size, annotation"),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "矩形默认圆角半径",
-        desc: "标注形状圆角",
+        title: Tr("矩形默认圆角半径", "Default rectangle corner radius"),
+        desc: Tr("标注形状圆角", "Corner radius of shapes"),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "文字描边",
-        desc: "文本标注描边",
+        title: Tr("文字描边", "Text outline"),
+        desc: Tr("文本标注描边", "Outline for text annotations"),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "默认水印文案",
-        desc: "平铺水印文字",
+        title: Tr("默认水印文案", "Watermark text"),
+        desc: Tr("平铺水印文字", "Text of the tiled watermark"),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "水印倾斜角度",
-        desc: "平铺水印",
+        title: Tr("水印倾斜角度", "Watermark angle"),
+        desc: Tr("平铺水印", "Tiled watermark"),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "水印不透明度",
-        desc: "平铺水印透明度",
+        title: Tr("水印不透明度", "Watermark opacity"),
+        desc: Tr("平铺水印透明度", "Tiled watermark transparency"),
     },
     SearchEntry {
         tab: SettingsTab::Annotation,
-        title: "恢复标注默认参数",
-        desc: "重置标注偏好",
+        title: Tr("恢复标注默认参数", "Reset annotation defaults"),
+        desc: Tr("重置标注偏好", "Reset annotation"),
     },
     SearchEntry {
         tab: SettingsTab::Save,
-        title: "自动保存",
-        desc: "截图复制或贴图时自动保存 PNG",
+        title: Tr("自动保存", "Auto-save"),
+        desc: Tr(
+            "截图复制或贴图时自动保存 PNG",
+            "Saves a PNG when you copy or pin a screenshot",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Save,
-        title: "默认保存目录",
-        desc: "保存路径 文件夹",
+        title: Tr("默认保存目录", "Default save folder"),
+        desc: Tr("保存路径 文件夹", "Save path, folder"),
     },
     SearchEntry {
         tab: SettingsTab::Save,
-        title: "文件命名格式",
-        desc: "日期时间 Unix 时间戳",
+        title: Tr("文件命名格式", "File name format"),
+        desc: Tr("日期时间 Unix 时间戳", "Date and time, Unix timestamp"),
     },
     SearchEntry {
         tab: SettingsTab::Save,
-        title: "文件名前缀",
-        desc: "命名前缀 示例",
+        title: Tr("文件名前缀", "File name prefix"),
+        desc: Tr("命名前缀 示例", "Name prefix, example"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "默认文字识别引擎",
-        desc: "本地 OCR Windows 原生 PP-OCR AI 多模态",
+        title: Tr("默认文字识别引擎", "Default OCR engine"),
+        desc: Tr(
+            "本地 OCR Windows 原生 PP-OCR AI 多模态",
+            "Local OCR, Windows, PP-OCR, AI vision",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "失败时回退到 Windows OCR",
-        desc: "引擎不可用时回退",
+        title: Tr(
+            "失败时回退到 Windows OCR",
+            "Fall back to Windows OCR on failure",
+        ),
+        desc: Tr("引擎不可用时回退", "Used when the engine isn't available"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "当前引擎状态",
-        desc: "OCR 就绪状态",
+        title: Tr("当前引擎状态", "Engine status"),
+        desc: Tr("OCR 就绪状态", "Whether OCR is ready"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "扫描本机 OCR 组件与运行库",
-        desc: "自动检测路径 本地 OCR",
+        title: Tr(
+            "扫描本机 OCR 组件与运行库",
+            "Look for OCR components on this PC",
+        ),
+        desc: Tr("自动检测路径 本地 OCR", "Detect paths, local OCR"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "桥接程序路径",
-        desc: "本地 OCR 路径",
+        title: Tr("桥接程序路径", "Bridge program path"),
+        desc: Tr("本地 OCR 路径", "Local OCR path"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "OCR 组件路径",
-        desc: "本地 OCR 路径",
+        title: Tr("OCR 组件路径", "OCR component path"),
+        desc: Tr("本地 OCR 路径", "Local OCR path"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "运行库目录",
-        desc: "本地 OCR 路径",
+        title: Tr("运行库目录", "Runtime folder"),
+        desc: Tr("本地 OCR 路径", "Local OCR path"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "推理子进程路径",
-        desc: "PP-OCR 路径",
+        title: Tr("推理子进程路径", "Worker program path"),
+        desc: Tr("PP-OCR 路径", "PP-OCR path"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "模型目录路径",
-        desc: "PP-OCR 模型",
+        title: Tr("模型目录路径", "Model folder"),
+        desc: Tr("PP-OCR 模型", "PP-OCR models"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "接口协议",
-        desc: "OpenAI Ollama Anthropic AI OCR",
+        title: Tr("接口协议", "API protocol"),
+        desc: Tr::same("OpenAI Ollama Anthropic AI OCR"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "API Endpoint",
-        desc: "AI OCR 接口地址",
+        title: Tr::same("API Endpoint"),
+        desc: Tr("AI OCR 接口地址", "AI OCR address"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "视觉模型名称",
-        desc: "AI OCR 模型",
+        title: Tr("视觉模型名称", "Vision model name"),
+        desc: Tr("AI OCR 模型", "AI OCR model"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "API Key",
-        desc: "AI OCR 密钥",
+        title: Tr::same("API Key"),
+        desc: Tr("AI OCR 密钥", "AI OCR key"),
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
-        title: "连接测试",
-        desc: "测试 AI 连接",
+        title: Tr("连接测试", "Connection"),
+        desc: Tr("测试 AI 连接", "Test connection"),
     },
     SearchEntry {
         tab: SettingsTab::Shortcuts,
-        title: "全局唤起截图",
-        desc: "全局快捷键 热键",
+        title: Tr("全局唤起截图", "Start a capture"),
+        desc: Tr("全局快捷键 热键", "Global shortcut, hotkey"),
     },
     SearchEntry {
         tab: SettingsTab::Shortcuts,
-        title: "附加截图快捷键",
-        desc: "添加自定义截图快捷键",
+        title: Tr("附加截图快捷键", "Extra capture shortcuts"),
+        desc: Tr("添加自定义截图快捷键", "Add your own capture shortcuts"),
     },
     SearchEntry {
         tab: SettingsTab::Shortcuts,
-        title: "一键框选复制到剪贴板",
-        desc: "全局快捷键",
+        title: Tr("一键框选复制到剪贴板", "Select and copy to clipboard"),
+        desc: Tr("全局快捷键", "Global shortcuts"),
     },
     SearchEntry {
         tab: SettingsTab::Shortcuts,
-        title: "剪贴板一键贴图",
-        desc: "全局快捷键",
+        title: Tr("剪贴板一键贴图", "Pin the clipboard"),
+        desc: Tr("全局快捷键", "Global shortcuts"),
     },
     SearchEntry {
         tab: SettingsTab::Shortcuts,
-        title: "隐藏 / 显示全部贴图",
-        desc: "全局快捷键",
+        title: Tr("隐藏 / 显示全部贴图", "Hide / show all pins"),
+        desc: Tr("全局快捷键", "Global shortcuts"),
     },
     SearchEntry {
         tab: SettingsTab::Shortcuts,
-        title: "屏幕画笔",
-        desc: "白板 聚光灯 全局快捷键",
+        title: Tr("屏幕画笔", "Screen pen"),
+        desc: Tr(
+            "白板 聚光灯 全局快捷键",
+            "Whiteboard, spotlight, global shortcut",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::Shortcuts,
-        title: "内置快捷键参考",
-        desc: "截图 标注 贴图快捷键表",
+        title: Tr("内置快捷键参考", "Built-in shortcut list"),
+        desc: Tr(
+            "截图 标注 贴图快捷键表",
+            "Shortcuts for capture, annotation and pins",
+        ),
     },
     SearchEntry {
         tab: SettingsTab::ConfigMigration,
-        title: "导出当前配置",
-        desc: "备份导出",
+        title: Tr("导出当前配置", "Export current config"),
+        desc: Tr("备份导出", "Backup, export"),
     },
     SearchEntry {
         tab: SettingsTab::ConfigMigration,
-        title: "导入配置文件",
-        desc: "备份导入",
+        title: Tr("导入配置文件", "Import a config file"),
+        desc: Tr("备份导入", "Backup, import"),
     },
     SearchEntry {
         tab: SettingsTab::ConfigMigration,
-        title: "恢复全部默认设置",
-        desc: "重置默认",
+        title: Tr("恢复全部默认设置", "Restore all default settings"),
+        desc: Tr("重置默认", "Reset to defaults"),
     },
     SearchEntry {
         tab: SettingsTab::About,
-        title: "启动时自动检查更新",
-        desc: "自动更新提醒",
+        title: Tr("启动时自动检查更新", "Check for updates at startup"),
+        desc: Tr("自动更新提醒", "Update reminders"),
     },
     SearchEntry {
         tab: SettingsTab::About,
-        title: "版本更新",
-        desc: "检查更新 立即更新",
+        title: Tr("版本更新", "Updates"),
+        desc: Tr("检查更新 立即更新", "Check for updates, update now"),
     },
     SearchEntry {
         tab: SettingsTab::About,
-        title: "项目主页",
-        desc: "访问 GitHub 源码",
+        title: Tr("项目主页", "Project page"),
+        desc: Tr("访问 GitHub 源码", "GitHub source code"),
     },
     SearchEntry {
         tab: SettingsTab::About,
-        title: "诊断与排错",
-        desc: "导出诊断日志",
+        title: Tr("诊断与排错", "Diagnostics"),
+        desc: Tr("导出诊断日志", "Export diagnostic log"),
     },
 ];
 
@@ -2524,9 +2804,10 @@ pub(super) fn render_search_results(ctx: &mut PageCtx<'_, '_>, query: &str, cy: 
     let matches: Vec<&SearchEntry> = SEARCH_INDEX
         .iter()
         .filter(|e| {
-            e.title.to_lowercase().contains(&q)
-                || e.desc.to_lowercase().contains(&q)
-                || e.tab.label().contains(query)
+            // 两种语言都能搜到，切换界面语言后不用重新记关键词。
+            [e.title.0, e.title.1, e.desc.0, e.desc.1, e.tab.label()]
+                .iter()
+                .any(|t| t.to_lowercase().contains(&q))
         })
         .collect();
     if matches.is_empty() {
@@ -2535,7 +2816,10 @@ pub(super) fn render_search_results(ctx: &mut PageCtx<'_, '_>, query: &str, cy: 
             y: cy,
             width: ctx.content_w,
             height: pt.row_h,
-            text: format!("没有与「{query}」相关的设置项"),
+            text: trf!(
+                "没有与「{query}」相关的设置项",
+                "No settings match \"{query}\""
+            ),
             style: TextStyle::UiBody,
             align: TextAlign::Left,
             color: ctx.palette.text_muted,
@@ -2561,8 +2845,8 @@ pub(super) fn render_search_results(ctx: &mut PageCtx<'_, '_>, query: &str, cy: 
         ctx.row_label(
             ry,
             (ctx.inner_w() - tab_w - (12.0 * s).round() as i32).max(80),
-            entry.title,
-            Some(entry.desc),
+            entry.title.text(),
+            Some(entry.desc.text()),
         );
         ctx.texts.push(TextRun {
             x: ctx.content_x + ctx.content_w - pt.card_pad_x - tab_w,

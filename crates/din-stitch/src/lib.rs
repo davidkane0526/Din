@@ -1,4 +1,4 @@
-use din_core::{CapturedFrame, PhysicalRect};
+use din_core::{tr, CapturedFrame, PhysicalRect};
 
 /// 长截图拼接方向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,10 +10,10 @@ pub enum StitchDirection {
 }
 
 impl StitchDirection {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Vertical => "纵向",
-            Self::Horizontal => "横向",
+            Self::Vertical => tr!("纵向", "Vertical"),
+            Self::Horizontal => tr!("横向", "Horizontal"),
         }
     }
 }

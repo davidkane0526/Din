@@ -5,6 +5,7 @@
 //! - 材质模式、后端状态、降级原因与参数构建的安全 Rust 抽象；
 //! - 系统深浅色偏好探测（`AppsUseLightTheme`）与伴生毛玻璃宿主 HWND 探测。
 
+use din_core::tr;
 use std::mem::size_of;
 use std::sync::{Mutex, PoisonError};
 
@@ -63,17 +64,17 @@ impl MaterialKind {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Solid => "纯色（关闭材质）",
-            Self::Mica => "Mica 云母",
-            Self::MicaAlt => "Mica Alt（深层云母）",
-            Self::DesktopAcrylic => "桌面亚克力（推荐）",
-            Self::Aero => "Aero 毛玻璃",
-            Self::GaussianBlur => "高斯模糊",
-            Self::LiquidGlass => "光学液态玻璃",
-            Self::AlphaTransparency => "透明混合",
-            Self::PersistentAcrylic => "持久亚克力",
+            Self::Solid => tr!("纯色（关闭材质）", "Solid color (material off)"),
+            Self::Mica => tr!("Mica 云母", "Mica"),
+            Self::MicaAlt => tr!("Mica Alt（深层云母）", "Mica Alt"),
+            Self::DesktopAcrylic => tr!("桌面亚克力（推荐）", "Desktop acrylic (recommended)"),
+            Self::Aero => tr!("Aero 毛玻璃", "Aero glass"),
+            Self::GaussianBlur => tr!("高斯模糊", "Gaussian blur"),
+            Self::LiquidGlass => tr!("光学液态玻璃", "Liquid glass"),
+            Self::AlphaTransparency => tr!("透明混合", "Transparent"),
+            Self::PersistentAcrylic => tr!("持久亚克力", "Persistent acrylic"),
         }
     }
 
@@ -136,15 +137,15 @@ impl MaterialBackend {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Solid => "纯色",
-            Self::DwmSystem => "DWM 系统材质",
-            Self::CompositionGlass => "Composition 合成玻璃",
-            Self::OpticalGlass => "Optical 光学玻璃",
-            Self::AlphaSurface => "透明表面",
+            Self::Solid => tr!("纯色", "Solid color"),
+            Self::DwmSystem => tr!("DWM 系统材质", "DWM system material"),
+            Self::CompositionGlass => tr!("Composition 合成玻璃", "Composition glass"),
+            Self::OpticalGlass => tr!("Optical 光学玻璃", "Optical glass"),
+            Self::AlphaSurface => tr!("透明表面", "transparent surface"),
             Self::LegacyAccent => "Legacy Accent",
-            Self::LegacyAppSdk => "AppSDK 兼容层",
+            Self::LegacyAppSdk => tr!("AppSDK 兼容层", "AppSDK compatibility layer"),
         }
     }
 }
@@ -210,17 +211,23 @@ impl MaterialFallbackReason {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::None => "正常",
-            Self::InvalidWindow => "窗口句柄无效",
-            Self::MaterialDisabled => "材质已禁用",
-            Self::UnsupportedMode => "不支持的模式",
-            Self::PolicyDisallowed => "系统策略关闭透明效果",
-            Self::OsUnsupported => "当前系统版本不支持，已降级",
-            Self::DwmFailed => "DWM 设置失败，已降级",
-            Self::AccentFailed => "Accent 接口失败",
-            Self::CompositionFailed => "Composition 初始化失败",
+            Self::None => tr!("正常", "normal"),
+            Self::InvalidWindow => tr!("窗口句柄无效", "invalid window handle"),
+            Self::MaterialDisabled => tr!("材质已禁用", "material is disabled"),
+            Self::UnsupportedMode => tr!("不支持的模式", "unsupported mode"),
+            Self::PolicyDisallowed => tr!(
+                "系统策略关闭透明效果",
+                "transparency is turned off in Windows"
+            ),
+            Self::OsUnsupported => tr!(
+                "当前系统版本不支持，已降级",
+                "not supported by this Windows version"
+            ),
+            Self::DwmFailed => tr!("DWM 设置失败，已降级", "DWM setting failed"),
+            Self::AccentFailed => tr!("Accent 接口失败", "Accent API failed"),
+            Self::CompositionFailed => tr!("Composition 初始化失败", "Composition couldn't start"),
         }
     }
 }

@@ -11,15 +11,15 @@ use crate::ai_ocr::{
     parse_ai_response_content, winhttp_post_json, AiApiProtocol,
 };
 use crate::{OcrError, OcrLine, OcrManager, OcrResult};
-use din_core::CapturedFrame;
+use din_core::{tr, trf, CapturedFrame};
 
 #[derive(Debug, Error)]
 pub enum TranslateError {
-    #[error("OCR 识别失败：{0}")]
+    #[error("{}", trf!("OCR 识别失败：{}", "OCR failed: {}", .0))]
     Ocr(#[from] OcrError),
-    #[error("翻译引擎尚未配置：{0}")]
+    #[error("{}", trf!("翻译引擎尚未配置：{}", "Translation isn't set up: {}", .0))]
     NotConfigured(String),
-    #[error("翻译请求失败：{0}")]
+    #[error("{}", trf!("翻译请求失败：{}", "Translation request failed: {}", .0))]
     Failed(String),
 }
 
@@ -102,7 +102,7 @@ impl Translator for AiTranslator {
     }
 
     fn name(&self) -> &'static str {
-        "AI 模型翻译"
+        tr!("AI 模型翻译", "AI translation")
     }
 
     fn is_available(&self) -> bool {
@@ -119,7 +119,11 @@ impl Translator for AiTranslator {
     fn translate(&self, req: &TranslateRequest) -> Result<String, TranslateError> {
         if !self.is_available() {
             return Err(TranslateError::NotConfigured(
-                "尚未配置 AI 翻译的 Endpoint / API Key / Model".into(),
+                tr!(
+                    "尚未配置 AI 翻译的 Endpoint / API Key / Model",
+                    "The endpoint, API key or model for AI translation isn't set"
+                )
+                .into(),
             ));
         }
         if req.text.trim().is_empty() {
@@ -155,10 +159,20 @@ impl Translator for AiTranslator {
         .map_err(|e| TranslateError::Failed(e.to_string()))?;
         if !(200..300).contains(&status) {
             let detail = extract_error_message(&resp).unwrap_or_else(|| format!("HTTP {status}"));
-            return Err(TranslateError::Failed(format!("AI 翻译请求失败：{detail}")));
+            return Err(TranslateError::Failed(trf!(
+                "AI 翻译请求失败：{detail}",
+                "AI translation request failed: {detail}"
+            )));
         }
-        parse_ai_response_content(self.config.protocol, &resp)
-            .ok_or_else(|| TranslateError::Failed("未能从 AI 响应中解析出译文".into()))
+        parse_ai_response_content(self.config.protocol, &resp).ok_or_else(|| {
+            TranslateError::Failed(
+                tr!(
+                    "未能从 AI 响应中解析出译文",
+                    "Couldn't find a translation in the AI response"
+                )
+                .into(),
+            )
+        })
     }
 }
 
@@ -191,7 +205,7 @@ impl Translator for FreeWebTranslator {
     }
 
     fn name(&self) -> &'static str {
-        "在线免 Key 翻译"
+        tr!("在线免 Key 翻译", "Online translation (no key)")
     }
 
     fn is_available(&self) -> bool {
@@ -214,8 +228,15 @@ impl Translator for FreeWebTranslator {
             url_encode(&req.text)
         );
         let body = winhttp_get("translate.googleapis.com", &path)?;
-        parse_gtx_response(&body)
-            .ok_or_else(|| TranslateError::Failed("解析翻译响应格式失败".into()))
+        parse_gtx_response(&body).ok_or_else(|| {
+            TranslateError::Failed(
+                tr!(
+                    "解析翻译响应格式失败",
+                    "Couldn't read the translation response"
+                )
+                .into(),
+            )
+        })
     }
 }
 
@@ -248,14 +269,26 @@ fn winhttp_get(host: &str, path: &str) -> Result<String, TranslateError> {
             0,
         );
         if session.is_null() {
-            return Err(TranslateError::Failed("初始化 WinHTTP 会话失败".into()));
+            return Err(TranslateError::Failed(
+                tr!(
+                    "初始化 WinHTTP 会话失败",
+                    "Couldn't start a WinHTTP session"
+                )
+                .into(),
+            ));
         }
 
         let host_w = HSTRING::from(host);
         let connect = WinHttpConnect(session, &host_w, 443, 0);
         if connect.is_null() {
             let _ = WinHttpCloseHandle(session);
-            return Err(TranslateError::Failed("连接翻译服务失败".into()));
+            return Err(TranslateError::Failed(
+                tr!(
+                    "连接翻译服务失败",
+                    "Couldn't connect to the translation service"
+                )
+                .into(),
+            ));
         }
 
         let path_w = HSTRING::from(path);
@@ -271,7 +304,9 @@ fn winhttp_get(host: &str, path: &str) -> Result<String, TranslateError> {
         if request.is_null() {
             let _ = WinHttpCloseHandle(connect);
             let _ = WinHttpCloseHandle(session);
-            return Err(TranslateError::Failed("创建 HTTP 请求失败".into()));
+            return Err(TranslateError::Failed(
+                tr!("创建 HTTP 请求失败", "Couldn't create the HTTP request").into(),
+            ));
         }
 
         let send_ok = WinHttpSendRequest(request, None, None, 0, 0, 0).is_ok()
@@ -281,7 +316,11 @@ fn winhttp_get(host: &str, path: &str) -> Result<String, TranslateError> {
             let _ = WinHttpCloseHandle(connect);
             let _ = WinHttpCloseHandle(session);
             return Err(TranslateError::Failed(
-                "网络请求失败，请检查网络连接或代理设置".into(),
+                tr!(
+                    "网络请求失败，请检查网络连接或代理设置",
+                    "Network request failed. Check your connection or proxy settings."
+                )
+                .into(),
             ));
         }
 
@@ -305,7 +344,9 @@ fn winhttp_get(host: &str, path: &str) -> Result<String, TranslateError> {
         let _ = WinHttpCloseHandle(connect);
         let _ = WinHttpCloseHandle(session);
 
-        String::from_utf8(bytes).map_err(|e| TranslateError::Failed(format!("响应编码无效: {e}")))
+        String::from_utf8(bytes).map_err(|e| {
+            TranslateError::Failed(trf!("响应编码无效: {e}", "Invalid response encoding: {e}"))
+        })
     }
 }
 

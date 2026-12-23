@@ -11,6 +11,7 @@
 //! 提权运行自身一次（见 [`run_helper_if_requested`]），主进程等待其
 //! 退出码并核对任务状态后再落盘配置；UAC 取消则保持原开关不变。
 
+use din_core::tr;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -129,11 +130,15 @@ fn task_xml(exe: &Path, user_id: &str) -> String {
         .map(|parent| xml_escape(&parent.to_string_lossy()))
         .unwrap_or_default();
     let user = xml_escape(user_id);
+    let description = tr!(
+        "Din 管理员开机自启动（由 Din 设置中心创建，关闭开关即可删除）",
+        "Starts Din as administrator at sign-in (created in Din settings; turn the switch off to remove it)"
+    );
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Din 管理员开机自启动（由 Din 设置中心创建，关闭开关即可删除）</Description>
+    <Description>{description}</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>

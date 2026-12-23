@@ -13,7 +13,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Once;
 
-use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, trf, CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::{
     read_clipboard_content, save_png_with_dialog, write_image_to_clipboard,
     write_text_to_clipboard, ClipboardContent,
@@ -656,9 +656,9 @@ unsafe extern "system" fn pin_wnd_proc(
 unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
     let has_history = CLOSED_HISTORY.with(|h| !h.borrow().is_empty());
     let collapse_text = if state.collapsed {
-        "展开原尺寸"
+        tr!("展开原尺寸", "Restore original size")
     } else {
-        "折叠为缩略图"
+        tr!("折叠为缩略图", "Shrink to thumbnail")
     };
     let item = |cmd: u32, label: &str, checked: bool| crate::tray_menu::PopupEntry::Item {
         cmd: cmd as usize,
@@ -667,36 +667,88 @@ unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
         icon: None,
     };
     let mut entries = vec![
-        item(CMD_PIN_COPY, "复制图片 (Ctrl+C)", false),
-        item(CMD_PIN_SAVE, "保存为 PNG (Ctrl+S)", false),
-        item(CMD_PIN_OCR, "识别文字 / 翻译 (T)", false),
-        item(CMD_PIN_QR, "识别二维码 (Q)", false),
-        item(CMD_PIN_ANNOTATE, "编辑标注 (E)", false),
+        item(
+            CMD_PIN_COPY,
+            tr!("复制图片 (Ctrl+C)", "Copy image (Ctrl+C)"),
+            false,
+        ),
+        item(
+            CMD_PIN_SAVE,
+            tr!("保存为 PNG (Ctrl+S)", "Save as PNG (Ctrl+S)"),
+            false,
+        ),
+        item(
+            CMD_PIN_OCR,
+            tr!("识别文字 / 翻译 (T)", "Recognize text / translate (T)"),
+            false,
+        ),
+        item(CMD_PIN_QR, tr!("识别二维码 (Q)", "Read QR code (Q)"), false),
+        item(
+            CMD_PIN_ANNOTATE,
+            tr!("编辑标注 (E)", "Edit annotations (E)"),
+            false,
+        ),
         crate::tray_menu::PopupEntry::Separator,
-        item(CMD_PIN_ROTATE_CW, "顺时针旋转 90° (R)", false),
-        item(CMD_PIN_ROTATE_CCW, "逆时针旋转 90° (Shift+R)", false),
-        item(CMD_PIN_FLIP_H, "水平镜像 (H)", false),
-        item(CMD_PIN_FLIP_V, "垂直镜像 (V)", false),
-        item(CMD_PIN_RESET_VIEW, "还原 100% 与不透明 (0)", false),
+        item(
+            CMD_PIN_ROTATE_CW,
+            tr!("顺时针旋转 90° (R)", "Rotate right 90° (R)"),
+            false,
+        ),
+        item(
+            CMD_PIN_ROTATE_CCW,
+            tr!("逆时针旋转 90° (Shift+R)", "Rotate left 90° (Shift+R)"),
+            false,
+        ),
+        item(
+            CMD_PIN_FLIP_H,
+            tr!("水平镜像 (H)", "Flip horizontally (H)"),
+            false,
+        ),
+        item(
+            CMD_PIN_FLIP_V,
+            tr!("垂直镜像 (V)", "Flip vertically (V)"),
+            false,
+        ),
+        item(
+            CMD_PIN_RESET_VIEW,
+            tr!("还原 100% 与不透明 (0)", "Reset to 100% and opaque (0)"),
+            false,
+        ),
         crate::tray_menu::PopupEntry::Separator,
         item(
             CMD_PIN_TOPMOST,
             if state.topmost {
-                "✓ 窗口置顶"
+                tr!("✓ 窗口置顶", "✓ Keep on top")
             } else {
-                "窗口置顶"
+                tr!("窗口置顶", "Keep on top")
             },
             state.topmost,
         ),
         item(CMD_PIN_COLLAPSE, collapse_text, false),
-        item(CMD_PIN_CLICK_THROUGH, "鼠标穿透 (托盘可恢复)", false),
+        item(
+            CMD_PIN_CLICK_THROUGH,
+            tr!("鼠标穿透 (托盘可恢复)", "Click-through (undo from tray)"),
+            false,
+        ),
         crate::tray_menu::PopupEntry::Separator,
     ];
     if has_history {
-        entries.push(item(CMD_PIN_RESTORE_LAST, "恢复上次关闭的贴图", false));
+        entries.push(item(
+            CMD_PIN_RESTORE_LAST,
+            tr!("恢复上次关闭的贴图", "Reopen last closed pin"),
+            false,
+        ));
     }
-    entries.push(item(CMD_PIN_HIDE_ALL, "隐藏全部贴图", false));
-    entries.push(item(CMD_PIN_CLOSE, "关闭贴图 (Esc)", false));
+    entries.push(item(
+        CMD_PIN_HIDE_ALL,
+        tr!("隐藏全部贴图", "Hide all pins"),
+        false,
+    ));
+    entries.push(item(
+        CMD_PIN_CLOSE,
+        tr!("关闭贴图 (Esc)", "Close pin (Esc)"),
+        false,
+    ));
 
     if crate::tray_menu::show_popup(hwnd, entries) {
         return;
@@ -708,9 +760,9 @@ unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
     };
 
     let collapse_label = if state.collapsed {
-        w!("展开原尺寸")
+        trw!("展开原尺寸", "Restore original size")
     } else {
-        w!("折叠为缩略图")
+        trw!("折叠为缩略图", "Shrink to thumbnail")
     };
     let topmost_flag = if state.topmost {
         MF_STRING | MF_CHECKED
@@ -722,56 +774,76 @@ unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
         menu,
         MF_STRING,
         CMD_PIN_COPY as usize,
-        w!("复制图片 (Ctrl+C)"),
+        trw!("复制图片 (Ctrl+C)", "Copy image (Ctrl+C)"),
     );
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_SAVE as usize,
-        w!("保存为 PNG (Ctrl+S)"),
+        trw!("保存为 PNG (Ctrl+S)", "Save as PNG (Ctrl+S)"),
     );
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_OCR as usize,
-        w!("识别文字 / 翻译 (T)"),
+        trw!("识别文字 / 翻译 (T)", "Recognize text / translate (T)"),
     );
-    let _ = AppendMenuW(menu, MF_STRING, CMD_PIN_QR as usize, w!("识别二维码 (Q)"));
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING,
+        CMD_PIN_QR as usize,
+        trw!("识别二维码 (Q)", "Read QR code (Q)"),
+    );
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_ANNOTATE as usize,
-        w!("编辑标注 (E)"),
+        trw!("编辑标注 (E)", "Edit annotations (E)"),
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_ROTATE_CW as usize,
-        w!("顺时针旋转 90° (R)"),
+        trw!("顺时针旋转 90° (R)", "Rotate right 90° (R)"),
     );
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_ROTATE_CCW as usize,
-        w!("逆时针旋转 90° (Shift+R)"),
+        trw!("逆时针旋转 90° (Shift+R)", "Rotate left 90° (Shift+R)"),
     );
-    let _ = AppendMenuW(menu, MF_STRING, CMD_PIN_FLIP_H as usize, w!("水平镜像 (H)"));
-    let _ = AppendMenuW(menu, MF_STRING, CMD_PIN_FLIP_V as usize, w!("垂直镜像 (V)"));
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING,
+        CMD_PIN_FLIP_H as usize,
+        trw!("水平镜像 (H)", "Flip horizontally (H)"),
+    );
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING,
+        CMD_PIN_FLIP_V as usize,
+        trw!("垂直镜像 (V)", "Flip vertically (V)"),
+    );
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_RESET_VIEW as usize,
-        w!("还原 100% 与不透明 (0)"),
+        trw!("还原 100% 与不透明 (0)", "Reset to 100% and opaque (0)"),
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let _ = AppendMenuW(menu, topmost_flag, CMD_PIN_TOPMOST as usize, w!("窗口置顶"));
+    let _ = AppendMenuW(
+        menu,
+        topmost_flag,
+        CMD_PIN_TOPMOST as usize,
+        trw!("窗口置顶", "Keep on top"),
+    );
     let _ = AppendMenuW(menu, MF_STRING, CMD_PIN_COLLAPSE as usize, collapse_label);
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_CLICK_THROUGH as usize,
-        w!("鼠标穿透 (托盘可恢复)"),
+        trw!("鼠标穿透 (托盘可恢复)", "Click-through (undo from tray)"),
     );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     if has_history {
@@ -779,20 +851,20 @@ unsafe fn show_pin_context_menu(hwnd: HWND, state: &mut PinState) {
             menu,
             MF_STRING,
             CMD_PIN_RESTORE_LAST as usize,
-            w!("恢复上次关闭的贴图"),
+            trw!("恢复上次关闭的贴图", "Reopen last closed pin"),
         );
     }
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_HIDE_ALL as usize,
-        w!("隐藏全部贴图"),
+        trw!("隐藏全部贴图", "Hide all pins"),
     );
     let _ = AppendMenuW(
         menu,
         MF_STRING,
         CMD_PIN_CLOSE as usize,
-        w!("关闭贴图 (Esc)"),
+        trw!("关闭贴图 (Esc)", "Close pin (Esc)"),
     );
 
     let mut pt = POINT::default();
@@ -853,7 +925,7 @@ fn scan_pin_qr(state: &PinState) {
     let results =
         din_ocr::decode_qr_bgra(&state.frame.bgra, state.frame.width(), state.frame.height());
     if results.is_empty() {
-        crate::toast::show_pill_toast("未检测到二维码".into());
+        crate::toast::show_pill_toast(tr!("未检测到二维码", "No QR code found").into());
         return;
     }
     let copied = if results.len() == 1 {
@@ -867,7 +939,9 @@ fn scan_pin_qr(state: &PinState) {
     };
     if let Err(err) = write_text_to_clipboard(&copied) {
         error!("failed to copy pin QR text: {err}");
-        crate::toast::show_pill_toast("复制二维码内容失败".into());
+        crate::toast::show_pill_toast(
+            tr!("复制二维码内容失败", "Couldn't copy the QR code content").into(),
+        );
         return;
     }
     let preview: String = copied
@@ -876,9 +950,13 @@ fn scan_pin_qr(state: &PinState) {
         .take(48)
         .collect();
     let title = if results.len() == 1 {
-        "已识别并复制二维码".to_string()
+        tr!("已识别并复制二维码", "QR code read and copied").to_string()
     } else {
-        format!("已识别 {} 个二维码并复制", results.len())
+        trf!(
+            "已识别 {} 个二维码并复制",
+            "{} QR codes read and copied",
+            results.len()
+        )
     };
     crate::toast::show_toast(title, preview, None);
     info!(

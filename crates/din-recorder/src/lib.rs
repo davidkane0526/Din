@@ -7,7 +7,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 pub use audio::AudioSource;
-use din_core::CapturedFrame;
+use din_core::{tr, CapturedFrame};
 pub use mp4::Mp4Recorder;
 
 /// 录屏导出格式
@@ -27,10 +27,10 @@ impl RecordFormat {
         }
     }
 
-    pub const fn menu_label(self) -> &'static str {
+    pub fn menu_label(self) -> &'static str {
         match self {
             Self::Mp4 => "MP4 (H.264)",
-            Self::Gif => "GIF 动图",
+            Self::Gif => tr!("GIF 动图", "GIF"),
         }
     }
 

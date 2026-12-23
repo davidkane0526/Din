@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Once;
 use std::time::Instant;
 
-use din_core::{PhysicalPoint, PhysicalRect};
+use din_core::{tr, PhysicalPoint, PhysicalRect};
 use din_platform::{enumerate_monitors, SurfaceRole};
 use tracing::{error, info};
 use windows::core::{w, PCWSTR};
@@ -374,7 +374,7 @@ pub fn show_floating_dock() {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             TOOLBAR_CLASS,
-            w!("Din 屏幕画笔"),
+            trw!("Din 屏幕画笔", "Din screen pen"),
             WS_POPUP | WS_VISIBLE,
             bar_x,
             bar_y,
@@ -559,7 +559,7 @@ fn create_canvas_host(bounds: PhysicalRect) -> Option<CanvasHost> {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             CANVAS_CLASS,
-            w!("Din 屏幕画笔画布"),
+            trw!("Din 屏幕画笔画布", "Din screen pen canvas"),
             WS_POPUP | WS_VISIBLE,
             bounds.x,
             bounds.y,
@@ -1252,20 +1252,25 @@ fn show_dock_context_menu(hwnd: HWND) {
         item(
             DOCK_CMD_TOGGLE_EXPAND,
             if expanded {
-                "收起为悬浮图标"
+                tr!("收起为悬浮图标", "Collapse to floating icon")
             } else {
-                "展开画笔面板"
+                tr!("展开画笔面板", "Open pen panel")
             },
         ),
         item(
             DOCK_CMD_TOGGLE_ORIENTATION,
             match orientation {
-                DockOrientation::Vertical => "切换为横向工具栏",
-                DockOrientation::Horizontal => "切换为竖向工具坞",
+                DockOrientation::Vertical => {
+                    tr!("切换为横向工具栏", "Switch to horizontal toolbar")
+                }
+                DockOrientation::Horizontal => tr!("切换为竖向工具坞", "Switch to vertical dock"),
             },
         ),
         PopupEntry::Separator,
-        item(DOCK_CMD_HIDE_DOCK, "隐藏桌面悬浮图标"),
+        item(
+            DOCK_CMD_HIDE_DOCK,
+            tr!("隐藏桌面悬浮图标", "Hide floating icon"),
+        ),
     ];
     let _ = crate::tray_menu::show_popup(hwnd, entries);
 }

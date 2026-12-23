@@ -8,7 +8,7 @@
 
 mod layout;
 mod snap;
-use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
+use din_core::{tr, trf, CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
 use din_platform::SnapWindow;
 
 use crate::canvas::{
@@ -228,32 +228,32 @@ impl ToolbarAction {
         Self::Copy,
     ];
 
-    pub const fn tooltip_parts(&self) -> (&'static str, &'static [&'static str]) {
+    pub fn tooltip_parts(&self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Self::Tool(ToolKind::Shape) => ("形状", &[]),
-            Self::Tool(ToolKind::Pen) => ("画笔", &[]),
-            Self::Tool(ToolKind::Arrow) => ("箭头", &["Shift", "3"]),
-            Self::Tool(ToolKind::Polyline) => ("折线", &["Shift", "2"]),
-            Self::Tool(ToolKind::Text) => ("文本", &["Shift", "8"]),
-            Self::Tool(ToolKind::Watermark) => ("水印", &["Shift", "-"]),
-            Self::Tool(ToolKind::Step) => ("序列号", &[]),
-            Self::Tool(ToolKind::Mosaic) => ("马赛克", &[]),
-            Self::Tool(ToolKind::Eraser) => ("橡皮擦", &[]),
-            Self::ToggleArrowMenu => ("切换箭头 / 折线", &[]),
-            Self::ToggleTextMenu => ("切换文本 / 水印", &[]),
+            Self::Tool(ToolKind::Shape) => (tr!("形状", "Shape"), &[]),
+            Self::Tool(ToolKind::Pen) => (tr!("画笔", "Pen"), &[]),
+            Self::Tool(ToolKind::Arrow) => (tr!("箭头", "Arrow"), &["Shift", "3"]),
+            Self::Tool(ToolKind::Polyline) => (tr!("折线", "Polyline"), &["Shift", "2"]),
+            Self::Tool(ToolKind::Text) => (tr!("文本", "Text"), &["Shift", "8"]),
+            Self::Tool(ToolKind::Watermark) => (tr!("水印", "Watermark"), &["Shift", "-"]),
+            Self::Tool(ToolKind::Step) => (tr!("序列号", "Step number"), &[]),
+            Self::Tool(ToolKind::Mosaic) => (tr!("马赛克", "Mosaic"), &[]),
+            Self::Tool(ToolKind::Eraser) => (tr!("橡皮擦", "Eraser"), &[]),
+            Self::ToggleArrowMenu => (tr!("切换箭头 / 折线", "Arrow / polyline"), &[]),
+            Self::ToggleTextMenu => (tr!("切换文本 / 水印", "Text / watermark"), &[]),
             Self::SelectShapeKind(_)
             | Self::SelectArrowGroupTool(_)
             | Self::SelectTextGroupTool(_) => ("", &[]),
-            Self::Undo => ("撤销", &["Ctrl", "Z"]),
-            Self::LongScreenshot => ("长截图", &["L"]),
-            Self::RecordScreen => ("录屏", &["G"]),
-            Self::Translate => ("翻译", &["T"]),
-            Self::QrCode => ("识别到二维码", &[]),
+            Self::Undo => (tr!("撤销", "Undo"), &["Ctrl", "Z"]),
+            Self::LongScreenshot => (tr!("长截图", "Scrolling capture"), &["L"]),
+            Self::RecordScreen => (tr!("录屏", "Record screen"), &["G"]),
+            Self::Translate => (tr!("翻译", "Translate"), &["T"]),
+            Self::QrCode => (tr!("识别到二维码", "QR code found"), &[]),
             Self::QrCopy | Self::QrOpenUrl | Self::QrPrev | Self::QrNext => ("", &[]),
-            Self::Pin => ("贴图", &["F2"]),
-            Self::Save => ("保存", &["Ctrl", "S"]),
-            Self::Cancel => ("取消", &["Esc"]),
-            Self::Copy => ("复制", &["Enter"]),
+            Self::Pin => (tr!("贴图", "Pin"), &["F2"]),
+            Self::Save => (tr!("保存", "Save"), &["Ctrl", "S"]),
+            Self::Cancel => (tr!("取消", "Cancel"), &["Esc"]),
+            Self::Copy => (tr!("复制", "Copy"), &["Enter"]),
         }
     }
 }
@@ -533,14 +533,16 @@ impl CaptureSession {
         };
         let mut label = format!("{} × {}", image.width, image.height);
         if image.height > rect.height {
-            label.push_str(&format!(
+            label.push_str(&trf!(
                 "  ·  滚轮上下  ·  {}%",
+                "  ·  Wheel: up/down  ·  {}%",
                 (rect.y - image.y) as i64 * 100 / (image.height - rect.height) as i64
             ));
         }
         if image.width > rect.width {
-            label.push_str(&format!(
+            label.push_str(&trf!(
                 "  ·  Shift + 滚轮左右  ·  {}%",
+                "  ·  Shift + wheel: left/right  ·  {}%",
                 (rect.x - image.x) as i64 * 100 / (image.width - rect.width) as i64
             ));
         }

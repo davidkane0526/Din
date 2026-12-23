@@ -7,7 +7,7 @@
 //! - 色彩格式下拉选择器（Hex / RGB / HSV）与合体数值/透明度输入框；
 //! - 底部「确认」「取消」主次操作按钮。
 
-use din_core::{PhysicalRect, Rgba};
+use din_core::{tr, PhysicalRect, Rgba};
 
 use crate::color_picker::{hsv_to_rgba, ColorPickerState, PickerFocus, PickerHit};
 use crate::icons::{draw_app_icon, draw_chevron_icon};
@@ -91,7 +91,7 @@ pub(super) fn draw_color_picker(
         y: title_r.y,
         width: title_r.width as i32,
         height: title_r.height as i32,
-        text: "选择颜色".into(),
+        text: tr!("选择颜色", "Choose a color").into(),
         style: TextStyle::UiRegular,
         align: TextAlign::Left,
         color: ov().icon,
@@ -303,7 +303,7 @@ pub(super) fn draw_color_picker(
         y: confirm_r.y,
         width: confirm_r.width as i32,
         height: confirm_r.height as i32,
-        text: "确认".into(),
+        text: tr!("确认", "OK").into(),
         style: TextStyle::UiRegular,
         align: TextAlign::Center,
         color: WHITE,
@@ -325,7 +325,7 @@ pub(super) fn draw_color_picker(
         y: cancel_r.y,
         width: cancel_r.width as i32,
         height: cancel_r.height as i32,
-        text: "取消".into(),
+        text: tr!("取消", "Cancel").into(),
         style: TextStyle::UiRegular,
         align: TextAlign::Center,
         color: ov().icon,

@@ -1,4 +1,4 @@
-use din_core::{CapturedFrame, PhysicalRect};
+use din_core::{tr, trf, CapturedFrame, PhysicalRect, Tr};
 use windows::core::HSTRING;
 use windows::Globalization::Language;
 use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
@@ -7,7 +7,7 @@ use windows::Storage::Streams::DataWriter;
 
 use crate::{OcrEngine, OcrError, OcrLine, OcrProviderKind, OcrResult, OcrWord};
 
-const MISSING_PACK_HINT: &str = "系统没有可用的 OCR 语言包。请在 Windows 设置 → 时间和语言 → 语言和区域 → 中文（简体）→ 语言选项里安装「光学字符识别」后重试";
+const MISSING_PACK_HINT: Tr = Tr("系统没有可用的 OCR 语言包。请在 Windows 设置 → 时间和语言 → 语言和区域 → 中文（简体）→ 语言选项里安装「光学字符识别」后重试", "Windows has no OCR language pack installed. In Windows Settings → Time & language → Language & region, open the options of your language, install \"Optical character recognition\", then try again");
 
 /// 屏幕上的 12~14px 小字对 Windows OCR 偏小，放大后识别率明显更高；超过这个像素量就不再放大。
 const UPSCALE_MAX_PIXELS: u64 = 2_000_000;
@@ -33,10 +33,18 @@ impl WindowsOcrEngine {
 
     fn build_winrt_engine(&self) -> Result<WinRtOcrEngine, OcrError> {
         if let Some(tag) = &self.config.language_tag {
-            let lang = Language::CreateLanguage(&HSTRING::from(tag.as_str()))
-                .map_err(|e| OcrError::Unavailable(format!("创建语言 {tag} 失败: {e}")))?;
-            return WinRtOcrEngine::TryCreateFromLanguage(&lang)
-                .map_err(|_| OcrError::Unavailable(format!("系统未安装 {tag} OCR 语言包")));
+            let lang = Language::CreateLanguage(&HSTRING::from(tag.as_str())).map_err(|e| {
+                OcrError::Unavailable(trf!(
+                    "创建语言 {tag} 失败: {e}",
+                    "Couldn't create language {tag}: {e}"
+                ))
+            })?;
+            return WinRtOcrEngine::TryCreateFromLanguage(&lang).map_err(|_| {
+                OcrError::Unavailable(trf!(
+                    "系统未安装 {tag} OCR 语言包",
+                    "The {tag} OCR language pack isn't installed"
+                ))
+            });
         }
         if let Some(lang) = preferred_installed_language() {
             if let Ok(engine) = WinRtOcrEngine::TryCreateFromLanguage(&lang) {
@@ -44,7 +52,7 @@ impl WindowsOcrEngine {
             }
         }
         WinRtOcrEngine::TryCreateFromUserProfileLanguages()
-            .map_err(|_| OcrError::Unavailable(MISSING_PACK_HINT.into()))
+            .map_err(|_| OcrError::Unavailable(MISSING_PACK_HINT.text().into()))
     }
 }
 
@@ -201,14 +209,24 @@ fn recognize_strip(
 ) -> Result<Vec<RawLine>, OcrError> {
     let row = width as usize * 4;
     let slice = &pixels[y as usize * row..(y + h) as usize * row];
-    let writer =
-        DataWriter::new().map_err(|e| OcrError::Failed(format!("创建像素缓冲区失败: {e}")))?;
-    writer
-        .WriteBytes(slice)
-        .map_err(|e| OcrError::Failed(format!("写入像素数据失败: {e}")))?;
-    let buffer = writer
-        .DetachBuffer()
-        .map_err(|e| OcrError::Failed(format!("提取像素缓冲失败: {e}")))?;
+    let writer = DataWriter::new().map_err(|e| {
+        OcrError::Failed(trf!(
+            "创建像素缓冲区失败: {e}",
+            "Couldn't create the pixel buffer: {e}"
+        ))
+    })?;
+    writer.WriteBytes(slice).map_err(|e| {
+        OcrError::Failed(trf!(
+            "写入像素数据失败: {e}",
+            "Couldn't write the pixel data: {e}"
+        ))
+    })?;
+    let buffer = writer.DetachBuffer().map_err(|e| {
+        OcrError::Failed(trf!(
+            "提取像素缓冲失败: {e}",
+            "Couldn't get the pixel buffer: {e}"
+        ))
+    })?;
     let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
         &buffer,
         BitmapPixelFormat::Bgra8,
@@ -216,15 +234,33 @@ fn recognize_strip(
         h as i32,
         BitmapAlphaMode::Premultiplied,
     )
-    .map_err(|e| OcrError::Failed(format!("构建 SoftwareBitmap 失败: {e}")))?;
+    .map_err(|e| {
+        OcrError::Failed(trf!(
+            "构建 SoftwareBitmap 失败: {e}",
+            "Couldn't create the SoftwareBitmap: {e}"
+        ))
+    })?;
     let win_result = engine
         .RecognizeAsync(&bitmap)
-        .map_err(|e| OcrError::Failed(format!("启动识别任务失败: {e}")))?
+        .map_err(|e| {
+            OcrError::Failed(trf!(
+                "启动识别任务失败: {e}",
+                "Couldn't start recognition: {e}"
+            ))
+        })?
         .get()
-        .map_err(|e| OcrError::Failed(format!("等待识别结果失败: {e}")))?;
-    let win_lines = win_result
-        .Lines()
-        .map_err(|e| OcrError::Failed(format!("读取识别行失败: {e}")))?;
+        .map_err(|e| {
+            OcrError::Failed(trf!(
+                "等待识别结果失败: {e}",
+                "Error while waiting for the result: {e}"
+            ))
+        })?;
+    let win_lines = win_result.Lines().map_err(|e| {
+        OcrError::Failed(trf!(
+            "读取识别行失败: {e}",
+            "Couldn't read the recognized lines: {e}"
+        ))
+    })?;
 
     let mut lines = Vec::new();
     for line in win_lines {
@@ -249,7 +285,7 @@ impl OcrEngine for WindowsOcrEngine {
     }
 
     fn name(&self) -> &'static str {
-        "Windows 原生离线 OCR"
+        tr!("Windows 原生离线 OCR", "Windows offline OCR")
     }
 
     fn is_available(&self) -> bool {
@@ -260,7 +296,13 @@ impl OcrEngine for WindowsOcrEngine {
         let engine = self.build_winrt_engine()?;
         let (w, h) = (frame.width(), frame.height());
         if w == 0 || h == 0 || frame.bgra.len() != w as usize * h as usize * 4 {
-            return Err(OcrError::InvalidImage("图像尺寸与像素数据不匹配".into()));
+            return Err(OcrError::InvalidImage(
+                tr!(
+                    "图像尺寸与像素数据不匹配",
+                    "The image size doesn't match its pixel data"
+                )
+                .into(),
+            ));
         }
         let max_dim = WinRtOcrEngine::MaxImageDimension()
             .unwrap_or(2600)
