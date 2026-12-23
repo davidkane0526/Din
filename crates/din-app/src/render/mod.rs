@@ -368,7 +368,7 @@ fn render_monitor_inner(
     if session.show_shortcut_guide() && mb.contains(session.cursor) {
         if external_dkm_panels {
             if let Some(gl) = compute_shortcut_guide_layout(session, mb, scale, magnifier_rect) {
-                unmask_local_rounded_rect(
+                open_veil_under_panel(
                     &mut surface,
                     gl.panel_rect,
                     crate::theme::ToolbarTheme::for_scale(scale).bar_radius,
@@ -952,7 +952,7 @@ pub fn render_monitor_incremental_with_external_panels(
     if redraw[LAYER_GUIDE] {
         if let Some(gl) = &guide_layout {
             if external_dkm_panels {
-                unmask_local_rounded_rect(
+                open_veil_under_panel(
                     &mut surface,
                     gl.panel_rect,
                     crate::theme::ToolbarTheme::for_scale(scale).bar_radius,
@@ -993,8 +993,29 @@ pub fn render_monitor_incremental_with_external_panels(
     }
 }
 
+/// 只在浅色主题下给面板底下的遮罩开口。
+///
+/// 实测（DKMaterial 亚克力，标准厚度，白色桌面）：浅色玻璃叠在遮罩上亮度从 247 降到 216，明显发灰，
+/// 越薄越严重，所以要开口；深色玻璃只是略暗，白字反而更清楚，不开口也就没有边缘露浅的问题。
+fn open_veil_under_panel(
+    surface: &mut Surface<'_>,
+    local_rect: PhysicalRect,
+    radius: f32,
+    curr_highlight: Option<PhysicalRect>,
+) {
+    if !crate::material_host::active_config().is_dark() {
+        unmask_local_rounded_rect(surface, local_rect, radius, curr_highlight);
+    }
+}
+
+/// 遮罩开口相对面板轮廓的内缩量：轮廓抗锯齿带为 ±0.5px，收进 1px 后两者不再重叠。
+const UNMASK_INSET_PX: f32 = 1.0;
+
 /// 在全屏遮罩上抠除独立 `DKMaterial` 浮窗底下的黑色压暗层，使原生 GPU 毛玻璃直接采样未压暗原图；
 /// 选区内部（`curr_highlight`）保持不动，避免覆盖用户已绘制的标注。
+///
+/// 开口比面板轮廓收进 [`UNMASK_INSET_PX`]：玻璃轮廓的抗锯齿像素是半透明的，若开口也开到轮廓上，
+/// 未压暗的原图会从这圈像素透出来，在圆角处形成浅色边。
 fn unmask_local_rounded_rect(
     surface: &mut Surface<'_>,
     local_rect: PhysicalRect,
@@ -1027,7 +1048,7 @@ fn unmask_local_rounded_rect(
                 continue;
             }
             let dx = (x as f32 + 0.5 - cx).abs();
-            let d = surface::sd_rounded_box(dx - hx, dy - hy, r);
+            let d = surface::sd_rounded_box(dx - hx, dy - hy, r) + UNMASK_INSET_PX;
             if d >= 0.5 {
                 continue;
             }
@@ -1071,7 +1092,7 @@ fn unmask_global_rounded_rect(
         global_rect.width,
         global_rect.height,
     );
-    unmask_local_rounded_rect(surface, local, radius, curr_highlight);
+    open_veil_under_panel(surface, local, radius, curr_highlight);
 }
 
 fn unmask_toolbar_footprints(
@@ -1824,5 +1845,28 @@ mod tests {
             &mut ref_buf,
             &mut state,
         );
+    }
+
+    /// 面板轮廓的抗锯齿像素底下必须仍是压暗后的画面，否则圆角会露出一圈浅色。
+    #[test]
+    fn veil_opening_stays_inside_panel_edge() {
+        let (w, h) = (80usize, 60usize);
+        let orig = vec![255u8; w * h * 4];
+        let mut veiled = vec![100u8; w * h * 4];
+        let rect = PhysicalRect::new(10, 10, 60, 40);
+        let radius = 12.0;
+        let mut surface =
+            Surface::new(w, h, &mut veiled).with_unmasked_backdrop(&orig, w, 0, 0, None);
+        unmask_local_rounded_rect(&mut surface, rect, radius, None);
+        for y in 0..h {
+            for x in 0..w {
+                let dx = (x as f32 + 0.5 - 40.0).abs() - (30.0 - radius);
+                let dy = (y as f32 + 0.5 - 30.0).abs() - (20.0 - radius);
+                if surface::sd_rounded_box(dx, dy, radius) > -0.5 {
+                    assert_eq!(veiled[(y * w + x) * 4], 100, "({x},{y}) 露出了原图");
+                }
+            }
+        }
+        assert_eq!(veiled[(30 * w + 40) * 4], 255);
     }
 }

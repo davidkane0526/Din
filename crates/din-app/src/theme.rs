@@ -158,7 +158,32 @@ const fn rgba_to_colorref(c: Rgba) -> u32 {
     (c.r as u32) | ((c.g as u32) << 8) | ((c.b as u32) << 16)
 }
 
+/// 接入 DKMaterial 的窗口自己再盖的底色按这个比例减淡：材质已经带了底色和染色，
+/// 再盖一层原值的底色会把它遮住。放大镜等自绘浮层没有材质，仍用原值。
+const MATERIAL_FILL_SCALE: f32 = 0.2;
+
 impl UiPalette {
+    /// 接入材质的窗口用：随"材质不透明度"变化的各层底色乘以 [`MATERIAL_FILL_SCALE`]。
+    pub fn on_material(mut self) -> Self {
+        let thin = |c: Rgba| {
+            let a = (c.a as f32 * MATERIAL_FILL_SCALE).round() as u8;
+            Rgba::new(c.r, c.g, c.b, a)
+        };
+        if !self.is_dark {
+            // 提示胶囊原本是深底白字，底色减淡后浅色玻璃上看不清白字，改为浅底深字。
+            self.pill_bg = Rgba::new(0xFF, 0xFF, 0xFF, self.pill_bg.a);
+            self.pill_text = self.text_primary;
+            self.pill_border = self.border;
+        }
+        self.canvas_bg = thin(self.canvas_bg);
+        self.sidebar_bg = thin(self.sidebar_bg);
+        self.header_bg = thin(self.header_bg);
+        self.card_bg = thin(self.card_bg);
+        self.toolbar_bg = thin(self.toolbar_bg);
+        self.pill_bg = thin(self.pill_bg);
+        self
+    }
+
     /// 给半透明面板的各层背景混入材质色调（保持原有透明度）。
     pub fn with_tint(mut self, tint: Rgba) -> Self {
         let t = if self.is_dark { 0.55 } else { 0.45 };
@@ -629,6 +654,27 @@ mod tests {
         assert!(dark_solid.is_dark);
         assert_eq!(dark_solid.canvas_bg.a, 255);
         assert_eq!(dark_solid.text_primary.a, 255);
+    }
+
+    #[test]
+    fn material_windows_thin_their_own_fill() {
+        for dark in [false, true] {
+            for opacity in [15, 35, 95] {
+                let raw = UiPalette::resolve(dark, true, opacity);
+                let thin = raw.on_material();
+                for (r, t) in [
+                    (raw.canvas_bg, thin.canvas_bg),
+                    (raw.card_bg, thin.card_bg),
+                    (raw.toolbar_bg, thin.toolbar_bg),
+                    (raw.pill_bg, thin.pill_bg),
+                ] {
+                    assert_eq!(t.a, (r.a as f32 * 0.2).round() as u8);
+                    // 分层窗口里全透明的像素点不中。
+                    assert!(t.a > 0);
+                }
+                assert_eq!(thin.text_primary, raw.text_primary);
+            }
+        }
     }
 
     #[test]

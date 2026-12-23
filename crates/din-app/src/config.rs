@@ -179,8 +179,6 @@ pub struct AppConfig {
     pub material_brightness: u32,
     /// 浅色主题下的 DKMaterial 系统亮度（0..=100）。
     pub material_luminosity: u32,
-    /// 浅色主题下的 DKMaterial 圆角半径 DIP（0..=32）。
-    pub material_corner_radius: u32,
     /// 浅色主题下的 DKMaterial 阴影强度（0..=100）。
     pub material_shadow: u32,
     /// 浅色主题下的 DKMaterial 混合策略（`multi_layer` / `single_layer` / `calibrated_acrylic`）。
@@ -193,9 +191,9 @@ pub struct AppConfig {
     pub material_edge_intensity: u32,
     /// 材质厚度（0..=100：0 超薄、33 薄、67 标准、100 厚）。
     pub material_style_thickness: u32,
-    /// 色调浓度（0..=100），颜色取自色调；色调为自动时不着色。
+    /// 强调色浓度（0..=100），颜色取自强调色；强调色为中性时不着色。
     pub material_style_accent: u32,
-    /// 叠加的卡片底色（0..=100）。
+    /// 底色浓度（0..=100）。
     pub material_style_fill: u32,
     /// 深色主题下的材质模式；以上 `material_*` 是浅色主题的那一套。
     pub dark_material_kind: String,
@@ -207,7 +205,6 @@ pub struct AppConfig {
     pub dark_material_saturation: u32,
     pub dark_material_brightness: u32,
     pub dark_material_luminosity: u32,
-    pub dark_material_corner_radius: u32,
     pub dark_material_shadow: u32,
     pub dark_material_blend_policy: String,
     pub dark_material_edge_thickness: u32,
@@ -258,7 +255,6 @@ pub struct MaterialSet<'a> {
     pub saturation: u32,
     pub brightness: u32,
     pub luminosity: u32,
-    pub corner_radius: u32,
     pub shadow: u32,
     pub blend_policy: &'a str,
     pub edge_thickness: u32,
@@ -283,7 +279,6 @@ impl AppConfig {
                 saturation: self.dark_material_saturation,
                 brightness: self.dark_material_brightness,
                 luminosity: self.dark_material_luminosity,
-                corner_radius: self.dark_material_corner_radius,
                 shadow: self.dark_material_shadow,
                 blend_policy: &self.dark_material_blend_policy,
                 edge_thickness: self.dark_material_edge_thickness,
@@ -304,7 +299,6 @@ impl AppConfig {
                 saturation: self.material_saturation,
                 brightness: self.material_brightness,
                 luminosity: self.material_luminosity,
-                corner_radius: self.material_corner_radius,
                 shadow: self.material_shadow,
                 blend_policy: &self.material_blend_policy,
                 edge_thickness: self.material_edge_thickness,
@@ -393,15 +387,6 @@ impl AppConfig {
             self.dark_material_luminosity = v;
         } else {
             self.material_luminosity = v;
-        }
-    }
-
-    pub fn set_material_corner_radius(&mut self, dark: bool, val: u32) {
-        let v = val.clamp(0, 32);
-        if dark {
-            self.dark_material_corner_radius = v;
-        } else {
-            self.material_corner_radius = v;
         }
     }
 
@@ -505,7 +490,6 @@ impl Default for AppConfig {
             material_brightness: 100,
             // 80: at 72 and below a black window under the light acrylic reads as grey.
             material_luminosity: 80,
-            material_corner_radius: 8,
             material_shadow: 0,
             material_blend_policy: "multi_layer".into(),
             material_edge_thickness: DEFAULT_EDGE_THICKNESS,
@@ -523,7 +507,6 @@ impl Default for AppConfig {
             dark_material_saturation: 115,
             dark_material_brightness: 100,
             dark_material_luminosity: 65,
-            dark_material_corner_radius: 8,
             dark_material_shadow: 0,
             dark_material_blend_policy: "multi_layer".into(),
             dark_material_edge_thickness: DEFAULT_EDGE_THICKNESS,
@@ -925,10 +908,6 @@ impl AppConfig {
             "material_luminosity = {}\n",
             self.material_luminosity
         ));
-        out.push_str(&format!(
-            "material_corner_radius = {}\n",
-            self.material_corner_radius
-        ));
         out.push_str(&format!("material_shadow = {}\n", self.material_shadow));
         out.push_str(&format!(
             "material_blend_policy = \"{}\"\n",
@@ -993,10 +972,6 @@ impl AppConfig {
         out.push_str(&format!(
             "dark_material_luminosity = {}\n",
             self.dark_material_luminosity
-        ));
-        out.push_str(&format!(
-            "dark_material_corner_radius = {}\n",
-            self.dark_material_corner_radius
         ));
         out.push_str(&format!(
             "dark_material_shadow = {}\n",
@@ -1322,11 +1297,6 @@ impl AppConfig {
                         cfg.material_luminosity = n.clamp(0, 100);
                     }
                 }
-                "material_corner_radius" => {
-                    if let Ok(n) = val.parse::<u32>() {
-                        cfg.material_corner_radius = n.clamp(0, 32);
-                    }
-                }
                 "material_shadow" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.material_shadow = n.clamp(0, 100);
@@ -1361,11 +1331,6 @@ impl AppConfig {
                 "dark_material_luminosity" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.dark_material_luminosity = n.clamp(0, 100);
-                    }
-                }
-                "dark_material_corner_radius" => {
-                    if let Ok(n) = val.parse::<u32>() {
-                        cfg.dark_material_corner_radius = n.clamp(0, 32);
                     }
                 }
                 "dark_material_shadow" => {

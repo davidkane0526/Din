@@ -68,6 +68,8 @@ enum Entry {
         label: String,
         shortcut: Option<String>,
         accent: bool,
+        /// 当前选中：行尾画对勾。
+        checked: bool,
         icon: Option<PopupIcon>,
         /// 置灰不可点（如已以管理员身份运行时的提权项）。
         disabled: bool,
@@ -122,6 +124,7 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
         label: label.to_string(),
         shortcut: shortcut.map(str::to_string),
         accent: false,
+        checked: false,
         icon: None,
         disabled: false,
     };
@@ -135,6 +138,7 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
             ),
             shortcut: None,
             accent: true,
+            checked: false,
             icon: None,
             disabled: false,
         });
@@ -228,6 +232,7 @@ fn build_entries(state: &TrayMenuState<'_>) -> Vec<Entry> {
         },
         shortcut: None,
         accent: false,
+        checked: false,
         icon: None,
         disabled: state.is_elevated,
     });
@@ -273,16 +278,12 @@ fn layout_rows(entries: Vec<Entry>, s: f32, min_content_w_dip: f32) -> (Vec<Row>
                 label,
                 shortcut,
                 icon,
-                accent,
+                checked,
                 ..
             } => {
                 let lw = measure_text_width(label, TextStyle::UiBody, s).ceil() as i32;
                 let iw = if icon.is_some() { icon_col } else { 0 };
-                let cw = if icon.is_some() && *accent {
-                    check_col
-                } else {
-                    0
-                };
+                let cw = if *checked { check_col } else { 0 };
                 let kw = shortcut
                     .as_deref()
                     .map(|k| gap + measure_text_width(k, TextStyle::UiCaption, s).ceil() as i32)
@@ -373,6 +374,7 @@ fn show_popup_with_min_width(owner: HWND, entries: Vec<PopupEntry>, min_w_dip: f
                 label,
                 shortcut: None,
                 accent: checked,
+                checked,
                 icon,
                 disabled: false,
             },
@@ -544,6 +546,7 @@ impl MenuState {
                     label,
                     shortcut,
                     accent,
+                    checked,
                     icon,
                     disabled,
                     ..
@@ -593,7 +596,7 @@ impl MenuState {
                             ),
                         }
                         label_x += (24.0 * s).round() as i32;
-                    } else if *accent {
+                    } else if *accent && !*checked {
                         let dot_r = 3.5 * s;
                         surface.fill_circle(
                             (row.rect.x + m.text_x) as f32 + dot_r,
@@ -607,11 +610,12 @@ impl MenuState {
                         .as_deref()
                         .map(|k| measure_text_width(k, TextStyle::UiCaption, s).ceil() as i32)
                         .unwrap_or(0);
-                    let right = row.rect.right() - m.text_x;
-                    if *accent && icon.is_some() {
+                    let mut right = row.rect.right() - m.text_x;
+                    if *checked {
                         let ckx = right as f32 - 6.0 * s;
                         let cky = row.rect.y as f32 + row.rect.height as f32 * 0.5;
-                        draw_checkmark_icon(&mut surface, ckx, cky, s * 0.72, ACCENT);
+                        draw_checkmark_icon(&mut surface, ckx, cky, 14.0 * s, ACCENT);
+                        right -= (18.0 * s).round() as i32;
                     }
                     self.texts.push(TextRun {
                         x: label_x,

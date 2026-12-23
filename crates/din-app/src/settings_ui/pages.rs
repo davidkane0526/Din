@@ -31,15 +31,14 @@ use super::{
     MaterialRows, PathField, SettingsTab, AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS,
     ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS,
     HISTORY_LIMIT_OPTIONS, LANGUAGE_OPTIONS, MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS,
-    MATERIAL_BRIGHTNESS_OPTIONS, MATERIAL_CORNER_RADIUS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS,
-    MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_KIND_OPTIONS,
-    MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS,
-    MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS, MATERIAL_STYLE_PERCENT_OPTIONS,
-    MATERIAL_STYLE_THICKNESS_OPTIONS, MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS,
-    OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS,
-    PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS,
-    SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, WATERMARK_ANGLE_OPTIONS,
-    WATERMARK_OPACITY_OPTIONS,
+    MATERIAL_BRIGHTNESS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LIGHT_OPTIONS,
+    MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
+    MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
+    MATERIAL_SHADOW_OPTIONS, MATERIAL_STYLE_PERCENT_OPTIONS, MATERIAL_STYLE_THICKNESS_OPTIONS,
+    MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS,
+    PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS,
+    PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
+    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 
 /// 供分页绘制只读访问的运行时状态视图（解耦对 `SettingsState` 内部可变字段的借用冲突）。
@@ -363,17 +362,17 @@ fn render_material_set_card(
         .unwrap_or(MATERIAL_TINT_OPTIONS[0].1.text());
     ctx.dropdown_row(
         ry,
-        tr!("色调", "Tint"),
+        tr!("强调色", "Accent color"),
         None,
         tint_label,
         DropdownId::MaterialTint(dark),
         ry < last_row_y,
     );
-    // 在"色调"文字后画一个当前色调的小色点。
+    // 在"强调色"文字后画一个当前颜色的小色点。
     {
         let rgb = MaterialTint::from_key(set.tint).glass_rgb(dark);
         let color = din_core::Rgba::new((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 0xFF);
-        let lw = measure_text_width(tr!("色调", "Tint"), TextStyle::UiBody, s);
+        let lw = measure_text_width(tr!("强调色", "Accent color"), TextStyle::UiBody, s);
         let r = 6.0 * s;
         let cx = ctx.inner_x() as f32 + lw + 10.0 * s + r;
         let cyc = ry as f32 + pt.row_h as f32 * 0.5;
@@ -433,14 +432,14 @@ fn render_material_set_card(
         );
         if rows.style_accent {
             named_slider!(
-                tr!("色调浓度", "Tint strength"),
+                tr!("强调色浓度", "Accent color strength"),
                 DropdownId::MaterialStyleAccent(dark),
                 MATERIAL_STYLE_PERCENT_OPTIONS,
                 set.style_accent
             );
         }
         named_slider!(
-            tr!("卡片底色", "Card fill"),
+            tr!("底色浓度", "Surface color strength"),
             DropdownId::MaterialStyleFill(dark),
             MATERIAL_STYLE_PERCENT_OPTIONS,
             set.style_fill
@@ -498,20 +497,13 @@ fn render_material_set_card(
     }
     if rows.shape {
         slider!(
-            tr!("窗口圆角", "Window corner radius"),
-            DropdownId::MaterialCornerRadius(dark),
-            MATERIAL_CORNER_RADIUS_OPTIONS,
-            set.corner_radius,
-            "{} DIP"
-        );
-        slider!(
             tr!("阴影强度", "Shadow strength"),
             DropdownId::MaterialShadow(dark),
             MATERIAL_SHADOW_OPTIONS,
             set.shadow,
             "{}%"
         );
-        // 玻璃厚度（DKMaterial 立体边）：桌面亚克力、液态玻璃、持久亚克力有效。
+        // 玻璃厚度（DKMaterial 立体边）：桌面亚克力、液态玻璃、常驻亚克力有效。
         {
             let label = MATERIAL_EDGE_THICKNESS_OPTIONS
                 .iter()
@@ -2386,15 +2378,15 @@ const SEARCH_INDEX: &[SearchEntry] = &[
         tab: SettingsTab::System,
         title: Tr("背景材质", "Background material"),
         desc: Tr(
-            "桌面亚克力 Mica 云母 高斯模糊 液态玻璃 毛玻璃 纯色",
-            "Desktop acrylic, Mica, Gaussian blur, liquid glass, Aero, solid color",
+            "桌面亚克力 常驻亚克力 持久亚克力 Mica 云母 高斯模糊 液态玻璃 Aero 毛玻璃 纯透明 纯色",
+            "Desktop acrylic, persistent acrylic, Mica, Gaussian blur, liquid glass, Aero, solid color",
         ),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: Tr("色调", "Tint"),
+        title: Tr("强调色", "Accent color"),
         desc: Tr(
-            "中性 冷灰 石墨 靛蓝 青绿 琥珀 玫瑰",
+            "色调 中性 冷灰 石墨 靛蓝 青绿 琥珀 玫瑰",
             "Neutral, slate, graphite, indigo, teal, amber, rose",
         ),
     },
@@ -2443,18 +2435,13 @@ const SEARCH_INDEX: &[SearchEntry] = &[
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: Tr("色调浓度", "Tint strength"),
-        desc: Tr("着色 强调色", "Color, accent"),
+        title: Tr("强调色浓度", "Accent color strength"),
+        desc: Tr("着色 色调浓度", "Color, tint"),
     },
     SearchEntry {
         tab: SettingsTab::System,
-        title: Tr("卡片底色", "Card fill"),
-        desc: Tr("叠加 底色 发灰", "Overlay, fill, graying"),
-    },
-    SearchEntry {
-        tab: SettingsTab::System,
-        title: Tr("窗口圆角", "Window corner radius"),
-        desc: Tr::same("Corner Radius"),
+        title: Tr("底色浓度", "Surface color strength"),
+        desc: Tr("叠加 卡片底色 发灰", "Overlay, fill, graying"),
     },
     SearchEntry {
         tab: SettingsTab::System,
