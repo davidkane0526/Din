@@ -26,7 +26,7 @@ jobs:
           $env:DIN_UI_SNAPSHOT_DIR = $dir
           # 收起运行器自己的控制台窗口，截图里只留桌面和 Din。
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
-          $p = Start-Process -FilePath target/release/din.exe -PassThru
+          $p = Start-Process -FilePath target/release/din.exe -PassThru -RedirectStandardError (Join-Path $dir stderr-snapshot.txt)
           if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; 'timed out' | Set-Content (Join-Path $dir timed-out.txt) }
           "exit $($p.ExitCode)" | Set-Content (Join-Path $dir exit.txt)
       - name: quit with the settings window open
@@ -43,14 +43,14 @@ jobs:
           Invoke-WebRequest https://github.com/davidkane0526/Din/releases/download/v0.6.26/din.exe -OutFile old.exe
           foreach ($exe in 'old.exe', 'target/release/din.exe') {
             foreach ($open in $false, $true) {
-              $p = Start-Process -FilePath $exe -PassThru; Start-Sleep 5
-              $h = [W]::FindWindowW('Din.ControllerWindow', $null)
+              $name = if ($exe -eq 'old.exe') { 'old' } else { 'new' }
+              $p = Start-Process -FilePath $exe -PassThru -RedirectStandardError "shots/stderr-$name-$open.txt"; Start-Sleep 5
+              $h = [W]::FindWindowW('Din.ControllerWindow', [NullString]::Value)
               if ($open) { [void][W]::PostMessageW($h, 0x111, [IntPtr]1007, [IntPtr]::Zero); Start-Sleep 4 }
               $t = [Diagnostics.Stopwatch]::StartNew()
               [void][W]::PostMessageW($h, 0x111, [IntPtr]1002, [IntPtr]::Zero)
               if ($open) {
                 # 退出那一刻连拍，看窗口有没有失去材质变透明。
-                $name = if ($exe -eq 'old.exe') { 'old' } else { 'new' }
                 $frames = @()
                 while ($frames.Count -lt 40 -and $t.ElapsedMilliseconds -lt 6000) {
                   $bmp = New-Object Drawing.Bitmap 1024, 768
@@ -72,6 +72,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          Copy-Item (Join-Path $env:APPDATA 'Din/error.log') shots/error-log.txt -ErrorAction SilentlyContinue
           $repo = Join-Path $env:RUNNER_TEMP 'snap-repo'
           git init -q $repo
           Copy-Item (Join-Path $PWD 'shots/*') $repo -Recurse
