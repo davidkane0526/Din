@@ -21,6 +21,21 @@ pub struct Smooth {
     pub noise: usize,
 }
 
+impl Smooth {
+    /// 放掉算好的颜色，只记住噪声强度。
+    pub fn release(&mut self) {
+        (self.fine, self.ready) = Default::default();
+    }
+
+    /// 放掉过就重新备好空位，用到哪块再算哪块。
+    pub fn restore(&mut self, view: &View) {
+        if self.noise > 0 && self.fine.is_empty() {
+            self.fine = vec![[0; 3]; view.width * view.height];
+            self.ready = vec![false; view.width.div_ceil(TILE) * view.height.div_ceil(TILE)];
+        }
+    }
+}
+
 impl<'a> Field<'a> {
     /// `near` 是用来判断噪声的范围；抖动像素占到 1/`share` 就算有噪声。
     pub fn new(view: View<'a>, near: Bounds, share: usize) -> Self {
@@ -30,11 +45,8 @@ impl<'a> Field<'a> {
         };
         let noise = f.local_noise(near, share);
         if noise > 0 {
-            f.smooth = Smooth {
-                fine: vec![[0; 3]; view.width * view.height],
-                ready: vec![false; view.width.div_ceil(TILE) * view.height.div_ceil(TILE)],
-                noise,
-            };
+            f.smooth.noise = noise;
+            f.smooth.restore(&view);
         }
         f
     }

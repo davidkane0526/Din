@@ -81,6 +81,8 @@ impl Selector {
         }
         // 颜色反差大的按钮一放宽容差就漏满全屏，跳过了它所在的卡片。
         // 这时改从物体外面紧挨着的底色出发，再找一次。
+        // 平滑结果和整幅画面一样大，先放掉，免得同时占两份；还用得到时再算。
+        self.smooth.release();
         let outer = Self::around(view, from);
         if outer.is_none() && more {
             return true;
@@ -188,9 +190,8 @@ impl Selector {
     }
 
     fn field<'a>(&mut self, view: View<'a>) -> Field<'a> {
-        Field {
-            view,
-            smooth: std::mem::take(&mut self.smooth),
-        }
+        let mut smooth = std::mem::take(&mut self.smooth);
+        smooth.restore(&view);
+        Field { view, smooth }
     }
 }
