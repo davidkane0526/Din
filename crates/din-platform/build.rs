@@ -33,11 +33,6 @@ fn build_and_link_dkmaterial() {
     emit_rerun_for_dir(&native_dir);
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let build_dir = out_dir.join("dkmaterial-build");
-
-    let cmake = find_cmake_exe().unwrap_or_else(|| {
-        panic!("未找到满足版本 >= 3.20 的 CMake，请安装 CMake >= 3.20 或 Visual Studio CMake 组件")
-    });
 
     let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "ARM64",
@@ -54,11 +49,79 @@ fn build_and_link_dkmaterial() {
         "MultiThreadedDLL"
     };
 
+    let lib = out_dir.join("DKMaterial.lib");
+    // clippy、test 与 release 用的都是同一份 Release 库，放在 target 下共用，只编译一次。
+    let shared = target_dir(&out_dir)
+        .unwrap_or(&out_dir)
+        .join(format!("dkmaterial/{arch}-{crt}"));
+    std::fs::create_dir_all(&shared).unwrap();
+    // 不同 profile 的构建可能同时进行，排队使用共用目录；函数返回时自动解锁。
+    let lock = std::fs::File::create(shared.join("build.lock")).unwrap();
+    lock.lock().expect("锁定 DKMaterial 构建目录失败");
+
+    let built = shared.join("DKMaterial.lib");
+    let stamp = shared.join("DKMaterial.stamp");
+    let key = source_key(&[
+        dk_dir.join("CMakeLists.txt"),
+        dk_dir.join("include/DKMaterial"),
+        dk_dir.join("src"),
+        dk_dir.join("adapters"),
+        native_dir.clone(),
+        manifest_dir.join("build.rs"),
+    ]);
+    // 按内容而不是修改时间判断：CI 每次重新检出后修改时间都会变。
+    if !built.is_file() || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&key) {
+        let _ = std::fs::remove_file(&stamp);
+        build_dkmaterial(&dk_dir, &native_dir, &shared.join("build"), arch, crt);
+        std::fs::copy(shared.join("build/Release/DKMaterial.lib"), &built)
+            .expect("编译产物缺失: DKMaterial.lib");
+        std::fs::write(&stamp, &key).unwrap();
+    }
+    std::fs::copy(&built, &lib).expect("复制 DKMaterial.lib 失败");
+    link_dkmaterial(&out_dir);
+}
+
+/// `OUT_DIR` 所在的 target 目录，Cargo 会在其中放 `CACHEDIR.TAG`。
+#[cfg(target_os = "windows")]
+fn target_dir(out_dir: &Path) -> Option<&Path> {
+    out_dir
+        .ancestors()
+        .find(|dir| dir.join("CACHEDIR.TAG").is_file())
+}
+
+/// 源码内容的指纹，目录只看直属文件（DKMaterial 没有子目录）。
+#[cfg(target_os = "windows")]
+fn source_key(paths: &[PathBuf]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let mut files = Vec::new();
+    for path in paths {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            files.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_file()));
+        } else {
+            files.push(path.clone());
+        }
+    }
+    files.sort();
+    let mut hasher = DefaultHasher::new();
+    for file in files {
+        file.file_name().hash(&mut hasher);
+        std::fs::read(&file).unwrap_or_default().hash(&mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+#[cfg(target_os = "windows")]
+fn build_dkmaterial(dk_dir: &Path, native_dir: &Path, build_dir: &Path, arch: &str, crt: &str) {
+    let cmake = find_cmake_exe().unwrap_or_else(|| {
+        panic!("未找到满足版本 >= 3.20 的 CMake，请安装 CMake >= 3.20 或 Visual Studio CMake 组件")
+    });
+
     let cfg_status = Command::new(&cmake)
         .arg("-S")
-        .arg(&dk_dir)
+        .arg(dk_dir)
         .arg("-B")
-        .arg(&build_dir)
+        .arg(build_dir)
         .arg("-A")
         .arg(arch)
         .arg(format!("-DCMAKE_MSVC_RUNTIME_LIBRARY={crt}"))
@@ -85,7 +148,7 @@ fn build_and_link_dkmaterial() {
 
     let build_status = Command::new(&cmake)
         .arg("--build")
-        .arg(&build_dir)
+        .arg(build_dir)
         .arg("--config")
         .arg("Release")
         .arg("--target")
@@ -94,14 +157,10 @@ fn build_and_link_dkmaterial() {
         .status()
         .unwrap_or_else(|e| panic!("执行 CMake 编译 DKMaterial 失败: {e}"));
     assert!(build_status.success(), "CMake 编译 DKMaterial 静态库失败");
+}
 
-    let lib_dir = build_dir.join("Release");
-    assert!(
-        lib_dir.join("DKMaterial.lib").is_file(),
-        "编译产物缺失: {}",
-        lib_dir.join("DKMaterial.lib").display()
-    );
-
+#[cfg(target_os = "windows")]
+fn link_dkmaterial(lib_dir: &Path) {
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=static=DKMaterial");
     for sys_lib in [
