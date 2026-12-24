@@ -38,7 +38,7 @@ pub(crate) use directwrite::{create_canvas_text_layout, release_dwrite_cache, wi
 #[cfg(windows)]
 pub use directwrite::{draw_multiline_text, set_text_audit};
 #[cfg(not(windows))]
-pub use portable::{draw_multiline_text, Surface};
+pub use portable::{draw_multiline_text, TextSurface};
 
 // 字重取值与 OpenType / DirectWrite 一致。
 const WEIGHT_SEMI_LIGHT: i32 = 350;

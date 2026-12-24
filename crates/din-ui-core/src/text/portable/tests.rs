@@ -6,15 +6,15 @@ use super::super::{TextAlign, TextRun, TextStyle};
 use super::fonts::{chain, pick, Role};
 use super::{
     draw_multiline_text, measure_multiline_text, measure_text_caret_offset, measure_text_width,
-    rasterize_text_mask, FontSet, Surface,
+    rasterize_text_mask, FontSet, TextSurface,
 };
 
 const W: i32 = 240;
 const H: i32 = 60;
 
-fn paint(draw: impl FnOnce(&mut Surface)) -> Vec<u8> {
+fn paint(draw: impl FnOnce(&mut TextSurface)) -> Vec<u8> {
     let mut pixels = vec![0u8; (W * H * 4) as usize];
-    draw(&mut Surface {
+    draw(&mut TextSurface {
         pixels: &mut pixels,
         width: W,
         height: H,

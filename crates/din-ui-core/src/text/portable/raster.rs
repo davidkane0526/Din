@@ -79,13 +79,13 @@ impl Mask {
 }
 
 /// 自上而下的 BGRA 画面；预乘与不透明画面都适用。
-pub struct Surface<'a> {
+pub struct TextSurface<'a> {
     pub pixels: &'a mut [u8],
     pub width: i32,
     pub height: i32,
 }
 
-impl Surface<'_> {
+impl TextSurface<'_> {
     pub fn blend(&mut self, mask: &Mask, x: i32, y: i32, color: Rgba) {
         for my in 0..mask.height as i32 {
             let py = y + my;

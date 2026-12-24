@@ -462,12 +462,9 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// 获取默认配置与数据根目录（`%APPDATA%\Din`）。
+    /// 获取默认配置与数据根目录（Windows 上是 `%APPDATA%\Din`）。
     pub fn default_app_data_dir() -> PathBuf {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            return PathBuf::from(appdata).join("Din");
-        }
-        PathBuf::from("DinData")
+        crate::dirs::data_root().map_or_else(|| PathBuf::from("DinData"), |root| root.join("Din"))
     }
 
     /// 获取当前生效的配置与数据根目录（默认 `%APPDATA%\Din`，可通过设置迁移至自定义路径）。
@@ -1747,11 +1744,7 @@ fn migrate_data_dir_files(old_dir: &Path, new_dir: &Path) -> std::io::Result<boo
 }
 
 fn default_save_dir() -> PathBuf {
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        let pics = PathBuf::from(&profile).join("Pictures").join("Din");
-        return pics;
-    }
-    PathBuf::from("DinCaptures")
+    crate::dirs::pictures().map_or_else(|| PathBuf::from("DinCaptures"), |dir| dir.join("Din"))
 }
 
 fn escape_toml(s: &str) -> String {

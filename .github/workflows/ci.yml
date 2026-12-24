@@ -19,6 +19,8 @@ jobs:
   # 界面核心等 crate 不得依赖 Windows：在 Linux 上编译一遍，混进系统接口就会失败。
   portable-check:
     runs-on: ubuntu-latest
+    env:
+      PORTABLE: -p din-core -p din-stitch -p din-ui-core -p din-ocr -p din-recorder -p din-demo
     permissions:
       contents: read
     steps:
@@ -33,8 +35,24 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Check platform-neutral crates
-        run: cargo clippy -p din-core -p din-stitch -p din-ui-core -- -D warnings
+      # 跨平台文字实现读取系统字体，测试与示例都要画中文。
+      - name: Install fonts
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-wqy-microhei
+
+      - name: Lint platform-neutral crates
+        run: cargo clippy $PORTABLE --all-targets -- -D warnings
+
+      - name: Test platform-neutral crates
+        run: cargo test $PORTABLE
+
+      - name: Run headless demo host
+        run: cargo run -p din-demo -- demo-out
+
+      - name: Upload demo images
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-demo
+          path: demo-out
 
   windows-build:
     runs-on: windows-latest

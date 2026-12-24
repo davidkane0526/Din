@@ -13,7 +13,7 @@ use din_core::{PhysicalRect, Rgba};
 use self::fonts::Role;
 use self::layout::Setter;
 use self::raster::Mask;
-pub use self::raster::Surface;
+pub use self::raster::TextSurface;
 use super::{fallback_estimate_width, TextAlign, TextRun, TextStyle, WEIGHT_SEMI_BOLD};
 use crate::theme::FONT_MONO_FAMILY;
 
@@ -120,7 +120,7 @@ pub fn measure_multiline_text(
 
 /// 在矩形内绘制自动换行的文字，超出部分裁掉。
 pub fn draw_multiline_text(
-    surface: &mut Surface,
+    surface: &mut TextSurface,
     rect: PhysicalRect,
     text: &str,
     font_px: f32,
@@ -152,13 +152,13 @@ impl FontSet {
         }
     }
 
-    pub fn draw_runs(&self, surface: &mut Surface, runs: &[TextRun]) {
+    pub fn draw_runs(&self, surface: &mut TextSurface, runs: &[TextRun]) {
         for run in runs {
             self.draw_run(surface, run);
         }
     }
 
-    fn draw_run(&self, surface: &mut Surface, run: &TextRun) {
+    fn draw_run(&self, surface: &mut TextSurface, run: &TextRun) {
         let Some(setter) = setter(run.style, self.scale) else {
             return;
         };

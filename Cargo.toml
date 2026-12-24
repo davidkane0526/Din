@@ -9,6 +9,7 @@ members = [
     "crates/din-recorder",
     "crates/din-ui-core",
     "crates/din-app",
+    "crates/din-demo",
     "crates/g2p",
 ]
 
