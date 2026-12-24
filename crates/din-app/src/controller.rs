@@ -293,6 +293,7 @@ impl AppController {
             monitors = vec![monitors.swap_remove(monitor_index)];
             let viewport = PinViewport::new(pin_frame, &monitors[0]);
             let snapshot = CapturedFrame {
+                transparent: false,
                 bounds,
                 bgra: [38, 32, 30, 255].repeat(bounds.width as usize * bounds.height as usize),
             };

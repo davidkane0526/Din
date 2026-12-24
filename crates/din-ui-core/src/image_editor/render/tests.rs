@@ -20,6 +20,7 @@ fn make_gradient_frame(w: u32, h: u32) -> CapturedFrame {
         }
     }
     CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(0, 0, w, h),
         bgra,
     }

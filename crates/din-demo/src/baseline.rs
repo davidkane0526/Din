@@ -232,6 +232,7 @@ fn history() -> Result<Canvas, Error> {
 
 fn translate() -> Canvas {
     let frame = CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(0, 0, 480, 280),
         bgra: [250, 248, 246, 255].repeat(480 * 280),
     };
@@ -285,6 +286,7 @@ mod tests {
 
     fn frame_of(canvas: &Canvas) -> CapturedFrame {
         CapturedFrame {
+            transparent: false,
             bounds: PhysicalRect::new(0, 0, canvas.width as u32, canvas.height as u32),
             bgra: canvas.bgra.clone(),
         }

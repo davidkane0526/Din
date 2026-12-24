@@ -7,6 +7,9 @@ use crate::geometry::{PhysicalPoint, PhysicalRect};
 pub struct CapturedFrame {
     pub bounds: PhysicalRect,
     pub bgra: Vec<u8>,
+    /// 为真时第四个通道才是透明度（直通 Alpha）。屏幕截图的第四个通道没有意义，一律当不透明。
+    /// 全透明的像素存成白色，不认透明度的地方显示出来就是白底。
+    pub transparent: bool,
 }
 
 impl CapturedFrame {
@@ -21,7 +24,11 @@ impl CapturedFrame {
                 buffer_len: bgra.len(),
             });
         }
-        Ok(Self { bounds, bgra })
+        Ok(Self {
+            bounds,
+            bgra,
+            transparent: false,
+        })
     }
 
     pub const fn width(&self) -> u32 {
@@ -77,13 +84,14 @@ impl CapturedFrame {
         Some(Self {
             bounds: clipped,
             bgra: out,
+            transparent: self.transparent,
         })
     }
 
     pub fn encode_png(&self) -> Result<Vec<u8>, CoreError> {
         let mut rgba = Vec::with_capacity(self.bgra.len());
-        for &[b, g, r, _] in self.bgra.as_chunks::<4>().0 {
-            rgba.extend_from_slice(&[r, g, b, 255]);
+        for &[b, g, r, a] in self.bgra.as_chunks::<4>().0 {
+            rgba.extend_from_slice(&[r, g, b, if self.transparent { a } else { 255 }]);
         }
 
         let mut out = Vec::new();
@@ -132,6 +140,9 @@ impl CapturedFrame {
             _ => return None,
         }
 
-        Self::new(PhysicalRect::new(origin.x, origin.y, w, h), bgra).ok()
+        let transparent = bgra.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
+        let mut frame = Self::new(PhysicalRect::new(origin.x, origin.y, w, h), bgra).ok()?;
+        frame.transparent = transparent;
+        Some(frame)
     }
 }

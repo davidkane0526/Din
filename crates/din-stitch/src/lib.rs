@@ -248,6 +248,7 @@ impl ScrollStitcher {
         canonical.extend_from_slice(&self.footer);
         match self.direction {
             StitchDirection::Vertical => CapturedFrame {
+                transparent: false,
                 bounds: PhysicalRect::new(0, 0, self.canonical_width, canonical_len),
                 bgra: canonical,
             },
@@ -258,6 +259,7 @@ impl ScrollStitcher {
                     canonical_len as usize,
                 );
                 CapturedFrame {
+                    transparent: false,
                     bounds: PhysicalRect::new(0, 0, canonical_len, self.canonical_width),
                     bgra,
                 }

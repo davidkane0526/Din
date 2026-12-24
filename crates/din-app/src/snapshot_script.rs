@@ -246,6 +246,7 @@ fn fake_frame(w: u32, h: u32) -> CapturedFrame {
         }
     }
     CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(200, 150, w, h),
         bgra,
     }

@@ -47,6 +47,7 @@ pub fn run_encode_loop<H: RecordHost>(
                 let duration_ms = job.pts_ms.saturating_sub(last_pts).max(10);
                 last_pts = job.pts_ms;
                 let mut frame = CapturedFrame {
+                    transparent: false,
                     bounds: rect,
                     bgra: job.bgra,
                 };

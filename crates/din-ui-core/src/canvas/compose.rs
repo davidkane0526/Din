@@ -139,6 +139,12 @@ pub fn hash_annotation(item: &Annotation, h: &mut DefaultHasher) {
     }
 }
 
+/// 直通 Alpha 的颜色叠在灰度为 `bg` 的底色上。
+fn over(color: u8, alpha: u8, bg: u8) -> u8 {
+    let a = alpha as u32;
+    ((color as u32 * a + bg as u32 * (255 - a) + 127) / 255) as u8
+}
+
 impl AnnotationCanvas {
     /// 当前画布是否存在任意需要渲染的已提交/草稿/编辑中标注。
     pub fn has_renderables(&self) -> bool {
@@ -400,6 +406,44 @@ impl AnnotationCanvas {
         let origin = PhysicalPoint::new(frame.bounds.x, frame.bounds.y);
         let w = frame.width() as usize;
         let h = frame.height() as usize;
-        self.render_onto(&mut frame.bgra, w, h, origin, None, None);
+        if !frame.transparent {
+            self.render_onto(&mut frame.bgra, w, h, origin, None, None);
+            return;
+        }
+        // 绘图接口不认直通 Alpha。在黑底和白底上各画一遍，从两者之差解出颜色和透明度，
+        // 画到透明处的标注也能完整保留。
+        let on = |bg: u8| -> Vec<u8> {
+            let mut out = frame.bgra.clone();
+            for p in out.as_chunks_mut::<4>().0 {
+                let a = p[3];
+                for c in &mut p[..3] {
+                    *c = over(*c, a, bg);
+                }
+            }
+            self.render_onto(&mut out, w, h, origin, None, None);
+            out
+        };
+        let (black, white) = (on(0), on(255));
+        let drawn = black
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(white.as_chunks::<4>().0);
+        for (p, (b, w)) in frame.bgra.as_chunks_mut::<4>().0.iter_mut().zip(drawn) {
+            // 没画到的像素原样保留，不因来回换算损失精度。
+            let a = p[3];
+            if (0..3).all(|c| b[c] == over(p[c], a, 0) && w[c] == over(p[c], a, 255)) {
+                continue;
+            }
+            let gap = (0..3).map(|c| w[c].saturating_sub(b[c])).max().unwrap_or(0);
+            let a = 255 - gap;
+            for c in 0..3 {
+                p[c] = match a {
+                    0 => 255,
+                    _ => (b[c] as u32 * 255 / a as u32).min(255) as u8,
+                };
+            }
+            p[3] = a;
+        }
     }
 }

@@ -399,6 +399,7 @@ mod tests {
     #[test]
     fn prepare_pixels_makes_opaque_and_scales() {
         let frame = CapturedFrame {
+            transparent: false,
             bounds: PhysicalRect::new(0, 0, 2, 1),
             bgra: vec![10, 20, 30, 0, 50, 60, 70, 0],
         };

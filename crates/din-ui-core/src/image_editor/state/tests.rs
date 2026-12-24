@@ -15,6 +15,7 @@ fn make_test_frame(w: u32, h: u32) -> CapturedFrame {
         }
     }
     CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(100, 50, w, h),
         bgra,
     }

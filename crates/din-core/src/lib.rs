@@ -111,4 +111,29 @@ mod tests {
         let png_bytes = cropped.encode_png().unwrap();
         assert_eq!(&png_bytes[0..8], b"\x89PNG\r\n\x1a\n");
     }
+
+    #[test]
+    fn png_keeps_alpha_only_when_the_frame_says_so() {
+        let bounds = PhysicalRect::new(0, 0, 2, 1);
+        let bgra = vec![10, 20, 30, 128, 255, 255, 255, 0];
+        let mut frame = CapturedFrame::new(bounds, bgra.clone()).unwrap();
+        let read = |f: &CapturedFrame| {
+            CapturedFrame::decode_png(PhysicalPoint::new(0, 0), &f.encode_png().unwrap()).unwrap()
+        };
+        // 屏幕截图的第四个字节常常是 0，不能当成透明。
+        let back = read(&frame);
+        assert!(!back.transparent);
+        assert_eq!(back.bgra, [10, 20, 30, 255, 255, 255, 255, 255]);
+
+        frame.transparent = true;
+        let back = read(&frame);
+        assert!(back.transparent);
+        assert_eq!(back.bgra, bgra);
+        assert!(
+            frame
+                .crop_global(PhysicalRect::new(0, 0, 1, 1))
+                .unwrap()
+                .transparent
+        );
+    }
 }

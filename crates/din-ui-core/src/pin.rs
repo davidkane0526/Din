@@ -282,7 +282,11 @@ pub fn rotate_frame_cw(frame: &CapturedFrame) -> Option<CapturedFrame> {
         }
     }
     let bounds = PhysicalRect::new(frame.bounds.x, frame.bounds.y, h as u32, w as u32);
-    CapturedFrame::new(bounds, rotated).ok()
+    Some(CapturedFrame {
+        bounds,
+        bgra: rotated,
+        transparent: frame.transparent,
+    })
 }
 
 pub fn rotate_frame_ccw(frame: &CapturedFrame) -> Option<CapturedFrame> {
@@ -299,7 +303,11 @@ pub fn rotate_frame_ccw(frame: &CapturedFrame) -> Option<CapturedFrame> {
         }
     }
     let bounds = PhysicalRect::new(frame.bounds.x, frame.bounds.y, h as u32, w as u32);
-    CapturedFrame::new(bounds, rotated).ok()
+    Some(CapturedFrame {
+        bounds,
+        bgra: rotated,
+        transparent: frame.transparent,
+    })
 }
 
 pub fn flip_frame_horizontal(frame: &mut CapturedFrame) {
@@ -332,6 +340,7 @@ pub fn compose_pin_card_premul(
     topmost: bool,
     hovered: bool,
 ) -> (i32, i32, Vec<u8>) {
+    let transparent = frame.transparent;
     let elevated_card = prefs.elevated_card;
     let m = PinChromeMetrics::for_style(elevated_card, prefs.glow_thickness);
     let win_w = m.total_w(img_w);
@@ -391,7 +400,8 @@ pub fn compose_pin_card_premul(
     let dark_ambient_peak = if glow_visible { 0.14f32 } else { 0.0f32 };
 
     // 第一阶段：绘制外圈柔和外发光投影与紧贴截图的 1px 精致边框（跳过内部截图区，零多余开销）。
-    for py in 0..win_h {
+    // 抠出来的图不规则，方框和光晕套在外面很怪，不画；窗口大小不变，切换显示时不会跳。
+    for py in 0..if transparent { 0 } else { win_h } {
         let fy = py as f32 + 0.5;
         let dy_card = (fy - card_cy).abs() - card_hy;
         let dy_amb = (fy - (card_cy + 1.5)).abs() - card_hy;
@@ -459,6 +469,9 @@ pub fn compose_pin_card_premul(
     // 第二阶段：将截图原像素完整绘制进内框（1:1 原尺寸走高速直拷，缩放走双线性插值），零裁切零留白。
     let src_w = frame.width() as usize;
     let src_h = frame.height() as usize;
+    let premul = transparent.then(|| premultiply(&frame.bgra));
+    let src = premul.as_deref().unwrap_or(&frame.bgra);
+    let solid = !transparent as u8 * 255;
     let is_identity = src_w as i32 == img_w && src_h as i32 == img_h;
     let scale_x = src_w as f32 / img_w.max(1) as f32;
     let scale_y = src_h as f32 / img_h.max(1) as f32;
@@ -467,7 +480,7 @@ pub fn compose_pin_card_premul(
         let py = img_y + iy;
         let row_dst = py as usize * w_usize;
         if is_identity {
-            let src_row = &frame.bgra[iy as usize * src_w * 4..(iy as usize + 1) * src_w * 4];
+            let src_row = &src[iy as usize * src_w * 4..(iy as usize + 1) * src_w * 4];
             let dst_start = (row_dst + img_x as usize) * 4;
             let dst_row = &mut buf[dst_start..dst_start + src_w * 4];
             for (s, d) in src_row
@@ -476,22 +489,34 @@ pub fn compose_pin_card_premul(
                 .iter()
                 .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
             {
-                *d = [s[0], s[1], s[2], 255];
+                *d = [s[0], s[1], s[2], s[3] | solid];
             }
         } else {
             for ix in 0..img_w {
-                let (sb, sg, sr) =
-                    sample_bilinear_bgra(&frame.bgra, src_w, src_h, ix, iy, scale_x, scale_y);
+                let [sb, sg, sr, sa] =
+                    sample_bilinear_bgra(src, src_w, src_h, ix, iy, scale_x, scale_y);
                 let idx = (row_dst + (img_x + ix) as usize) * 4;
                 buf[idx] = sb;
                 buf[idx + 1] = sg;
                 buf[idx + 2] = sr;
-                buf[idx + 3] = 255;
+                buf[idx + 3] = sa | solid;
             }
         }
     }
 
     (win_w, win_h, buf)
+}
+
+/// 直通 Alpha 转成预乘，系统合成分层窗口和插值都要预乘的像素。
+pub fn premultiply(bgra: &[u8]) -> Vec<u8> {
+    let mut out = bgra.to_vec();
+    for p in out.as_chunks_mut::<4>().0 {
+        let a = p[3] as u32;
+        for c in &mut p[..3] {
+            *c = ((*c as u32 * a + 127) / 255) as u8;
+        }
+    }
+    out
 }
 
 #[inline]
@@ -512,7 +537,7 @@ pub fn sample_bilinear_bgra(
     dy: i32,
     scale_x: f32,
     scale_y: f32,
-) -> (u8, u8, u8) {
+) -> [u8; 4] {
     let fx = ((dx as f32 + 0.5) * scale_x - 0.5).clamp(0.0, (src_w - 1) as f32);
     let fy = ((dy as f32 + 0.5) * scale_y - 0.5).clamp(0.0, (src_h - 1) as f32);
     let x0 = fx.floor() as usize;
@@ -531,23 +556,13 @@ pub fn sample_bilinear_bgra(
     let i01 = (y1 * src_w + x0) * 4;
     let i11 = (y1 * src_w + x1) * 4;
 
-    let b = src[i00] as f32 * w00
-        + src[i10] as f32 * w10
-        + src[i01] as f32 * w01
-        + src[i11] as f32 * w11;
-    let g = src[i00 + 1] as f32 * w00
-        + src[i10 + 1] as f32 * w10
-        + src[i01 + 1] as f32 * w01
-        + src[i11 + 1] as f32 * w11;
-    let r = src[i00 + 2] as f32 * w00
-        + src[i10 + 2] as f32 * w10
-        + src[i01 + 2] as f32 * w01
-        + src[i11 + 2] as f32 * w11;
-    (
-        b.round().clamp(0.0, 255.0) as u8,
-        g.round().clamp(0.0, 255.0) as u8,
-        r.round().clamp(0.0, 255.0) as u8,
-    )
+    std::array::from_fn(|c| {
+        let v = src[i00 + c] as f32 * w00
+            + src[i10 + c] as f32 * w10
+            + src[i01 + c] as f32 * w01
+            + src[i11 + c] as f32 * w11;
+        v.round().clamp(0.0, 255.0) as u8
+    })
 }
 
 pub fn parse_hex_color(s: &str) -> Option<Rgba> {
@@ -607,6 +622,34 @@ mod tests {
         assert_eq!(blue_grid(&f), vec![2, 1, 4, 3, 6, 5]);
         flip_frame_vertical(&mut f);
         assert_eq!(blue_grid(&f), vec![6, 5, 4, 3, 2, 1]);
+    }
+
+    #[test]
+    fn cutout_pin_floats_without_frame_or_glow() {
+        let mut frame = sample_2x3_frame();
+        frame.transparent = true;
+        frame.bgra[..8].copy_from_slice(&[200, 100, 50, 128, 255, 255, 255, 0]);
+        assert!(rotate_frame_cw(&frame).unwrap().transparent);
+        for (w, h) in [(2, 3), (24, 36)] {
+            let (win_w, _, buf) =
+                compose_pin_card_premul(&frame, w, h, PinPrefs::default(), true, true);
+            let m = PinChromeMetrics::for_style(true, 100);
+            let at = |x: i32, y: i32| {
+                let i = ((m.img_offset_y() + y) * win_w + m.img_offset_x() + x) as usize * 4;
+                [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+            };
+            assert_eq!(buf[..4], [0; 4]);
+            assert_eq!(at(-1, 0), [0; 4]);
+            assert_eq!(at(0, 0), [100, 50, 25, 128]);
+            assert_eq!(at(w - 1, 0), [0; 4]);
+            assert_eq!(at(0, h - 1)[3], 255);
+            // 分层窗口要求预乘：颜色不能比透明度大。
+            assert!(buf
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[..3].iter().all(|c| *c <= p[3])));
+        }
     }
 
     #[test]

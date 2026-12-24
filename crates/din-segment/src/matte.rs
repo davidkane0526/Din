@@ -14,7 +14,7 @@ pub struct Cutout {
     pub width: usize,
     pub height: usize,
     pub alpha: Vec<u8>,
-    /// 去掉了边缘底色的 BGRA 图（直通 Alpha），没要就是空的。选区外全是 0，不带出原画面。
+    /// 去掉了边缘底色的 BGRA 图（直通 Alpha），没要就是空的。选区外一律写成白色，不带出原画面。
     pub bgra: Vec<u8>,
     /// 画面有噪声，边缘是平滑过的。
     pub(crate) soft: bool,
@@ -143,7 +143,8 @@ pub(crate) fn matte(f: &mut Field, m: &Mask, image: bool) -> Cutout {
     }
     for (p, &a) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(&alpha) {
         if a == 0 {
-            p.fill(0);
+            // 白色：不认透明度的程序打开时看到的是白底，不是黑块，也不会露出原画面。
+            p.fill(255);
         }
         p[3] = a;
     }

@@ -22,6 +22,7 @@ fn crop_window(page: &[u8], w: u32, y_offset: u32, win_h: u32) -> CapturedFrame 
     let start = y_offset as usize * row_bytes;
     let end = (y_offset + win_h) as usize * row_bytes;
     CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(0, 0, w, win_h),
         bgra: page[start..end].to_vec(),
     }
@@ -188,6 +189,7 @@ fn does_not_expand_when_static_with_local_blink() {
     let w = 120u32;
     let win_h = 100u32;
     let mut f0 = CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(0, 0, w, win_h),
         bgra: vec![30u8; (w * win_h * 4) as usize],
     };
@@ -228,6 +230,7 @@ fn crop_horizontal_window(
             .copy_from_slice(&page[src_start..src_start + win_w as usize * 4]);
     }
     CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(0, 0, win_w, page_h),
         bgra,
     }

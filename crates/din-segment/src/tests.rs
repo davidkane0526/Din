@@ -243,7 +243,7 @@ fn soft_edge_becomes_transparency_without_fringe() {
         assert_eq!(p[3], a);
         if a == 0 {
             // 选区外不能带出原画面。
-            assert_eq!(p, [0; 4]);
+            assert_eq!(p, [255, 255, 255, 0]);
         } else {
             partial += (a < 255) as usize;
             let far = p
