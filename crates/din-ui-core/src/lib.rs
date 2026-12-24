@@ -44,6 +44,7 @@ pub mod theme;
 pub mod toast;
 pub mod translate;
 pub mod update;
+pub mod update_script;
 pub mod widgets;
 pub mod window;
 

@@ -142,6 +142,8 @@ fn main() {
     if !ui_snapshot::enabled()
         && should_request_admin_on_startup(startup_config.run_as_admin, is_elevated(), handoff)
     {
+        // 接下来由提权后的新进程接管，本进程会退出；先报到，免得更新脚本以为新版打不开。
+        updater::report_started();
         match relaunch_as_admin() {
             Ok(true) => {
                 info!("relaunched as administrator, exiting unelevated instance");
@@ -164,7 +166,6 @@ fn main() {
         });
     }
 
-    updater::cleanup_stale_update_files();
     // 后台找一次本机微信 OCR，首次识别和设置页状态都不用再等扫描。
     din_ocr::prewarm_local_ocr_detection();
     if let Err(err) = run_app() {

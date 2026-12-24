@@ -415,7 +415,7 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry {
         tab: SettingsTab::ConfigMigration,
         title: Tr("导出当前配置", "Export current config"),
-        desc: Tr("备份导出", "Backup, export"),
+        desc: Tr("备份导出 AI Key", "Backup, export, AI key"),
     },
     SearchEntry {
         tab: SettingsTab::ConfigMigration,

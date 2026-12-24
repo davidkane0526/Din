@@ -151,6 +151,19 @@ pub unsafe extern "system" fn controller_wnd_proc(
         WM_TIMER if wparam.0 == TIMER_MATERIAL_PREWARM => {
             let _ = KillTimer(hwnd, TIMER_MATERIAL_PREWARM);
             material_host::prewarm();
+            // 托盘、消息循环和材质都已就绪，算是正常启动了。
+            updater::report_started();
+            if updater::update_failed() {
+                toast::show_toast(
+                    tr!("更新没有成功", "The update didn't work").into(),
+                    tr!(
+                        "新版没能正常打开，已换回原来的版本",
+                        "The new version couldn't start, so Din went back to the previous one"
+                    )
+                    .into(),
+                    None,
+                );
+            }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_IDLE_MAINTENANCE => {

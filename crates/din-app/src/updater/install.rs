@@ -1,11 +1,11 @@
 //! 校验、替换与清理程序文件。
 
 use super::http::{download_to_file, https_get_url};
-use super::AFTER_UPDATE_ARG;
 use crate::sha256::parse_sha256_text;
 use din_core::{tr, trf};
 use din_ui_core::settings::DownloadProgress;
 use din_ui_core::update::{asset_url, is_safe_tag, ASSET_NAME, CHECKSUM_ASSET_NAME};
+use din_ui_core::update_script::{pending_path, UpdatePlan, UPDATE_FAILED_ARG};
 use std::fs::{self};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -48,20 +48,20 @@ pub fn download_and_install_inner(
     })?;
     let staged = sibling_path(&exe, "new")?;
 
-    if let Err(err) = download_verified(tag, &staged, progress) {
+    let installed = download_verified(tag, &staged, progress)
+        .and_then(|sha256| install_staged(&exe, &staged, tag, &sha256));
+    if installed.is_err() {
         let _ = fs::remove_file(&staged);
-        return Err(err);
     }
-
-    install_staged(&exe, &staged)
+    installed
 }
 
-/// 从 GitHub Releases 下载安装包到 `dest`，并以发布方提供的 `.sha256` 校验完整性。
+/// 从 GitHub Releases 下载安装包到 `dest`，以发布方提供的 `.sha256` 校验完整性，返回校验值。
 pub fn download_verified(
     tag: &str,
     dest: &Path,
     progress: &mut dyn FnMut(DownloadProgress),
-) -> Result<(), String> {
+) -> Result<String, String> {
     // 1. 先取校验文件（体积极小），缺失则拒绝更新，杜绝未校验的二进制落盘替换
     let sum_url = asset_url(tag, CHECKSUM_ASSET_NAME);
     let expected = {
@@ -99,7 +99,7 @@ pub fn download_verified(
         )
         .into());
     }
-    Ok(())
+    Ok(expected)
 }
 
 pub fn sibling_path(exe: &Path, tag: &str) -> Result<PathBuf, String> {
@@ -114,42 +114,23 @@ pub fn sibling_path(exe: &Path, tag: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{stem}.{tag}.exe")))
 }
 
-/// 通过同目录短脚本等待旧进程退出，再替换可执行文件并启动新版本。
-pub fn install_staged(exe: &Path, staged: &Path) -> Result<(), String> {
+/// 通过同目录短脚本等待旧进程退出，再替换可执行文件并启动新版本；新版打不开时由脚本换回旧版。
+pub fn install_staged(exe: &Path, staged: &Path, tag: &str, sha256: &str) -> Result<(), String> {
     let mut old = sibling_path(exe, "old")?;
     if old.exists() && fs::remove_file(&old).is_err() {
         old = sibling_path(exe, &format!("old-{}", std::process::id()))?;
     }
 
     let script = exe.with_extension("update.ps1");
-    let script_text = format!(
-        r#"$ErrorActionPreference = 'Stop'
-$exe = '{}'
-$staged = '{}'
-$old = '{}'
-$parentProcess = Get-Process -Id {} -ErrorAction SilentlyContinue
-if ($parentProcess -and -not $parentProcess.WaitForExit(30000)) {{ throw 'Din did not exit in time' }}
-$backedUp = $false
-try {{
-  if (Test-Path -LiteralPath $exe) {{ Move-Item -LiteralPath $exe -Destination $old -Force; $backedUp = $true }}
-  Move-Item -LiteralPath $staged -Destination $exe -Force
-  Start-Process -FilePath $exe -ArgumentList '{}' -WorkingDirectory (Split-Path -Parent $exe) -WindowStyle Hidden
-  Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-}} catch {{
-  if ($backedUp) {{
-    Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
-    Move-Item -LiteralPath $old -Destination $exe -Force
-    Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WindowStyle Hidden
-  }}
-  throw
-}} finally {{ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }}
-"#,
-        exe.to_string_lossy().replace('\'', "''"),
-        staged.to_string_lossy().replace('\'', "''"),
-        old.to_string_lossy().replace('\'', "''"),
-        std::process::id(),
-        AFTER_UPDATE_ARG
-    );
+    let script_text = UpdatePlan {
+        exe,
+        staged,
+        old: &old,
+        sha256,
+        tag,
+        parent_pid: std::process::id(),
+    }
+    .script();
     fs::write(&script, format!("\u{feff}{script_text}")).map_err(|e| {
         trf!(
             "无法创建更新脚本 ({e})",
@@ -171,17 +152,24 @@ try {{
     Ok(())
 }
 
-/// 启动时清理上次热更新残留的 `.old.exe`（文件可能仍被占用，后台短暂重试）。
-pub fn cleanup_stale_update_files() {
+/// 这次启动是不是因为更新没成功、换回了旧版。
+pub fn update_failed() -> bool {
+    std::env::args().any(|arg| arg == UPDATE_FAILED_ARG)
+}
+
+/// 确认已经正常启动：告诉更新脚本不用换回旧版，并清理上次更新残留的 `.old.exe`
+/// （文件可能仍被占用，后台短暂重试）。在此之前不能清理，旧版是唯一的退路。
+pub fn report_started() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
+    let _ = fs::remove_file(pending_path(&exe));
     let Some(dir) = exe.parent().map(Path::to_path_buf) else {
         return;
     };
     let stem = exe
         .file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_else(|| "din".into());
 
     std::thread::spawn(move || {
@@ -192,7 +180,7 @@ pub fn cleanup_stale_update_files() {
             };
             let mut pending = false;
             for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_lowercase();
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                 let stale = name == format!("{old_prefix}.exe")
                     || (name
                         .strip_prefix(&format!("{old_prefix}-"))
