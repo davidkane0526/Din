@@ -121,14 +121,14 @@ impl CaptureSession {
                 }
             }
             DragMode::MovingShape { origin, grab } => {
-                let clamp_bounds = self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                let clamp_bounds = self.draw_area();
                 let moved = origin
                     .translated(pt.x - grab.x, pt.y - grab.y)
                     .clamp_within(&clamp_bounds);
                 self.canvas.update_active_shape_rect(moved);
             }
             DragMode::ResizingShape { handle, origin } => {
-                let clamp_bounds = self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                let clamp_bounds = self.draw_area();
                 if let Some(resized) = resize_rect(origin, handle, pt).intersect(&clamp_bounds) {
                     if resized.width >= 8 && resized.height >= 8 {
                         self.canvas.update_active_shape_rect(resized);
@@ -136,14 +136,14 @@ impl CaptureSession {
                 }
             }
             DragMode::MovingMosaicRect { origin, grab } => {
-                let clamp_bounds = self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                let clamp_bounds = self.draw_area();
                 let moved = origin
                     .translated(pt.x - grab.x, pt.y - grab.y)
                     .clamp_within(&clamp_bounds);
                 self.canvas.update_active_mosaic_rect(moved);
             }
             DragMode::ResizingMosaicRect { handle, origin } => {
-                let clamp_bounds = self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                let clamp_bounds = self.draw_area();
                 if let Some(resized) = resize_rect(origin, handle, pt).intersect(&clamp_bounds) {
                     if resized.width >= 8 && resized.height >= 8 {
                         self.canvas.update_active_mosaic_rect(resized);
@@ -156,7 +156,7 @@ impl CaptureSession {
                 origin_control,
                 grab,
             } => {
-                let clamp_bounds = self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                let clamp_bounds = self.draw_area();
                 let min_x = origin_start.x.min(origin_end.x);
                 let max_x = origin_start.x.max(origin_end.x);
                 let min_y = origin_start.y.min(origin_end.y);
@@ -177,7 +177,7 @@ impl CaptureSession {
                 origin_end,
                 origin_control,
             } => {
-                let clamp_bounds = self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                let clamp_bounds = self.draw_area();
                 let mut target = PhysicalPoint::new(
                     pt.x.clamp(clamp_bounds.x, clamp_bounds.right() - 1),
                     pt.y.clamp(clamp_bounds.y, clamp_bounds.bottom() - 1),
@@ -212,7 +212,7 @@ impl CaptureSession {
             }
             DragMode::BendingArrow => {
                 if let Some((start, end, _)) = self.canvas.active_arrow() {
-                    let clamp_bounds = self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                    let clamp_bounds = self.draw_area();
                     let target = PhysicalPoint::new(
                         pt.x.clamp(clamp_bounds.x, clamp_bounds.right() - 1),
                         pt.y.clamp(clamp_bounds.y, clamp_bounds.bottom() - 1),
@@ -222,7 +222,7 @@ impl CaptureSession {
                 }
             }
             DragMode::MovingPolylineVertex { index, closed } => {
-                let clamp = self.selection.unwrap_or(bounds);
+                let clamp = self.draw_area();
                 let mut target = PhysicalPoint::new(
                     pt.x.clamp(clamp.x, clamp.right() - 1),
                     pt.y.clamp(clamp.y, clamp.bottom() - 1),
@@ -249,8 +249,7 @@ impl CaptureSession {
             DragMode::BendingPolylineSegment { seg_index } => {
                 if let Some(pts) = self.canvas.active_polyline() {
                     if let (Some(&a), Some(&b)) = (pts.get(seg_index), pts.get(seg_index + 1)) {
-                        let clamp_bounds =
-                            self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                        let clamp_bounds = self.draw_area();
                         let target = PhysicalPoint::new(
                             pt.x.clamp(clamp_bounds.x, clamp_bounds.right() - 1),
                             pt.y.clamp(clamp_bounds.y, clamp_bounds.bottom() - 1),
@@ -262,7 +261,7 @@ impl CaptureSession {
                 }
             }
             DragMode::MovingPolyline { grab } => {
-                let clamp_bounds = self.pin_image_bounds.or(self.selection).unwrap_or(bounds);
+                let clamp_bounds = self.draw_area();
                 self.canvas.translate_active_polyline(
                     &self.polyline_drag_origin,
                     &self.polyline_drag_controls,
@@ -318,6 +317,11 @@ impl CaptureSession {
     }
 
     pub fn on_left_up(&mut self, pt: PhysicalPoint) {
+        self.release(pt);
+        self.sync_keep();
+    }
+
+    fn release(&mut self, pt: PhysicalPoint) {
         let drag = self.drag;
         self.on_mouse_move(pt);
         self.drag = DragMode::Idle;

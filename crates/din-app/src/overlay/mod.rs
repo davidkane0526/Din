@@ -151,7 +151,7 @@ impl SharedState {
 }
 
 impl SharedState {
-    /// 看画面找物体、去背景、描边有新的计算时放到后台，结果经 `WM_SMART_READY` 回传。
+    /// 滚轮或描边工具要在画面里找物体时放到后台，结果经 `WM_SMART_READY` 回传。
     fn run_smart_job(&mut self) {
         let (Some(job), Some(&hwnd)) = (self.session.take_smart_job(), self.windows.first()) else {
             return;
@@ -174,24 +174,15 @@ impl SharedState {
         });
     }
 
-    /// 算完了：合入结果，直拷模式下直接完成。
+    /// 算完了：合入结果。连着要两次会有两个结果，先后不一定，过时的由会话丢弃。
     fn on_smart_ready(&mut self) {
-        // 连着点两下会有两个结果，先后不一定，过时的由会话丢弃。
         let results = self
             .pending_smart
             .lock()
             .map(|mut g| std::mem::take(&mut *g));
         for result in results.unwrap_or_default() {
-            if self.session.finish_smart_job(result) {
-                if let Some(outcome) = self.session.finish_quick_copy_if_ready() {
-                    self.finish(outcome);
-                    return;
-                }
-                self.schedule_qr_scan();
-            }
+            self.session.finish_smart_job(result);
         }
-        // 接着算下一件：鼠标已经到了别处，或者还要找外面几层。
-        self.run_smart_job();
         self.invalidate_all();
     }
 

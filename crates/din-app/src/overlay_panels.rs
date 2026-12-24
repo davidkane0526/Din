@@ -298,7 +298,20 @@ impl OverlayPanels {
                 None => slot.hide(),
             }
         }
+        self.restack();
         self.prepare_next(session, toolbar_was_shown);
+    }
+
+    /// 把各面板的玻璃贴回面板后面。
+    ///
+    /// 在已激活的遮罩上按下鼠标，系统会把遮罩提到最前。面板从属于遮罩，仍在它上面；玻璃是
+    /// 独立窗口，会被压到遮罩后面，内容没变的面板（如快捷键提示卡）就一直没有材质。
+    pub(crate) fn restack(&self) {
+        for slot in self.slots.iter().filter(|s| s.visible) {
+            if let Some(mat) = &slot.material {
+                mat.restack();
+            }
+        }
     }
 
     /// 备好一个还没建的面板。截图一开始先备工具栏；其余的在工具栏出现之后的刷新里

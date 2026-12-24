@@ -9,7 +9,7 @@ use crate::widgets::fit_width;
 use din_core::{tr, PhysicalPoint, PhysicalRect};
 
 impl CaptureSession {
-    /// 箭头/折线/描边 或 文本/水印 组合按钮的 PixPin 风格悬浮下拉切换菜单（默认在工具栏上方弹出，空间不足时下翻）。
+    /// 箭头/折线 或 文本/水印 组合按钮的 PixPin 风格悬浮下拉切换菜单（默认在工具栏上方弹出，空间不足时下翻）。
     pub fn toolbar_menu_layout(&self) -> Option<ToolbarMenuLayout> {
         if !matches!(
             self.toolbar_menu,
@@ -29,7 +29,6 @@ impl CaptureSession {
             ToolbarMenu::ArrowGroup => &[
                 (ToolKind::Arrow, tr!("箭头", "Arrow"), "Shift+3"),
                 (ToolKind::Polyline, tr!("折线", "Polyline"), "Shift+2"),
-                (ToolKind::Trace, tr!("描边", "Outline"), "Shift+4"),
             ],
             _ => &[
                 (ToolKind::Text, tr!("文本", "Text"), "Shift+8"),
@@ -52,7 +51,7 @@ impl CaptureSession {
 
         let anchor_btn = match self.toolbar_menu {
             ToolbarMenu::ArrowGroup => bar.buttons[2].rect,
-            ToolbarMenu::TextGroup => bar.buttons[3].rect,
+            ToolbarMenu::TextGroup => bar.buttons[4].rect,
             ToolbarMenu::None | ToolbarMenu::ShapeGroup | ToolbarMenu::Qr => return None,
         };
         let anchor_x = anchor_btn.x - (6.0 * scale).round() as i32;
@@ -228,9 +227,9 @@ impl CaptureSession {
             || self.qr_menu_layout().is_some_and(|m| m.rect.contains(pt))
     }
 
-    /// 切换箭头/折线/描边工具组中的子工具并立即激活（供下拉菜单及 Shift+2 / 3 / 4 快捷键调用）。
+    /// 切换箭头/折线工具组中的子工具并立即激活（供下拉菜单及 Shift+2 / Shift+3 快捷键调用）。
     pub fn select_arrow_group_tool(&mut self, tool: ToolKind) {
-        if tool != ToolKind::Arrow && !tool.makes_polyline() {
+        if !matches!(tool, ToolKind::Arrow | ToolKind::Polyline) {
             return;
         }
         self.arrow_group_tool = tool;

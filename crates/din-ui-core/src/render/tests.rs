@@ -154,7 +154,7 @@ fn incremental_render_matches_full_render_pixel_for_pixel() {
         &mut state,
     );
     let toolbar = session.toolbar_layout().expect("toolbar should exist");
-    for btn in [toolbar.buttons[0], toolbar.buttons[11], toolbar.buttons[14]] {
+    for btn in [toolbar.buttons[0], toolbar.buttons[12], toolbar.buttons[15]] {
         session.on_mouse_move(PhysicalPoint::new(
             btn.rect.x + btn.rect.width as i32 / 2,
             btn.rect.y + btn.rect.height as i32 / 2,

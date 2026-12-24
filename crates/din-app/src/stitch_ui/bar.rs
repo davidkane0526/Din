@@ -1,7 +1,9 @@
 //! 控制条的消息。
 
 use super::auto_scroll::AutoScrollTarget;
-use super::popup::{render_direction_popup, set_popup_open, update_direction_popup_placement};
+use super::popup::{
+    on_direction_wheel, render_direction_popup, set_popup_open, update_direction_popup_placement,
+};
 use super::preview::sync_preview_window;
 use super::{
     close_active_stitch, export_snapshot, StitchSessionState, ACTIVE_STITCH, ANIM_TICK_MS,
@@ -27,7 +29,7 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, KillTimer, SetTimer, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
 };
 
 pub fn present_stitch_bar(state: &mut StitchSessionState, pos: Option<(i32, i32)>) {
@@ -148,6 +150,10 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 }
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_MOUSEWHEEL => {
+            on_direction_wheel(wparam);
+            LRESULT(0)
         }
         WM_LBUTTONDOWN => on_bar_left_down(hwnd, lparam),
         WM_TIMER => on_bar_timer(wparam),

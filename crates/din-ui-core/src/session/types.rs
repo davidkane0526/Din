@@ -1,5 +1,6 @@
 //! 会话里的命中目标、拖动状态与工具栏条目。
 
+use super::Keep;
 use crate::canvas::{ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, ToolKind};
 use din_core::{tr, PhysicalPoint, PhysicalRect};
 
@@ -196,10 +197,11 @@ pub enum ToolbarAction {
 }
 
 impl ToolbarAction {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Tool(ToolKind::Shape),
         Self::Tool(ToolKind::Pen),
         Self::Tool(ToolKind::Arrow),
+        Self::Tool(ToolKind::Trace),
         Self::Tool(ToolKind::Text),
         Self::Tool(ToolKind::Step),
         Self::Tool(ToolKind::Mosaic),
@@ -226,10 +228,7 @@ impl ToolbarAction {
             Self::Tool(ToolKind::Step) => (tr!("序列号", "Step number"), &[]),
             Self::Tool(ToolKind::Mosaic) => (tr!("马赛克", "Mosaic"), &[]),
             Self::Tool(ToolKind::Eraser) => (tr!("橡皮擦", "Eraser"), &[]),
-            Self::ToggleArrowMenu => (
-                tr!("切换箭头 / 折线 / 描边", "Arrow / polyline / outline"),
-                &[],
-            ),
+            Self::ToggleArrowMenu => (tr!("切换箭头 / 折线", "Arrow / polyline"), &[]),
             Self::ToggleTextMenu => (tr!("切换文本 / 水印", "Text / watermark"), &[]),
             Self::SelectShapeKind(_)
             | Self::SelectArrowGroupTool(_)
@@ -256,7 +255,7 @@ pub struct ToolbarButton {
 
 pub struct ToolbarLayout {
     pub bar_rect: PhysicalRect,
-    pub buttons: [ToolbarButton; 15],
+    pub buttons: [ToolbarButton; 16],
     pub qr_button: Option<PhysicalRect>,
     pub arrow_chevron_rect: PhysicalRect,
     pub text_chevron_rect: PhysicalRect,
@@ -313,6 +312,8 @@ pub enum StyleWidget {
     MosaicEffectPill,
     InlineMosaicSlider,
     ClearAllBtn,
+    /// 描边之后留整张、只留物体还是只留边线。
+    Keep(Keep),
     ActiveSwatch,
     ColorSwatch(usize),
 }

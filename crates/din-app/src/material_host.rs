@@ -12,8 +12,8 @@ use std::mem::size_of;
 use std::sync::Once;
 
 use din_platform::{
-    find_backdrop_host_hwnd, material_ready, GlassFlags, GlassParams, MaterialBackend,
-    MaterialFallbackReason, MaterialResult, MaterialSession, SurfaceRole,
+    find_backdrop_host_hwnd, material_host, material_ready, GlassFlags, GlassParams,
+    MaterialBackend, MaterialFallbackReason, MaterialResult, MaterialSession, SurfaceRole,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
-use crate::first_frame::hide_until_ready;
+use crate::first_frame::{hide_until_ready, restack_if_covered};
 use crate::floating_ui::Win32Window;
 use crate::glass_host::{set_panel_frame, PANEL_CORNER_DIP};
 use din_ui_core::window::FloatingWindow;
@@ -418,6 +418,13 @@ impl WindowMaterial {
         if self.session.is_attached() {
             self.session.set_visible(true);
             self.session.sync();
+        }
+    }
+
+    /// 玻璃被别的窗口隔开时，重新贴回宿主后面。
+    pub fn restack(&self) {
+        if let Some(glass) = material_host(self.hwnd) {
+            restack_if_covered(self.hwnd, glass);
         }
     }
 

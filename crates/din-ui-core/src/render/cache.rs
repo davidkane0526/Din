@@ -4,7 +4,7 @@ use crate::canvas::{
     ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, StrokeMode, ToolKind,
 };
 use crate::color_picker::{PickerColorFormat, PickerFocus, PickerHit};
-use crate::session::{ColorFormat, StylePopover, StyleWidget, ToolbarAction, ToolbarMenu};
+use crate::session::{ColorFormat, Keep, StylePopover, StyleWidget, ToolbarAction, ToolbarMenu};
 use crate::size_editor::{SizeEditorHit, SizeField};
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, Rgba};
 
@@ -173,6 +173,7 @@ pub enum LayerKey {
         next_step: u32,
         mosaic_mode: StrokeMode,
         mosaic_effect: MosaicEffect,
+        keep: Keep,
         mosaic_strength: u32,
         mosaic_brush_size: u32,
         eraser_mode: StrokeMode,

@@ -5,8 +5,10 @@
 
 mod edges;
 mod field;
+mod island;
 mod mask;
 mod matte;
+mod object;
 mod outline;
 mod picker;
 mod selector;
@@ -14,9 +16,10 @@ mod view;
 
 pub use edges::trace;
 pub use matte::Cutout;
+pub use object::{objects, Object};
 pub use outline::Pt;
 pub use selector::Selector;
-pub use view::{Bounds, Region, View};
+pub use view::{Bounds, View};
 
 #[cfg(test)]
 mod tests;

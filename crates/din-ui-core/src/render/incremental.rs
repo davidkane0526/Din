@@ -111,6 +111,7 @@ pub fn render_monitor_incremental_with_external_panels(
             scale,
             with_handles,
             show_pill,
+            session.cut().is_some(),
             &label,
             mon_local,
             &mut curr_rects[LAYER_REGION],
@@ -318,6 +319,7 @@ pub fn render_monitor_incremental_with_external_panels(
                         next_step: c.next_step,
                         mosaic_mode: c.mosaic_mode,
                         mosaic_effect: c.mosaic_effect,
+                        keep: session.keep(),
                         mosaic_strength: c.mosaic_strength,
                         mosaic_brush_size: c.mosaic_brush_size,
                         eraser_mode: c.eraser_mode,
@@ -575,6 +577,7 @@ pub fn render_monitor_incremental_with_external_panels(
                 with_handles,
                 badge_highlighted,
                 show_pill,
+                session.cut(),
                 &session.region_label(rect),
                 &mut texts,
             );

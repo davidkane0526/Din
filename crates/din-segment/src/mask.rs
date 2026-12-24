@@ -14,7 +14,7 @@ pub struct Mask {
 
 impl Mask {
     /// 从 `start` 出发把连通的 `from` 改成 `to`，返回像素数。
-    fn repaint(&mut self, start: usize, from: u8, to: u8) -> usize {
+    pub(crate) fn repaint(&mut self, start: usize, from: u8, to: u8) -> usize {
         let (w, len) = (self.width, self.data.len());
         let mut stack = vec![start];
         self.data[start] = to;

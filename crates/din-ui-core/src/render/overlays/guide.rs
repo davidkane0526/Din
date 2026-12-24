@@ -82,12 +82,15 @@ pub fn compute_shortcut_guide_layout(
         (
             tr!("鼠标滚轮", "Mouse wheel"),
             tr!(
-                "选择上层或下层 UI 元素",
-                "Select the parent or child element"
+                "换大小，滚到最小再往里找物体",
+                "Larger or smaller, then objects inside"
             ),
         ),
         ("Tab", tab_desc),
-        ("Q", tr!("去掉物体周围的背景", "Remove the background")),
+        (
+            "Q",
+            tr!("物体按形状截 / 截成矩形", "Object: its shape / a rectangle"),
+        ),
         (", / .", tr!("查看截图历史记录", "View screenshot history")),
         (
             "R / Shift+R",

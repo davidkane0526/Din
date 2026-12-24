@@ -26,7 +26,8 @@ pub use self::types::{
 pub(crate) use d2d::release_d2d_cache;
 use din_core::{PhysicalRect, Rgba};
 pub use draw::{
-    dist_to_quad_bezier, quad_bezier_midpoint, quad_control_from_midpoint, snap_45_degrees,
+    dist_to_quad_bezier, quad_bezier_midpoint, quad_control_from_midpoint, sample_quad_bezier,
+    snap_45_degrees,
 };
 pub use polyline::{bend_handle, is_ring, Ring};
 pub use prefs::AnnotationPrefs;

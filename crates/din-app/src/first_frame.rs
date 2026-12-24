@@ -158,7 +158,9 @@ unsafe extern "system" fn settle(window: HWND, _msg: u32, _id: usize, _time: u32
     });
     if let Some(glass) = glass {
         uncloak_if_stuck(glass);
-        restack_if_covered(window, glass);
+        if restack_if_covered(window, glass) {
+            tracing::warn!("玻璃窗口没有紧贴在面板后面，重新排列");
+        }
     }
 }
 
@@ -169,8 +171,8 @@ fn uncloak_if_stuck(glass: HWND) {
     }
 }
 
-/// 玻璃必须紧贴在面板后面，中间隔了别的窗口就看不到了。
-fn restack_if_covered(window: HWND, glass: HWND) {
+/// 玻璃必须紧贴在面板后面，中间隔了别的窗口就看不到了。返回是否重新排列过。
+pub(crate) fn restack_if_covered(window: HWND, glass: HWND) -> bool {
     unsafe {
         // 面板或玻璃是有意收起的，不去动它。
         if !IsWindowVisible(window).as_bool()
@@ -178,10 +180,9 @@ fn restack_if_covered(window: HWND, glass: HWND) {
             || !IsWindowVisible(glass).as_bool()
             || GetWindow(window, GW_HWNDNEXT).is_ok_and(|next| next == glass)
         {
-            return;
+            return false;
         }
-        tracing::warn!("玻璃窗口没有紧贴在面板后面，重新排列");
-        let _ = SetWindowPos(
+        SetWindowPos(
             glass,
             window,
             0,
@@ -189,7 +190,8 @@ fn restack_if_covered(window: HWND, glass: HWND) {
             0,
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-        );
+        )
+        .is_ok()
     }
 }
 
@@ -219,4 +221,68 @@ fn cloak(hwnd: HWND, on: bool) -> bool {
         )
     }
     .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_TOPMOST, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    };
+
+    /// 用普通窗口顶替玻璃：真玻璃的合成器在测试线程退出时析构会死锁。
+    #[test]
+    fn glass_returns_behind_panel_after_overlay_is_raised() {
+        let create = |owner: HWND| unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("Din Test"),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                8,
+                8,
+                owner,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let raise = |hwnd: HWND| unsafe {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags).unwrap();
+        };
+        let overlay = create(HWND::default());
+        let glass = create(HWND::default());
+        let panel = create(overlay);
+        let is_below = |upper: HWND, lower: HWND| unsafe {
+            let mut cur = upper;
+            while let Ok(next) = GetWindow(cur, GW_HWNDNEXT) {
+                if next == lower {
+                    return true;
+                }
+                cur = next;
+            }
+            false
+        };
+
+        restack_if_covered(panel, glass);
+        assert!(is_below(glass, overlay));
+
+        raise(overlay);
+        assert!(is_below(panel, overlay));
+        assert!(is_below(overlay, glass), "遮罩提到最前应把玻璃压到后面");
+
+        assert!(restack_if_covered(panel, glass));
+        assert!(is_below(panel, glass) && is_below(glass, overlay));
+
+        unsafe {
+            let _ = DestroyWindow(glass);
+            let _ = DestroyWindow(overlay);
+        }
+    }
 }

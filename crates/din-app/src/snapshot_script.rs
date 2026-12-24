@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::canvas::ToolKind;
-use crate::session::{CaptureSession, SliderTarget, StylePopover, ToolbarMenu};
+use crate::session::{CaptureSession, Keep, SliderTarget, StylePopover, StyleWidget, ToolbarMenu};
 use crate::ui_snapshot::set_scene;
 use crate::AppController;
 
@@ -78,7 +78,7 @@ enum Step {
     CaptureTool(ToolKind, StylePopover),
     CaptureMenu(ToolbarMenu),
     CapturePicker,
-    /// 认出画面里的物体，和描边工具：贴图、截图、移上去、滚轮换层、点选、去背景、描边。
+    /// 认出画面里的物体，和描边工具：贴图、截图、滚轮找物体和换层、点选、换成矩形、描边、只留物体。
     CaptureSmart(u8),
     RecordBar,
     RecordPopup(usize),
@@ -159,7 +159,7 @@ fn steps() -> Vec<Step> {
         v.push(Step::Escape);
         v.push(Step::CloseAll);
         if theme == "light" {
-            v.extend((0..10).map(Step::CaptureSmart));
+            v.extend((0..12).map(Step::CaptureSmart));
             v.extend([Step::Escape; 4]);
             v.push(Step::CloseAll);
             v.push(Step::RecordBar);
@@ -322,26 +322,34 @@ fn lparam_xy(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
 }
 
-/// 核对上一步的结果：蓝色块应是 259 × 129，边上允许差一两个像素。
+/// 核对上一步的结果：蓝色块应是 259 × 129，挨着的灰条会带进几个像素。
 fn check_smart(s: &CaptureSession, n: u8) {
     let size = |r: PhysicalRect| (r.width as i32, r.height as i32);
     let hovered = s.hovered_snap.map(size);
     let selected = s.selection.map(size);
     let is_block = |r: Option<(i32, i32)>| {
-        r.is_some_and(|(w, h)| (w - 259).abs() <= 2 && (h - 129).abs() <= 2)
+        r.is_some_and(|(w, h)| (w - 259).abs() <= 4 && (h - 129).abs() <= 4)
     };
     let ring = s
         .canvas
         .active_polyline()
         .is_some_and(crate::canvas::is_ring);
-    let plain = s.cut().is_none() && s.canvas.items.is_empty();
+    let shaped = s.cut().is_some();
     let (what, ok) = match n {
-        3 => ("移上去就认出", is_block(hovered) && selected.is_none()),
-        4 => ("往外换层", hovered.is_some_and(|(w, _)| w > 261)),
-        5 => ("往里换层", is_block(hovered)),
-        6 => ("点一下选中，不描边", is_block(selected) && plain),
-        7 => ("去掉背景", is_block(selected) && s.cut().is_some()),
-        _ => ("描边工具", s.cut().is_some() && ring),
+        3 => ("先选整张贴图", hovered.is_some_and(|(w, _)| w > 500)),
+        4 => ("往里滚，认出物体", is_block(hovered) && shaped),
+        5 => ("往外滚", hovered.is_some_and(|(w, _)| w > 270)),
+        6 => ("再往里", is_block(hovered) && shaped),
+        7 => ("点一下，按形状选中", is_block(selected) && shaped),
+        8 => ("换成矩形", is_block(selected) && !shaped),
+        10 => ("描边工具", shaped && ring),
+        _ => {
+            // 四周多留了半条线宽。
+            let room =
+                selected.is_some_and(|(w, h)| (w - h - 130).abs() <= 4 && (255..290).contains(&w));
+            let kept = s.keep() == Keep::Object && shaped && ring;
+            ("滚轮换成只留物体", kept && room)
+        }
     };
     let verdict = if ok { "ok" } else { "fail" };
     let line = format!("{verdict}\t{what}\t{hovered:?}\t{selected:?}");
@@ -365,11 +373,11 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
     let post = |msg, w: usize, l| unsafe {
         let _ = PostMessageW(ov, msg, WPARAM(w), l);
     };
-    if (3..=7).contains(&n) || n == 9 {
+    if (3..=8).contains(&n) || n >= 10 {
         with_session(controller, |s| check_smart(s, n));
     }
     match n {
-        2 | 5 | 8 => {
+        2 | 6 | 9 => {
             let mut rc = Default::default();
             let pin = find_window("Din.PinWindow").unwrap_or_default();
             let _ = unsafe { GetWindowRect(pin, &mut rc) };
@@ -382,12 +390,30 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
                 post(WM_LBUTTONUP, 0, lparam_xy(x, y));
             }
         }
-        3 => post(WM_MOUSEWHEEL, 120 << 16, LPARAM(0)),
-        4 => post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0)),
-        6 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
-        7 => with_session(controller, |s| {
-            s.select_arrow_group_tool(ToolKind::Trace);
-        }),
+        3 | 5 => post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0)),
+        4 => post(WM_MOUSEWHEEL, 120 << 16, LPARAM(0)),
+        7 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
+        8 => {
+            post(WM_KEYDOWN, b'Q' as usize, LPARAM(1));
+            with_session(controller, |s| s.canvas.select_tool(ToolKind::Trace));
+        }
+        10 => {
+            // 滚轮停在样式条的选项上，换到下一个。
+            let mut at = PhysicalPoint::new(0, 0);
+            with_session(controller, |s| {
+                let items = s
+                    .style_bar_layout()
+                    .map(|bar| bar.items)
+                    .unwrap_or_default();
+                let all = StyleWidget::Keep(Keep::All);
+                if let Some(item) = items.iter().find(|i| i.widget == all) {
+                    at = PhysicalPoint::new(item.rect.x + 6, item.rect.y + 6);
+                }
+            });
+            let _ = unsafe { SetCursorPos(at.x, at.y) };
+            post(WM_MOUSEMOVE, 0, lparam_xy(at.x, at.y));
+            post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0));
+        }
         _ => {}
     }
 }
@@ -646,7 +672,7 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         }
         Step::CaptureSmart(n) => {
             let names = [
-                "", "", "hover", "outer", "", "picked", "cut", "trace", "traced", "",
+                "", "", "", "object", "outer", "", "picked", "rect", "trace", "traced", "kept", "",
             ];
             let name = names[n as usize];
             set_scene(&if name.is_empty() {

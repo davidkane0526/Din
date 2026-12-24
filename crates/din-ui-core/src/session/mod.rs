@@ -10,9 +10,9 @@ mod color_picker;
 mod confirm;
 mod drag;
 mod hit;
+mod keep;
 mod keyboard;
 mod layout;
-mod object;
 mod prefs;
 mod press;
 mod qr;
@@ -21,6 +21,7 @@ mod smart;
 mod snap;
 mod trace;
 mod types;
+mod wheel;
 
 pub use self::types::{
     ArrowHit, CaptureOutcome, ColorFormat, DragMode, HitTarget, PolylineHit, PopupLayout,
@@ -33,6 +34,7 @@ use crate::color_picker::ColorPickerState;
 use crate::size_editor::SizeEditorState;
 use din_core::SnapWindow;
 use din_core::{trf, CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect};
+pub use keep::Keep;
 pub use keyboard::KeyAction;
 pub use layout::compute_region_pill_local_rect;
 pub use smart::{SmartJob, SmartResult};
@@ -204,8 +206,8 @@ impl CaptureSession {
         if self.color_picker.is_some()
             || self.size_editor.is_some()
             || self.pin_image_bounds.is_some()
-            // 选中物体后要看清抠得准不准，放大镜会挡住它。
-            || self.cut().is_some()
+            // 选中物体后要看清形状准不准，放大镜会挡住它。
+            || (self.selection.is_some() && self.cut().is_some())
         {
             return false;
         }
@@ -244,6 +246,8 @@ impl CaptureSession {
     }
 }
 
+#[cfg(test)]
+mod keep_tests;
 #[cfg(test)]
 mod smart_tests;
 #[cfg(test)]

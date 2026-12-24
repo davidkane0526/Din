@@ -18,8 +18,8 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, KillTimer, SetTimer, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE,
-    WM_COMMAND, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    WM_COMMAND, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
 };
 
 pub fn handle_toolbar_click(btn: ToolbarBtn) {
@@ -79,6 +79,20 @@ pub fn cursor_in_toolbar_rect() -> bool {
 /// 判断屏幕坐标是否位于悬浮工具坞矩形内部。
 pub fn point_in_toolbar_rect(pt: PhysicalPoint) -> bool {
     with_session(|st| st.toolbar_hwnd).is_some_and(|tb| window_rect(tb).contains(pt))
+}
+
+/// 滚轮停在工具坞上，换悬停按钮的选项。关了“滚动非活动窗口”时，由画布转过来。
+pub fn on_dock_wheel(wparam: WPARAM) {
+    let up = (wparam.0 >> 16) as i16 > 0;
+    let mut changed = false;
+    update_state(|ui| changed = ui.wheel_button(up));
+    if changed {
+        with_session(|st| {
+            if let Some(btn) = st.ui.hovered.filter(|_| st.tooltip.is_visible()) {
+                st.show_tip(btn);
+            }
+        });
+    }
 }
 
 pub unsafe extern "system" fn toolbar_wnd_proc(
@@ -159,6 +173,10 @@ pub unsafe extern "system" fn toolbar_wnd_proc(
                 }
                 st.tooltip.hide();
             });
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            on_dock_wheel(wparam);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {

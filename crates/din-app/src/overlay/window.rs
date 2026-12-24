@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
     IDC_SIZEWE, WM_CHAR, WM_ERASEBKGND, WM_HOTKEY, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_WINDOWPOSCHANGED,
 };
 
 // 跨屏拖拽时鼠标捕获窗可能收到负客户区坐标，必须先按 i16 符号扩展再换算为全局坐标。
@@ -80,6 +80,16 @@ pub unsafe extern "system" fn overlay_wnd_proc(
             ctx.shared.borrow_mut().on_smart_ready();
             LRESULT(0)
         }
+        WM_WINDOWPOSCHANGED => {
+            // 遮罩层级一变就立即排回玻璃，不等下次重绘，免得材质闪一下。
+            // 正在更新会话时借不到，随后的重绘会补上。
+            if let Ok(state) = ctx.shared.try_borrow() {
+                if let Some(panels) = &state.panels {
+                    panels.restack();
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_PAINT => on_paint(ctx, hwnd),
         WM_SETCURSOR => on_set_cursor(ctx),
         WM_LBUTTONDOWN => on_left_down(ctx, hwnd, lparam),
@@ -93,7 +103,6 @@ pub unsafe extern "system" fn overlay_wnd_proc(
             shared.session.shift_down = shift_down;
             shared.session.on_mouse_move(pt);
             shared.query_snap();
-            shared.run_smart_job();
             shared.invalidate_all();
             LRESULT(0)
         }

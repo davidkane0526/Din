@@ -1,6 +1,6 @@
 //! 画布窗口。
 
-use super::toolbar::{cursor_in_toolbar_rect, point_in_toolbar_rect, run_command};
+use super::toolbar::{cursor_in_toolbar_rect, on_dock_wheel, point_in_toolbar_rect, run_command};
 use super::{
     current_local_cursor, ensure_classes_registered, ensure_topmost_order, is_key_down,
     toggle_click_through, with_session, ANIM_INTERVAL_MS, CANVAS_CLASS, TIMER_ANIM,
@@ -307,6 +307,10 @@ pub unsafe extern "system" fn canvas_wnd_proc(
             } else {
                 toggle_click_through();
             }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL if cursor_in_toolbar_rect() => {
+            on_dock_wheel(wparam);
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {

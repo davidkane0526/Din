@@ -18,7 +18,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetSystemMetrics, GetWindowRect, KillTimer, SetWindowPos, ShowWindow,
     HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_SETCURSOR,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETCURSOR,
 };
 
 pub fn direction_index(direction: StitchDirection) -> usize {
@@ -173,6 +173,23 @@ pub fn switch_stitch_direction(state: &mut StitchSessionState, new_dir: StitchDi
     );
 }
 
+/// 滚轮停在方向按钮或展开的菜单上：往上滚竖着拼，往下滚横着拼。
+/// 换方向会从头拼起，已经拼了几屏时只认点击，免得滚一下就丢了。
+pub fn on_direction_wheel(wparam: WPARAM) {
+    let down = ((wparam.0 >> 16) as i16) < 0;
+    ACTIVE_STITCH.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            let open = state.popup_open;
+            let over = open || state.hovered == Some(StitchBtn::Direction);
+            let next = DIRECTION_OPTIONS[down as usize];
+            if over && next != state.direction && state.stitcher.stitched_frames() <= 1 {
+                switch_stitch_direction(state, next);
+                set_popup_open(state, open);
+            }
+        }
+    });
+}
+
 pub unsafe extern "system" fn popup_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -227,6 +244,10 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 return LRESULT(1);
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_MOUSEWHEEL => {
+            on_direction_wheel(wparam);
+            LRESULT(0)
         }
         WM_LBUTTONDOWN => {
             let pt = mouse_point(lparam);

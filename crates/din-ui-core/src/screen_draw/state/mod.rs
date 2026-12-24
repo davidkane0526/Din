@@ -166,9 +166,14 @@ impl ScreenDrawState {
         }
     }
 
-    pub fn cycle_size(&mut self) {
-        let next = (self.size_idx + 1) % STROKE_WIDTHS.len();
-        self.select_size(next);
+    /// 往上滚粗一档，往下滚细一档，到头就停。
+    pub fn step_size(&mut self, up: bool) {
+        let next = if up {
+            Some(self.size_idx + 1)
+        } else {
+            self.size_idx.checked_sub(1)
+        };
+        next.into_iter().for_each(|idx| self.select_size(idx));
     }
 
     pub fn toggle_ink_visible(&mut self) {
