@@ -5,19 +5,24 @@
 //! - 材质模式、后端状态、降级原因与参数构建的安全 Rust 抽象；
 //! - 系统深浅色偏好探测（`AppsUseLightTheme`）与伴生毛玻璃宿主 HWND 探测。
 
-use din_core::{tr, BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
-use std::mem::size_of;
-use std::sync::{Mutex, PoisonError};
+mod abi;
+mod session;
 
+use self::abi::{DinGlassStyle, DKM_ABI_VERSION_1};
+pub use self::abi::{
+    DkmCapabilitiesV1, DkmControlShapeV1, DkmGlassEdgeV1, DkmGlassParamsV1, DkmMaterialResult,
+};
+pub use self::session::{detach_thread_sessions, MaterialSession};
+use din_core::{tr, BlendPolicy, MaterialKind};
+use std::mem::size_of;
 use windows::core::w;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindow, GetWindowThreadProcessId, GW_HWNDNEXT,
 };
 
-const DKM_ABI_VERSION_1: u32 = 1;
 const BACKDROP_HOST_CLASS: &str = "DKMaterial.BackdropHost";
 
 /// 实际激活的渲染后端。
@@ -135,85 +140,6 @@ impl GlassFlags {
     pub const INITIALLY_VISIBLE: u32 = 1 << 5;
 }
 
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct DkmGlassParamsV1 {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    pub rgb: u32,
-    pub blur: f32,
-    pub tint: f32,
-    pub overlay: f32,
-    pub saturation: f32,
-    pub brightness: f32,
-    pub system_luminosity: f32,
-    pub corner_radius_dip: f32,
-    pub shadow_strength: f32,
-    pub flags: u32,
-    pub blend_policy: u32,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct DkmControlShapeV1 {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-    pub radius: f32,
-    pub color_ref: u32,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct DkmMaterialResult {
-    pub requested: u32,
-    pub actual: u32,
-    pub fallback_reason: u32,
-    pub hresult: i32,
-    pub state: u32,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct DkmCapabilitiesV1 {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    pub os_major: u32,
-    pub os_minor: u32,
-    pub os_build: u32,
-    pub dwm_composition_enabled: u8,
-    pub transparency_enabled: u8,
-    pub high_contrast_enabled: u8,
-    pub screen_reader_active: u8,
-    pub remote_session: u8,
-    pub system_backdrop_supported: u8,
-    pub backdrop_allowed: u8,
-    pub reserved: u8,
-}
-
-/// 玻璃厚度（立体边，DKMaterial 1.2+），与 `DkmGlassEdgeV1` 一致。
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct DkmGlassEdgeV1 {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    pub thickness_dip: f32,
-    pub layers: u32,
-    pub light_angle_deg: f32,
-    pub intensity: f32,
-}
-
-/// 与 `glass_style_bridge.cpp` 的 `DinGlassStyle` 一致。
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-struct DinGlassStyle {
-    thickness: f32,
-    accent_rgb: u32,
-    accent: f32,
-    fill: f32,
-}
-
 #[cfg(target_os = "windows")]
 extern "system" {
     fn dkm_abi_version() -> u32;
@@ -298,18 +224,6 @@ impl GlassParams {
             flags: self.flags,
             blend_policy: self.blend_policy as u32,
         }
-    }
-}
-
-fn edge_to_abi(edge: &GlassEdge) -> DkmGlassEdgeV1 {
-    DkmGlassEdgeV1 {
-        struct_size: size_of::<DkmGlassEdgeV1>() as u32,
-        abi_version: DKM_ABI_VERSION_1,
-        thickness_dip: edge.thickness_dip.clamp(0.0, 16.0),
-        // DKMaterial 1.3 起立体边逐像素绘制，不再使用层数；仍需给出合法值。
-        layers: 2,
-        light_angle_deg: edge.light_angle_deg.rem_euclid(360.0),
-        intensity: edge.intensity.clamp(0.0, 200.0),
     }
 }
 
@@ -401,52 +315,6 @@ pub fn material_last_error() -> i32 {
     }
 }
 
-/// 尚未解除的材质会话：`(挂载线程, HWND)`。
-static LIVE_SESSIONS: LiveSessions = LiveSessions(Mutex::new(Vec::new()));
-
-struct LiveSessions(Mutex<Vec<(u32, usize)>>);
-
-impl LiveSessions {
-    fn with<R>(&self, f: impl FnOnce(&mut Vec<(u32, usize)>) -> R) -> R {
-        f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    fn add(&self, thread: u32, hwnd: usize) {
-        self.with(|live| {
-            live.retain(|&(_, h)| h != hwnd);
-            live.push((thread, hwnd));
-        });
-    }
-
-    /// 返回会话此前是否仍挂载；已被统一解除时为 `false`。
-    fn remove(&self, hwnd: usize) -> bool {
-        self.with(|live| {
-            let before = live.len();
-            live.retain(|&(_, h)| h != hwnd);
-            live.len() != before
-        })
-    }
-
-    fn take_thread(&self, thread: u32) -> Vec<usize> {
-        self.with(|live| {
-            let taken = live.iter().filter(|s| s.0 == thread).map(|s| s.1).collect();
-            live.retain(|s| s.0 != thread);
-            taken
-        })
-    }
-}
-
-/// 解除当前线程的全部材质会话，必须在主线程退出 `main` 之前调用。
-///
-/// 窗口状态多存放在 `thread_local!` 中，主线程的线程局部变量要到 `ExitProcess` 才析构，
-/// 而 DKMaterial 的全局会话表那时已经释放，再 `dkm_detach` 就会访问失效内存。
-/// 这里提前解除后，之后的 [`MaterialSession`] 析构不再调用引擎。
-pub fn detach_thread_sessions() {
-    for hwnd in LIVE_SESSIONS.take_thread(unsafe { GetCurrentThreadId() }) {
-        unsafe { dkm_detach(hwnd) };
-    }
-}
-
 /// `hwnd` 背后的玻璃特效是否已编译好。编译在挂载之后异步进行，完成前玻璃是空的；
 /// 结果随本线程的消息循环到达，等待时要继续处理消息。没有玻璃的窗口始终返回 `true`。
 pub fn material_ready(hwnd: HWND) -> bool {
@@ -457,181 +325,6 @@ pub fn material_ready(hwnd: HWND) -> bool {
 pub fn material_host(hwnd: HWND) -> Option<HWND> {
     let host = unsafe { din_material_host(hwnd.0 as usize) };
     (host != 0).then_some(HWND(host as *mut core::ffi::c_void))
-}
-
-/// 绑定单个 `HWND` 的 RAII 材质会话，析构时自动 `dkm_detach`。
-#[derive(Debug, Default)]
-pub struct MaterialSession {
-    hwnd: usize,
-}
-
-impl MaterialSession {
-    pub const fn new() -> Self {
-        Self { hwnd: 0 }
-    }
-
-    #[inline]
-    pub const fn is_attached(&self) -> bool {
-        self.hwnd != 0
-    }
-
-    /// 挂载材质，窗口已有的材质会先解除。
-    ///
-    /// 立体边和玻璃样式随挂载一起给出，引擎只按最终外观编译一次特效；挂载后再逐项设置，
-    /// 每一项都要重新编译。不画立体边或玻璃样式的材质（Mica、Aero 等）忽略对应参数。
-    pub fn attach(
-        &mut self,
-        hwnd: HWND,
-        role: SurfaceRole,
-        kind: MaterialKind,
-        params: &GlassParams,
-        edge: &GlassEdge,
-        style: Option<&GlassStyle>,
-    ) -> Result<(), i32> {
-        let target = hwnd.0 as usize;
-        if target == 0 {
-            return Err(-2147024809); // E_INVALIDARG
-        }
-        if self.hwnd != 0 && self.hwnd != target {
-            self.detach();
-        }
-        let abi = params.to_abi();
-        let edge = edge_to_abi(edge);
-        let style = style.map(|s| DinGlassStyle {
-            thickness: s.thickness,
-            accent_rgb: s.accent_rgb,
-            accent: s.accent,
-            fill: s.fill,
-        });
-        let hr = unsafe {
-            din_attach_material(
-                target,
-                role as u32,
-                kind.to_abi(),
-                &abi,
-                &edge,
-                style.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
-            )
-        };
-        if hr >= 0 {
-            self.hwnd = target;
-            LIVE_SESSIONS.add(unsafe { GetCurrentThreadId() }, target);
-            Ok(())
-        } else {
-            self.hwnd = 0;
-            Err(hr)
-        }
-    }
-
-    pub fn update(&self, params: &GlassParams) -> Result<(), i32> {
-        if self.hwnd == 0 {
-            return Err(-2147024890); // E_HANDLE
-        }
-        let abi = params.to_abi();
-        let hr = unsafe { dkm_update_v1(self.hwnd, &abi) };
-        if hr >= 0 {
-            Ok(())
-        } else {
-            Err(hr)
-        }
-    }
-
-    pub fn set_visible(&self, visible: bool) {
-        if self.hwnd != 0 {
-            unsafe {
-                let _ = dkm_set_visible(self.hwnd, i32::from(visible));
-            }
-        }
-    }
-
-    pub fn set_opacity(&self, opacity: f32) {
-        if self.hwnd != 0 {
-            unsafe {
-                let _ = dkm_set_opacity(self.hwnd, opacity.clamp(0.0, 1.0));
-            }
-        }
-    }
-
-    pub fn set_bubble_beak(&self, beak_height_dip: f32, direction: i32) {
-        if self.hwnd != 0 {
-            unsafe {
-                let _ = dkm_set_bubble_beak(self.hwnd, beak_height_dip, direction);
-            }
-        }
-    }
-
-    pub fn resize(&self, width_px: u32, height_px: u32, dpi: f32) {
-        if self.hwnd != 0 && width_px > 0 && height_px > 0 {
-            unsafe {
-                let _ = dkm_resize(self.hwnd, width_px, height_px, dpi);
-            }
-        }
-    }
-
-    pub fn sync(&self) {
-        if self.hwnd != 0 {
-            unsafe {
-                let _ = dkm_sync(self.hwnd);
-            }
-        }
-    }
-
-    pub fn paint_control(&self, child_hwnd: HWND, shapes: &[DkmControlShapeV1]) -> bool {
-        if self.hwnd == 0 || child_hwnd.0.is_null() || shapes.is_empty() {
-            return false;
-        }
-        let hr = unsafe {
-            dkm_paint_control_v1(
-                self.hwnd,
-                child_hwnd.0 as usize,
-                shapes.as_ptr(),
-                shapes.len(),
-            )
-        };
-        hr >= 0
-    }
-
-    pub fn remove_control(&self, child_hwnd: HWND) {
-        if self.hwnd != 0 && !child_hwnd.0.is_null() {
-            unsafe {
-                let _ = dkm_remove_control(self.hwnd, child_hwnd.0 as usize);
-            }
-        }
-    }
-
-    pub fn query_result(&self) -> Option<MaterialResult> {
-        if self.hwnd == 0 {
-            return None;
-        }
-        let mut raw = DkmMaterialResult::default();
-        let hr = unsafe { dkm_query_result_v1(self.hwnd, &mut raw) };
-        if hr < 0 {
-            return None;
-        }
-        Some(MaterialResult {
-            requested: MaterialKind::from_abi(raw.requested),
-            actual: MaterialBackend::from_abi(raw.actual),
-            fallback_reason: MaterialFallbackReason::from_abi(raw.fallback_reason),
-            hresult: raw.hresult,
-            state: raw.state,
-        })
-    }
-
-    pub fn detach(&mut self) {
-        if self.hwnd != 0 {
-            let target = self.hwnd;
-            self.hwnd = 0;
-            if LIVE_SESSIONS.remove(target) {
-                unsafe { dkm_detach(target) };
-            }
-        }
-    }
-}
-
-impl Drop for MaterialSession {
-    fn drop(&mut self) {
-        self.detach();
-    }
 }
 
 /// 查找紧邻在宿主窗口 Z 轴下方的 `DKMaterial.BackdropHost` 伴生窗口句柄。
@@ -689,56 +382,4 @@ pub fn is_system_dark_mode() -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn abi_struct_layouts_match_c_header() {
-        assert_eq!(size_of::<DkmGlassParamsV1>(), 52);
-        assert_eq!(size_of::<DkmControlShapeV1>(), 24);
-        assert_eq!(size_of::<DkmMaterialResult>(), 20);
-        assert_eq!(size_of::<DkmCapabilitiesV1>(), 28);
-        assert_eq!(size_of::<DkmGlassEdgeV1>(), 24);
-
-        let edge = edge_to_abi(&GlassEdge::default());
-        let edge_base = std::ptr::addr_of!(edge) as usize;
-        assert_eq!(std::ptr::addr_of!(edge.intensity) as usize - edge_base, 20);
-        assert_eq!(edge.struct_size, 24);
-
-        let sample = GlassParams::default().to_abi();
-        let base = std::ptr::addr_of!(sample) as usize;
-        let policy_off = std::ptr::addr_of!(sample.blend_policy) as usize - base;
-        assert_eq!(policy_off, 48);
-    }
-
-    #[test]
-    fn detached_sessions_are_not_detached_again() {
-        let live = LiveSessions(Mutex::new(Vec::new()));
-        live.add(1, 10);
-        live.add(1, 11);
-        live.add(2, 20);
-        live.add(1, 10); // 同一窗口重复挂载只算一个会话
-        assert_eq!(live.take_thread(1), vec![11, 10]);
-        assert!(!live.remove(10));
-        assert!(live.remove(20)); // 其他线程的会话不受影响
-        assert!(!live.remove(20));
-    }
-
-    #[test]
-    fn glass_edge_abi_clamps() {
-        let edge = edge_to_abi(&GlassEdge {
-            thickness_dip: 40.0,
-            light_angle_deg: -45.0,
-            intensity: 900.0,
-        });
-        assert_eq!(edge.thickness_dip, 16.0);
-        assert_eq!(edge.layers, 2);
-        assert_eq!(edge.light_angle_deg, 315.0);
-        assert_eq!(edge.intensity, 200.0);
-    }
-
-    #[test]
-    fn abi_version_matches_expected() {
-        assert_eq!(material_abi_version(), DKM_ABI_VERSION_1);
-    }
-}
+mod tests;

@@ -1,8 +1,10 @@
 //! 把全部标注画到像素上，并给出内容指纹。
 
+#[cfg(windows)]
+use super::d2d;
 use super::draw::{draw_annotation, draw_styled_segment, draw_text_label};
 use super::types::{Annotation, LineStyle, StrokeMode};
-use super::{d2d, AnnotationCanvas};
+use super::AnnotationCanvas;
 use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
