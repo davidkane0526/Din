@@ -1,4 +1,4 @@
 # MSVC 链接器优化：剔除未引用函数/数据并折叠相同函数，压减 din.exe 体积
-# （硬上限 2 MiB，CI 有体积门禁）。
+# （硬上限 2 MiB + 64 KB，CI 有体积门禁）。
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "link-arg=/OPT:REF", "-C", "link-arg=/OPT:ICF"]
