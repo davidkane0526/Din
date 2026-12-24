@@ -207,7 +207,7 @@ fn sync_after_archive(hwnd: HWND) {
         return;
     }
     let raw = hwnd.0 as isize;
-    std::thread::spawn(move || {
+    din_core::background(move || {
         archive::wait_idle();
         post(raw, WM_HISTORY_SYNC);
     });

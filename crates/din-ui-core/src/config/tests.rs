@@ -225,6 +225,9 @@ fn migrate_data_dir_moves_config_and_rewrites_history_index() {
     )
     .unwrap();
 
+    fs::create_dir_all(old_dir.join("pins")).unwrap();
+    fs::write(old_dir.join("pins/pin_7.png"), b"pin").unwrap();
+
     let used_existing = migrate_data_dir_files(&old_dir, &new_dir).unwrap();
     assert!(!used_existing);
     assert!(new_dir.join("config.toml").is_file());
@@ -238,6 +241,7 @@ fn migrate_data_dir_moves_config_and_rewrites_history_index() {
             .to_string_lossy()
             .to_string()
     ));
+    assert_eq!(fs::read(new_dir.join("pins/pin_7.png")).unwrap(), b"pin");
     assert!(!old_dir.exists());
 
     let _ = fs::remove_dir_all(&base);

@@ -69,7 +69,7 @@ pub fn detect_cached(force: bool) -> DetectedLocalOcr {
 /// 程序启动时在后台探测一次本机 OCR 组件，第一次识别不用再等扫描，
 /// 设置页的「当前引擎状态」也能立即显示正确结果。
 pub fn prewarm_local_ocr_detection() {
-    std::thread::spawn(|| {
+    din_core::background(|| {
         let _ = detect_cached(false);
     });
 }

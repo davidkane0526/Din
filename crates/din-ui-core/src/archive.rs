@@ -59,7 +59,7 @@ pub fn submit(job: ArchiveJob, on_error: fn(&str)) {
 /// 在后台写盘，一件做完再做下一件；退出前的 [`wait_idle`] 会等它们全部完成。
 pub fn run(job: impl FnOnce() -> Result<(), String> + Send + 'static, on_error: fn(&str)) {
     *pending() += 1;
-    std::thread::spawn(move || {
+    din_core::background(move || {
         let result = {
             let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
             job()

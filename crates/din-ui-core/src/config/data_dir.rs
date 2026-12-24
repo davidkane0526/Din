@@ -32,6 +32,21 @@ pub fn resolve_initial_data_dir() -> PathBuf {
     AppConfig::default_app_data_dir()
 }
 
+/// 复制一个文件夹里的全部文件，文件夹不存在时返回 `false`。
+fn copy_files(from: &Path, to: &Path) -> std::io::Result<bool> {
+    if !from.is_dir() {
+        return Ok(false);
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let src = entry?.path();
+        if let Some(name) = src.file_name().filter(|_| src.is_file()) {
+            fs::copy(&src, to.join(name))?;
+        }
+    }
+    Ok(true)
+}
+
 /// 将 `old_dir` 下的 `config.toml`、`history/`、`pins/` 与 `error.log` 迁移到 `new_dir`。
 ///
 /// 返回 `Ok(true)` 表示目标目录已存在 `config.toml`（直接切换而不覆盖原有备份）；
@@ -59,19 +74,7 @@ pub fn migrate_data_dir_files(old_dir: &Path, new_dir: &Path) -> std::io::Result
 
     let old_hist = old_dir.join("history");
     let new_hist = new_dir.join("history");
-    if old_hist.is_dir() {
-        fs::create_dir_all(&new_hist)?;
-        for entry in fs::read_dir(&old_hist)? {
-            let entry = entry?;
-            let src = entry.path();
-            if src.is_file() {
-                let file_name = entry.file_name();
-                if file_name == "index.tsv" {
-                    continue;
-                }
-                fs::copy(&src, new_hist.join(&file_name))?;
-            }
-        }
+    if copy_files(&old_hist, &new_hist)? {
         let old_index = old_hist.join("index.tsv");
         if old_index.is_file() {
             if let Ok(content) = fs::read_to_string(&old_index) {
@@ -101,14 +104,7 @@ pub fn migrate_data_dir_files(old_dir: &Path, new_dir: &Path) -> std::io::Result
     }
 
     let old_pins = old_dir.join("pins");
-    if old_pins.is_dir() {
-        let new_pins = new_dir.join("pins");
-        fs::create_dir_all(&new_pins)?;
-        for entry in fs::read_dir(&old_pins)?.flatten() {
-            if entry.path().is_file() {
-                fs::copy(entry.path(), new_pins.join(entry.file_name()))?;
-            }
-        }
+    if copy_files(&old_pins, &new_dir.join("pins"))? {
         let _ = fs::remove_dir_all(&old_pins);
     }
 

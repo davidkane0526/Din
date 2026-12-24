@@ -100,24 +100,19 @@ pub fn save(
     Ok(())
 }
 
-/// 读回上次存下的贴图，图片同时解码；打不开的跳过。
+/// 读回上次存下的贴图；图片打不开的跳过。
 pub fn load(dir: &Path) -> Vec<(SavedPin, CapturedFrame)> {
     let index = fs::read_to_string(dir.join("index.tsv")).unwrap_or_default();
-    let read = |pin: SavedPin| {
-        let png = fs::read(image_path(dir, pin.image)).ok()?;
-        let frame = CapturedFrame::decode_png(pin.origin, &png)?;
-        Some((pin, frame))
-    };
-    std::thread::scope(|scope| {
-        let jobs: Vec<_> = index
-            .lines()
-            .filter_map(SavedPin::from_line)
-            .map(|pin| scope.spawn(move || read(pin)))
-            .collect();
-        jobs.into_iter()
-            .filter_map(|job| job.join().ok().flatten())
-            .collect()
-    })
+    let mut pins = Vec::new();
+    for pin in index.lines().filter_map(SavedPin::from_line) {
+        let frame = fs::read(image_path(dir, pin.image))
+            .ok()
+            .and_then(|png| CapturedFrame::decode_png(pin.origin, &png));
+        if let Some(frame) = frame {
+            pins.push((pin, frame));
+        }
+    }
+    pins
 }
 
 #[cfg(test)]

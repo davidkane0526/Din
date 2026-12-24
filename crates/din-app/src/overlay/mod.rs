@@ -127,7 +127,7 @@ impl SharedState {
         let pending = Arc::clone(&self.pending_qr);
         let cancel = Arc::clone(&self.qr_cancel);
         let notify_raw = self.windows[0].0 as isize;
-        std::thread::spawn(move || {
+        din_core::background(move || {
             let results = din_ocr::decode_qr_bgra(&cropped.bgra, cropped.width(), cropped.height());
             if cancel.load(Ordering::Relaxed) {
                 return;

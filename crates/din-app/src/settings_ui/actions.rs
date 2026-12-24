@@ -95,7 +95,7 @@ pub fn toggle_admin_auto_start(st: &mut SettingsState) {
         },
         false,
     );
-    std::thread::spawn(move || {
+    din_core::background(move || {
         let result = apply_admin_auto_start(desired);
         let payload = Box::new((desired, result));
         unsafe {

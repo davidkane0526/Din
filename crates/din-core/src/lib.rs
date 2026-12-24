@@ -1,3 +1,4 @@
+pub mod background;
 pub mod color;
 pub mod error;
 pub mod frame;
@@ -16,6 +17,7 @@ pub mod snap;
 pub mod translate;
 pub mod tray;
 
+pub use background::background;
 pub use color::Rgba;
 pub use error::CoreError;
 pub use frame::CapturedFrame;

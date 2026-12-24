@@ -433,7 +433,7 @@ pub unsafe fn on_left_down(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                         st.ui.ai_testing = true;
                         st.ui.ai_test_status = None;
                         let hwnd_raw = hwnd.0 as isize;
-                        std::thread::spawn(move || {
+                        din_core::background(move || {
                             let res = engine.test_connection().map_err(|e| e.to_string());
                             let payload = Box::into_raw(Box::new(res));
                             unsafe {

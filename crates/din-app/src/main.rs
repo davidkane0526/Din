@@ -159,7 +159,7 @@ fn main() {
     }
     // 管理员开机自启动任务按当前 exe 路径自愈（Din 被移动后自动修正指向）。
     if startup_config.admin_auto_start && is_elevated() && !ui_snapshot::enabled() {
-        std::thread::spawn(|| {
+        din_core::background(|| {
             if let Err(err) = admin_autostart::install_task() {
                 warn!("failed to refresh admin autostart task: {err}");
             }
@@ -189,7 +189,7 @@ fn refresh_shell_icon_cache_once() {
     if std::fs::read_to_string(&marker).ok().as_deref() == Some(current) {
         return;
     }
-    std::thread::spawn(move || {
+    din_core::background(move || {
         unsafe {
             windows::Win32::UI::Shell::SHChangeNotify(
                 windows::Win32::UI::Shell::SHCNE_ASSOCCHANGED,

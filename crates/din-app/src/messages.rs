@@ -194,7 +194,7 @@ pub unsafe extern "system" fn controller_wnd_proc(
                 c.config.update_channel
             };
             let hwnd_raw = hwnd.0 as isize;
-            std::thread::spawn(move || {
+            din_core::background(move || {
                 let res = updater::check_latest_release(channel);
                 let payload = Box::into_raw(Box::new((channel, res)));
                 let _ = PostMessageW(

@@ -68,7 +68,7 @@ impl ThumbLoader {
         for _ in 0..threads {
             let shared = Arc::clone(&shared);
             let notify = notify.clone();
-            std::thread::spawn(move || {
+            din_core::background(move || {
                 while let Some(job) = shared.next() {
                     let thumb = HistoryStore::load_frame(&job.path)
                         .map(|frame| build_thumbnail(&frame, max_w, max_h));

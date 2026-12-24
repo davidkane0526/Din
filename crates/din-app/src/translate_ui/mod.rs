@@ -365,7 +365,7 @@ pub fn spawn_translate_window(
     }
 
     let hwnd_raw = hwnd.0 as isize;
-    std::thread::spawn(move || {
+    din_core::background(move || {
         let ocr = OcrManager::new(ocr_config_for_thread);
         let configured_name = ocr.active_engine().name().to_string();
         match ocr.recognize_with_provider(&frame_for_ocr) {

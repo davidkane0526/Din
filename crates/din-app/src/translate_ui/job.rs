@@ -74,7 +74,7 @@ pub fn trigger_translation_if_needed(hwnd: HWND, st: &mut TranslateWinState) {
     let full_text = st.ui.source_full_text.clone();
     let line_texts: Vec<String> = st.ui.lines.iter().map(|l| l.text.clone()).collect();
 
-    std::thread::spawn(move || {
+    din_core::background(move || {
         let prefer_ai_trans = ocr_config.provider == OcrProviderKind::AiVision;
         let ai_translator = AiTranslator::new(AiTranslatorConfig {
             protocol: ocr_config.ai_vision.protocol,

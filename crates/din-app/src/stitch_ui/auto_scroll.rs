@@ -113,7 +113,7 @@ impl AutoScrollController {
         self.last_progress = now;
         self.has_appended = false;
 
-        std::thread::spawn(move || {
+        din_core::background(move || {
             let timer = HighResWaitTimer::new();
             let mut driver = AutoScrollDriver::new(Instant::now());
             driver.start(Instant::now());

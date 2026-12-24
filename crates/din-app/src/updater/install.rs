@@ -172,7 +172,7 @@ pub fn report_started() {
         .map(|s| s.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_else(|| "din".into());
 
-    std::thread::spawn(move || {
+    din_core::background(move || {
         let old_prefix = format!("{stem}.old");
         for _ in 0..20 {
             let Ok(entries) = fs::read_dir(&dir) else {

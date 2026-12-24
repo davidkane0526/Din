@@ -195,9 +195,9 @@ impl SnapTracker {
 
         if !windows.is_empty() {
             let probe = Arc::clone(&shared);
-            std::thread::spawn(move || probe_loop(&probe));
+            din_core::background(move || probe_loop(&probe));
             let scan = Arc::clone(&shared);
-            std::thread::spawn(move || {
+            din_core::background(move || {
                 scan_windows(&scan, &targets);
                 // UIA 初始化失败等提前返回路径也不能让主线程空等。
                 scan.lock().popups_done = true;
