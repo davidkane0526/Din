@@ -1,5 +1,8 @@
 //! 截图历史窗口的列表状态、布局与绘制。
 
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use din_core::{tr, trf, CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
 
 use crate::appearance::active_palette;
@@ -7,16 +10,12 @@ use crate::controls::{
     button_width, draw_modern_button_themed, draw_panel_card_themed, ButtonStyle, ButtonVariant,
 };
 use crate::history::HistoryStore;
+use crate::history_thumbs::{blit_thumb_clipped, ThumbImage, ThumbJob, ThumbLoader};
+use crate::host::host;
 use crate::surface::Surface;
-use crate::text::{TextAlign, TextRun, TextStyle};
+use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{PanelTheme, ACCENT};
 use crate::widgets::fit_width;
-
-pub struct ThumbImage {
-    pub w: usize,
-    pub h: usize,
-    pub bgra: Vec<u8>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryControl {
@@ -41,61 +40,23 @@ pub fn kind_label(kind: &str) -> &str {
         "复制" => tr!("复制", "Copy"),
         "保存" => tr!("保存", "Save"),
         "贴图" => tr!("贴图", "Pin"),
+        "截图" => tr!("截图", "Capture"),
+        crate::history::RECOVERED => tr!("找回", "Found"),
         other => other,
     }
 }
 
-pub fn build_thumbnail(frame: &CapturedFrame, max_w: usize, max_h: usize) -> ThumbImage {
-    let sw = frame.width() as usize;
-    let sh = frame.height() as usize;
-    let ratio = (max_w as f32 / sw.max(1) as f32)
-        .min(max_h as f32 / sh.max(1) as f32)
-        .min(1.0);
-    let tw = ((sw as f32 * ratio).round() as usize).max(1);
-    let th = ((sh as f32 * ratio).round() as usize).max(1);
-    let mut bgra = vec![0u8; tw * th * 4];
-    for y in 0..th {
-        let sy = (y * sh / th).min(sh - 1);
-        let src_row = sy * sw * 4;
-        let dst_row = y * tw * 4;
-        for x in 0..tw {
-            let sx = (x * sw / tw).min(sw - 1);
-            let s_off = src_row + sx * 4;
-            let d_off = dst_row + x * 4;
-            bgra[d_off..d_off + 4].copy_from_slice(&frame.bgra[s_off..s_off + 4]);
-        }
-    }
-    ThumbImage { w: tw, h: th, bgra }
-}
-
-pub fn blit_thumb_clipped(
-    dst: &mut [u8],
-    dst_size: (usize, usize),
-    thumb: &ThumbImage,
-    pos: PhysicalPoint,
-    clip_y: (i32, i32),
-) {
-    let (dst_w, dst_h) = dst_size;
-    let (clip_top, clip_bottom) = clip_y;
-    for ty in 0..thumb.h {
-        let py = pos.y + ty as i32;
-        if py < clip_top || py >= clip_bottom || py < 0 || py >= dst_h as i32 {
-            continue;
-        }
-        let src_row = ty * thumb.w * 4;
-        let dst_row = py as usize * dst_w * 4;
-        for tx in 0..thumb.w {
-            let px = pos.x + tx as i32;
-            if px < 0 || px >= dst_w as i32 {
-                continue;
-            }
-            let s_off = src_row + tx * 4;
-            let d_off = dst_row + px as usize * 4;
-            dst[d_off] = thumb.bgra[s_off];
-            dst[d_off + 1] = thumb.bgra[s_off + 1];
-            dst[d_off + 2] = thumb.bgra[s_off + 2];
-            dst[d_off + 3] = 255;
-        }
+/// 卡片上的时间：今天的只写几点，今年的写月日，更早的写年月日。两者格式都是 `YYYY-MM-DD HH:MM`。
+fn time_label(then: &str, now: &str) -> String {
+    let (Some(day), Some(clock)) = (then.get(..10), then.get(11..)) else {
+        return then.to_string();
+    };
+    if now.starts_with(day) {
+        trf!("今天 {}", "Today {}", clock)
+    } else if now.get(..5) == day.get(..5) {
+        then[5..].to_string()
+    } else {
+        day.to_string()
     }
 }
 
@@ -105,7 +66,11 @@ pub struct HistoryModel {
     pub width: i32,
     pub height: i32,
     pub store: HistoryStore,
-    pub thumbs: Vec<Option<ThumbImage>>,
+    /// 已读好的缩略图，按记录号对应；打不开的也记下，不再反复读。
+    thumbs: Vec<(u64, Option<ThumbImage>)>,
+    loader: Option<ThumbLoader>,
+    /// 后台读好一张时调用，由窗口安排重绘。
+    notify: Arc<dyn Fn() + Send + Sync>,
     pub selected: Option<usize>,
     pub hovered: Option<HistoryControl>,
     pub scroll_y: i32,
@@ -115,13 +80,20 @@ pub struct HistoryModel {
 }
 
 impl HistoryModel {
-    pub fn new(store: HistoryStore, scale: f32, width: i32, height: i32) -> Self {
+    pub fn new(
+        store: HistoryStore,
+        scale: f32,
+        (width, height): (i32, i32),
+        notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
         let mut model = Self {
             scale,
             width,
             height,
             store,
             thumbs: Vec::new(),
+            loader: None,
+            notify,
             selected: None,
             hovered: None,
             scroll_y: 0,
@@ -133,26 +105,87 @@ impl HistoryModel {
         model
     }
 
-    /// 重新读取仓库并生成缩略图，选中项失效时回到第一条。
+    /// 重新读取仓库并回到顶部。
     pub fn reload(&mut self) {
-        self.store.reload();
-        let max_w = (260.0 * self.scale).round() as usize;
-        let max_h = (150.0 * self.scale).round() as usize;
-        self.thumbs = self
-            .store
-            .entries()
-            .iter()
-            .map(|e| HistoryStore::load_frame(&e.path).map(|f| build_thumbnail(&f, max_w, max_h)))
-            .collect();
-        if self.store.entries().is_empty() {
-            self.selected = None;
-        } else if self
-            .selected
-            .is_none_or(|idx| idx >= self.store.entries().len())
-        {
-            self.selected = Some(0);
-        }
+        self.sync();
         self.scroll_y = 0;
+    }
+
+    /// 与仓库对上：选中的仍是同一张（没了就选原位置），缺的缩略图交给后台读。
+    pub fn sync(&mut self) {
+        let id_at = |store: &HistoryStore, i: usize| store.entries().get(i).map(|e| e.id);
+        let was = self.selected.and_then(|i| id_at(&self.store, i));
+        self.store.reload();
+        let entries = self.store.entries();
+        self.selected = entries
+            .iter()
+            .position(|e| Some(e.id) == was)
+            .or(Some(
+                self.selected.unwrap_or(0).min(entries.len().max(1) - 1),
+            ))
+            .filter(|_| !entries.is_empty());
+
+        self.take_thumbs();
+        let entries = self.store.entries();
+        self.thumbs
+            .retain(|(id, _)| entries.iter().any(|e| e.id == *id));
+        let missing: Vec<ThumbJob> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| self.thumb(e.id).is_none())
+            .map(|(index, e)| ThumbJob {
+                index,
+                id: e.id,
+                path: e.path.clone(),
+            })
+            .collect();
+        // 比预览槽位略小，四周留一圈底色，不压住卡片边框。
+        let max = |dip: f32| (dip * self.scale).round() as usize;
+        let notify = Arc::clone(&self.notify);
+        self.loader = Some(ThumbLoader::start(
+            missing,
+            (max(236.0), max(122.0)),
+            move || notify(),
+        ));
+    }
+
+    fn thumb(&self, id: u64) -> Option<&Option<ThumbImage>> {
+        self.thumbs.iter().find(|(t, _)| *t == id).map(|(_, t)| t)
+    }
+
+    /// 收下后台刚读好的缩略图。
+    pub fn take_thumbs(&mut self) {
+        if let Some(loader) = &self.loader {
+            self.thumbs.extend(loader.take());
+        }
+    }
+
+    /// 还没读到的缩略图张数。
+    pub fn missing_thumbs(&self) -> usize {
+        let entries = self.store.entries();
+        entries
+            .iter()
+            .filter(|e| self.thumb(e.id).is_none())
+            .count()
+    }
+
+    pub fn delete_selected(&mut self) -> bool {
+        let Some(id) = self
+            .selected
+            .and_then(|i| self.store.entries().get(i))
+            .map(|e| e.id)
+        else {
+            return false;
+        };
+        self.store.delete(id);
+        // 窗口开着时又截过图，列表也会变，一并对上。
+        self.sync();
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.store.clear();
+        self.sync();
     }
 
     pub fn hit(&self, pt: PhysicalPoint) -> Option<HistoryControl> {
@@ -192,7 +225,11 @@ impl HistoryModel {
         let thumb_stage_h = (138.0 * s).round() as i32;
         let card_meta_h = (42.0 * s).round() as i32;
         let card_h = thumb_stage_h + card_meta_h;
-        let mut thumb_blits: Vec<(usize, i32, i32)> = Vec::new();
+        let mut thumb_blits: Vec<(u64, i32, i32)> = Vec::new();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let now = host().local_time(now);
 
         {
             let mut surface = if translucent {
@@ -234,6 +271,9 @@ impl HistoryModel {
                 let view_h = (h - header_h - footer_h).max(1);
                 self.max_scroll = (total_h - view_h).max(0);
                 self.scroll_y = self.scroll_y.clamp(0, self.max_scroll);
+                if let Some(loader) = &self.loader {
+                    loader.set_focus((self.scroll_y / (card_h + gap) * cols) as usize);
+                }
 
                 for (i, entry) in entries.iter().enumerate() {
                     let col = (i as i32) % cols;
@@ -258,10 +298,10 @@ impl HistoryModel {
                     );
                     surface.fill_rounded_rect(stage_rc, 7.0 * s, palette.hover);
 
-                    if let Some(Some(thumb)) = self.thumbs.get(i) {
+                    if let Some(Some(thumb)) = self.thumb(entry.id) {
                         let tx = stage_rc.x + (stage_rc.width as i32 - thumb.w as i32) / 2;
                         let ty = stage_rc.y + (stage_rc.height as i32 - thumb.h as i32) / 2;
-                        thumb_blits.push((i, tx, ty));
+                        thumb_blits.push((entry.id, tx, ty));
                     }
 
                     let border_c = if is_sel {
@@ -300,14 +340,25 @@ impl HistoryModel {
                             align: TextAlign::Center,
                             color: ACCENT,
                         });
+                        let time = time_label(&host().local_time(entry.timestamp), &now);
+                        let time_w =
+                            measure_text_width(&time, TextStyle::UiCaption, s).ceil() as i32 + 2;
+                        let time_x = cx + card_w - stage_pad - time_w;
+                        let size_x = badge_rc.right() + (8.0 * s).round() as i32;
                         texts.push(TextRun {
-                            x: badge_rc.right() + (8.0 * s).round() as i32,
+                            x: time_x,
                             y: meta_y,
-                            width: (cx + card_w
-                                - stage_pad
-                                - badge_rc.right()
-                                - (8.0 * s).round() as i32)
-                                .max(60),
+                            width: time_w,
+                            height: card_meta_h,
+                            text: time,
+                            style: TextStyle::UiCaption,
+                            align: TextAlign::Left,
+                            color: palette.text_hint,
+                        });
+                        texts.push(TextRun {
+                            x: size_x,
+                            y: meta_y,
+                            width: (time_x - size_x - (6.0 * s).round() as i32).max(40),
                             height: card_meta_h,
                             text: format!("{} × {}", entry.width, entry.height),
                             style: TextStyle::UiSemibold,
@@ -335,8 +386,8 @@ impl HistoryModel {
         }
 
         // 2. 将真实缩略图像素贴入各预览槽位（自动裁剪在顶栏与底栏之间）
-        for (idx, tx, ty) in thumb_blits {
-            if let Some(Some(thumb)) = self.thumbs.get(idx) {
+        for (id, tx, ty) in thumb_blits {
+            if let Some(Some(thumb)) = self.thumb(id) {
                 blit_thumb_clipped(
                     bgra,
                     (w as usize, h as usize),
@@ -608,5 +659,71 @@ impl HistoryModel {
         }
 
         texts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn card_time_is_short_for_recent_shots() {
+        din_core::set_lang(din_core::Lang::Zh);
+        let label = |t| time_label(t, "2026-12-24 14:30");
+        assert_eq!(label("2026-12-24 09:05"), "今天 09:05");
+        assert_eq!(label("2026-12-23 23:59"), "12-23 23:59");
+        assert_eq!(label("2025-12-24 14:30"), "2025-12-24");
+    }
+
+    /// 50 张 4K 原图：列表要马上能画，缩略图随后补齐，期间可以滚动、删除和关闭。
+    #[test]
+    fn window_is_ready_before_the_thumbnails() {
+        let dir = std::env::temp_dir().join(format!("din_hist_view_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bounds = PhysicalRect::new(0, 0, 3840, 2160);
+        let frame = CapturedFrame::new(bounds, vec![0x80; 3840 * 2160 * 4]).unwrap();
+        let png = frame.encode_png().unwrap();
+        let mut store = HistoryStore::open(dir.clone());
+        for _ in 0..50 {
+            store.record_png(&png, (3840, 2160), "复制", 50).unwrap();
+        }
+
+        let started = Instant::now();
+        let mut model = HistoryModel::new(store, 1.0, (860, 600), Arc::new(|| {}));
+        let elapsed = started.elapsed();
+        let mut pixels = vec![0u8; 860 * 600 * 4];
+        let texts = model.render(&mut pixels, false);
+        assert!(model.missing_thumbs() > 40, "没有等缩略图就画出来");
+        assert!(elapsed < Duration::from_millis(200), "{elapsed:?}");
+        assert!(texts.iter().any(|t| t.text == "3840 × 2160"));
+
+        // 滚到底部，那里的先读。
+        model.scroll_y = i32::MAX;
+        model.render(&mut pixels, false);
+        let wait = |model: &mut HistoryModel, left: usize| {
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while model.missing_thumbs() > left {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+                model.take_thumbs();
+            }
+        };
+        wait(&mut model, 35);
+        let ids: Vec<u64> = model.store.entries().iter().map(|e| e.id).collect();
+        assert!(ids[41..].iter().all(|id| model.thumb(*id).is_some()));
+
+        // 删掉一张后，其余缩略图仍对得上，也不会重读。
+        let had = 50 - model.missing_thumbs();
+        model.selected = Some(45);
+        assert!(model.delete_selected());
+        assert_eq!(
+            (model.store.entries().len(), model.selected),
+            (49, Some(45))
+        );
+        assert!(49 - model.missing_thumbs() + 1 >= had);
+        assert!(model.thumb(ids[45]).is_none() && model.thumb(ids[46]).is_some());
+        drop(model);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

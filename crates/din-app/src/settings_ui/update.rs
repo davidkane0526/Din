@@ -127,7 +127,7 @@ pub fn start_check_or_install_update(hwnd: HWND, st: &mut SettingsState) {
     if let Some(tag) = st.ui.update_available.clone() {
         st.ui.update_installing = true;
         st.ui.update_status = Some((true, trf!("正在更新至 {tag}", "Updating to {tag}"), None));
-        std::thread::spawn(move || install_in_background(&tag, &tx));
+        din_core::background(move || install_in_background(&tag, &tx));
         return;
     }
 
@@ -136,7 +136,7 @@ pub fn start_check_or_install_update(hwnd: HWND, st: &mut SettingsState) {
     // 检查状态由按钮自身呈现，清掉上一次的结果文字。
     st.ui.update_status = None;
     let channel = st.ui.config.update_channel;
-    std::thread::spawn(move || {
+    din_core::background(move || {
         let res = check_latest_release(channel);
         sync_cached_from_check_result(&res);
         match res {

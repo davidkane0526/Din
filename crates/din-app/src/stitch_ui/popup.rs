@@ -70,6 +70,7 @@ pub fn update_direction_popup_placement(state: &mut StitchSessionState) -> bool 
 }
 
 /// 界面快照脚本用：展开长截图条上的方向菜单。
+#[cfg(feature = "ui-snapshots")]
 pub fn debug_open_popup() {
     ACTIVE_STITCH.with(|slot| {
         if let Some(state) = slot.borrow_mut().as_mut() {

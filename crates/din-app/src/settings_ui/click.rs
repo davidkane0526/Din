@@ -154,6 +154,11 @@ pub unsafe fn on_left_down(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                     st.ui.config.pin_default_topmost = !st.ui.config.pin_default_topmost;
                     persist_config(st, tr!("贴图默认置顶设置已保存", "Default for new pins saved"), false);
                 }
+                Some((ControlId::CheckRestorePins, _)) => {
+                    st.ui.open_dropdown = None;
+                    st.ui.config.restore_pins = !st.ui.config.restore_pins;
+                    persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
+                }
                 Some((ControlId::CheckTextOutline, _)) => {
                     st.ui.open_dropdown = None;
                     st.ui.config.annotation.text_outline = !st.ui.config.annotation.text_outline;
@@ -255,8 +260,12 @@ pub unsafe fn on_left_down(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 Some((ControlId::ExportConfig, _)) => {
                     st.ui.open_dropdown = None;
                     modal_action = Some(ModalDialogAction::ExportConfig {
-                        toml: st.ui.config.to_toml_string(),
+                        toml: st.ui.config.export_toml(st.ui.export_api_key),
                     });
+                }
+                Some((ControlId::CheckExportApiKey, _)) => {
+                    st.ui.open_dropdown = None;
+                    st.ui.export_api_key = !st.ui.export_api_key;
                 }
                 Some((ControlId::ImportConfig, _)) => {
                     st.ui.open_dropdown = None;
@@ -424,7 +433,7 @@ pub unsafe fn on_left_down(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                         st.ui.ai_testing = true;
                         st.ui.ai_test_status = None;
                         let hwnd_raw = hwnd.0 as isize;
-                        std::thread::spawn(move || {
+                        din_core::background(move || {
                             let res = engine.test_connection().map_err(|e| e.to_string());
                             let payload = Box::into_raw(Box::new(res));
                             unsafe {

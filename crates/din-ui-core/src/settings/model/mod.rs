@@ -50,6 +50,8 @@ pub struct SettingsModel {
     pub tracking: bool,
     pub confirm_reset: bool,
     pub show_ai_api_key: bool,
+    /// 导出配置时是否带上 AI Key；每次打开设置都从不带开始。
+    pub export_api_key: bool,
     pub saved_notice: Option<(NoticeKind, String)>,
     pub ai_testing: bool,
     pub ai_test_status: Option<(bool, String)>,
@@ -91,6 +93,7 @@ impl SettingsModel {
             tracking: Default::default(),
             confirm_reset: Default::default(),
             show_ai_api_key: Default::default(),
+            export_api_key: Default::default(),
             saved_notice: Default::default(),
             ai_testing: Default::default(),
             ai_test_status: Default::default(),

@@ -48,6 +48,7 @@ pub struct TabView<'a> {
     pub active_hotkeys: &'a ActiveHotkeys,
     pub recording_hotkey: Option<HotkeyTarget>,
     pub show_ai_api_key: bool,
+    pub export_api_key: bool,
     pub ai_testing: bool,
     pub ai_test_status: Option<&'a (bool, String)>,
     pub update_checking: bool,
@@ -59,6 +60,7 @@ pub struct TabView<'a> {
     pub ocr: OcrEngineStatus,
     /// 一行短状态 + 是否正常。
     pub material_status: (&'a str, bool),
+    pub version: &'a str,
     pub confirm_reset: bool,
 }
 

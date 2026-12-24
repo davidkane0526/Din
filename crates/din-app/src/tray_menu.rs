@@ -242,6 +242,7 @@ fn invoke(hit: (usize, Option<usize>)) {
 }
 
 /// 界面快照脚本用：像用户点了某一项那样关闭菜单并执行命令（走和真实点击一样的路径）。
+#[cfg(feature = "ui-snapshots")]
 pub fn debug_invoke_command(cmd: usize) -> bool {
     let target = MENU.with(|slot| {
         let mut guard = slot.borrow_mut();

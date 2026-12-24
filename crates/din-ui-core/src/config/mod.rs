@@ -2,6 +2,7 @@ mod data_dir;
 mod keys;
 mod material;
 mod read;
+mod store;
 mod write;
 
 use self::data_dir::default_save_dir;
@@ -17,7 +18,6 @@ use crate::theme::{MaterialTint, ThemeMode};
 use crate::update::UpdateChannel;
 use din_core::{parse_hotkey, DEFAULT_CAPTURE_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS};
 use din_core::{BlendPolicy, GlassStyle, Lang, MaterialKind, PhysicalRect};
-use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -39,6 +39,8 @@ pub struct AppConfig {
     pub pin_glow_display: String,
     pub pin_double_click: String,
     pub pin_default_topmost: bool,
+    /// 退出时记下还开着的贴图，下次启动摆回原处。
+    pub restore_pins: bool,
     pub ocr_engine: String,
     pub ocr_fallback_windows: bool,
     pub local_ocr_bridge: String,
@@ -152,6 +154,7 @@ impl Default for AppConfig {
             pin_glow_display: "always".into(),
             pin_double_click: "close".into(),
             pin_default_topmost: true,
+            restore_pins: true,
             record_format: "mp4".into(),
             record_fps: 30,
             material_kind: "desktop_acrylic".into(),
@@ -233,10 +236,7 @@ impl AppConfig {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        let Ok(content) = fs::read_to_string(path) else {
-            return Self::default();
-        };
-        Self::from_toml_str(&content)
+        store::load(path).map_or_else(Self::default, |text| Self::from_toml_str(&text))
     }
 
     /// 让本配置的界面语言立即生效；水印仍是默认文字时一并换成当前语言，用户自己写的不动。
@@ -259,10 +259,7 @@ impl AppConfig {
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, self.to_toml_string())
+        store::save(path, &self.to_toml_string())
     }
 
     /// 记录最近取色值（去重并置顶，最多保留 10 条）。

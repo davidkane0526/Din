@@ -17,6 +17,7 @@ mod worker;
 use self::bar::bar_wnd_proc;
 use self::hud_render::InputHudOverlay;
 use self::hud_state::{InputHudShared, LowLevelInputHook};
+#[cfg(feature = "ui-snapshots")]
 pub use self::popup::debug_open_popup;
 use self::popup::{record_popup_wnd_proc, render_active_popup, set_active_popup};
 use self::present::present_record_bar;

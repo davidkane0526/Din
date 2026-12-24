@@ -1,9 +1,7 @@
 //! 关于页。
 
 use super::super::controls::PageCtx;
-use super::super::{
-    update_channel_index, ControlId, DropdownId, HitItem, CURRENT_VERSION, UPDATE_CHANNEL_OPTIONS,
-};
+use super::super::{update_channel_index, ControlId, DropdownId, HitItem, UPDATE_CHANNEL_OPTIONS};
 use super::TabView;
 use crate::controls::{
     button_width, draw_modern_button_themed, draw_panel_card_themed, draw_progress_button,
@@ -60,7 +58,7 @@ pub fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) 
         });
         badge_right = brc.x - (8.0 * s).round() as i32;
     }
-    let ver_label = format!("v{CURRENT_VERSION}");
+    let ver_label = format!("v{}", view.version);
     let ver_tw = measure_text_width(&ver_label, TextStyle::MonoSemibold, s).ceil() as i32;
     let ver_w = ver_tw + (22.0 * s).round() as i32;
     let ver_rc = PhysicalRect::new(badge_right - ver_w, badge_y, ver_w as u32, badge_h as u32);
@@ -129,7 +127,7 @@ pub fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) 
     ry += pt.row_h;
 
     // 更新通道
-    let on_beta = is_beta_version(CURRENT_VERSION);
+    let on_beta = is_beta_version(view.version);
     ctx.segmented_row(
         ry,
         tr!("更新通道", "Update channel"),

@@ -70,6 +70,7 @@ fn config_round_trip_preserves_fields() {
         pin_glow_display: "hover".into(),
         pin_double_click: "reset".into(),
         pin_default_topmost: false,
+        restore_pins: false,
         record_format: "gif".into(),
         record_fps: 15,
         material_kind: "persistent_acrylic".into(),
@@ -224,6 +225,9 @@ fn migrate_data_dir_moves_config_and_rewrites_history_index() {
     )
     .unwrap();
 
+    fs::create_dir_all(old_dir.join("pins")).unwrap();
+    fs::write(old_dir.join("pins/pin_7.png"), b"pin").unwrap();
+
     let used_existing = migrate_data_dir_files(&old_dir, &new_dir).unwrap();
     assert!(!used_existing);
     assert!(new_dir.join("config.toml").is_file());
@@ -237,6 +241,7 @@ fn migrate_data_dir_moves_config_and_rewrites_history_index() {
             .to_string_lossy()
             .to_string()
     ));
+    assert_eq!(fs::read(new_dir.join("pins/pin_7.png")).unwrap(), b"pin");
     assert!(!old_dir.exists());
 
     let _ = fs::remove_dir_all(&base);
@@ -277,4 +282,24 @@ fn legacy_material_config_copies_light_set_to_dark() {
     assert_eq!(split.dark_material_tint, "auto");
     assert_eq!(split.material_set(true).kind, "aero");
     assert_eq!(split.material_set(false).kind, "mica");
+}
+
+#[test]
+fn exported_config_leaves_out_the_api_key_unless_asked() {
+    let current = AppConfig {
+        ai_ocr_api_key: "sk-secret".into(),
+        ai_ocr_endpoint: "https://api.example.com/v1".into(),
+        file_prefix: "Mine".into(),
+        ..Default::default()
+    };
+    let shared = current.export_toml(false);
+    assert!(!shared.contains("sk-secret"));
+    assert!(shared.contains("api.example.com"));
+    assert!(current.export_toml(true).contains("sk-secret"));
+
+    // 导入自己默认导出的文件，本机的 Key 还在。
+    assert_eq!(current.import_toml(&shared), current);
+    // 别人的配置指向另一个服务时，不能带着自己的 Key 过去。
+    let other = shared.replace("api.example.com", "api.other.test");
+    assert_eq!(current.import_toml(&other).ai_ocr_api_key, "");
 }

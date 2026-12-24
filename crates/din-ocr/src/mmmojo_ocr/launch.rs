@@ -85,14 +85,12 @@ pub(crate) fn resolve_effective_runtime_dir(dir: &Path) -> Option<PathBuf> {
     if dir.join(mojo_name).is_file() {
         return Some(dir.to_path_buf());
     }
-    let mut subdirs: Vec<PathBuf> = std::fs::read_dir(dir)
+    std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_dir() && p.join(mojo_name).is_file())
-        .collect();
-    subdirs.sort_by(|a, b| crate::local_ocr::natural_path_cmp(a, b));
-    subdirs.pop()
+        .max_by(|a, b| crate::local_ocr::natural_path_cmp(a, b))
 }
 
 /// 仅匹配微信 4.x 的宿主页程序，禁止将 3.x 的 `WeChat.exe` 误配给 `wxocr.dll` 导致子进程秒退断开。

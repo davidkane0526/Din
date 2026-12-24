@@ -127,7 +127,7 @@ impl SharedState {
         let pending = Arc::clone(&self.pending_qr);
         let cancel = Arc::clone(&self.qr_cancel);
         let notify_raw = self.windows[0].0 as isize;
-        std::thread::spawn(move || {
+        din_core::background(move || {
             let results = din_ocr::decode_qr_bgra(&cropped.bgra, cropped.width(), cropped.height());
             if cancel.load(Ordering::Relaxed) {
                 return;
@@ -411,8 +411,8 @@ impl ActiveOverlay {
         })
     }
 
-    /// 确认复制当前选区（或当前悬停吸附区域 / 全屏）到剪贴板并结束蒙层。
     /// 界面快照脚本用：直接改截图会话的状态（选中工具、展开菜单等）并重绘。
+    #[cfg(feature = "ui-snapshots")]
     pub fn debug_with_session(&self, f: impl FnOnce(&mut CaptureSession)) {
         if let Some(inner) = &self.inner {
             let mut shared = inner.shared.borrow_mut();
@@ -421,6 +421,7 @@ impl ActiveOverlay {
         }
     }
 
+    /// 确认复制当前选区（或当前悬停吸附区域 / 全屏）到剪贴板并结束蒙层。
     pub fn confirm_copy(&self) -> bool {
         let Some(inner) = &self.inner else {
             return false;

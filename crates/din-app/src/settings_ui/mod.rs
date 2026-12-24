@@ -8,6 +8,7 @@
 
 mod actions;
 mod click;
+#[cfg(feature = "ui-snapshots")]
 mod debug;
 mod keys;
 mod mouse;
@@ -16,6 +17,7 @@ mod window;
 
 use self::actions::{persist_config, set_notice};
 use self::click::on_left_down;
+#[cfg(feature = "ui-snapshots")]
 pub use self::debug::{
     debug_close, debug_open_dropdown, debug_pick_language, debug_search, debug_select_tab,
     debug_show_update, debug_tab_count, debug_with_config,
@@ -274,6 +276,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         translucent,
         material_status: &material_status,
         material_ok,
+        version: CURRENT_VERSION,
         ocr: ocr_engine_status(&st.ui),
     };
     let texts = st.ui.render_content(&mut st.bgra, &env);

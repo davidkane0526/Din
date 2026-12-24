@@ -28,6 +28,20 @@ impl AppConfig {
         Self::from_toml_str_with_language(src, "zh")
     }
 
+    /// 导入一份导出的配置，文件里没写界面语言时沿用当前的。
+    ///
+    /// 默认导出的文件不带 AI Key，导入回来不能把本机的 Key 清掉；但服务地址不同时不沿用，
+    /// 以免把 Key 发给别人的服务器。
+    pub fn import_toml(&self, src: &str) -> Self {
+        let mut cfg = Self::from_toml_str_with_language(src, &self.language);
+        let same_service = cfg.ai_ocr_endpoint == self.ai_ocr_endpoint
+            && cfg.ai_ocr_protocol == self.ai_ocr_protocol;
+        if cfg.ai_ocr_api_key.is_empty() && same_service {
+            cfg.ai_ocr_api_key.clone_from(&self.ai_ocr_api_key);
+        }
+        cfg
+    }
+
     /// 解析配置；文件里没写界面语言时用 `fallback_language`（导入旧配置时传当前语言）。
     pub fn from_toml_str_with_language(src: &str, fallback_language: &str) -> Self {
         let mut cfg = Self {
@@ -361,6 +375,11 @@ impl AppConfig {
                 "pin_default_topmost" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.pin_default_topmost = b;
+                    }
+                }
+                "restore_pins" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.restore_pins = b;
                     }
                 }
                 "ocr_engine" => {

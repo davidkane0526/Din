@@ -11,15 +11,17 @@ use crate::host::Screen;
 use crate::overlay::{ActiveOverlay, OverlayOptions};
 use crate::session::CaptureOutcome;
 use crate::settings_ui::ActiveHotkeys;
-use din_core::{tr, trf, virtual_bounds, CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_core::{tr, trf, virtual_bounds, CapturedFrame, LazyPng, PhysicalPoint, PhysicalRect};
 use din_core::{ScreenCapture, Tray};
 use din_platform::{
-    save_png_with_dialog, write_image_to_clipboard, write_text_to_clipboard, SnapTracker, TrayIcon,
-    WindowHotkeys,
+    save_png_with_dialog, write_bitmap_with_lazy_png, write_text_to_clipboard, ClipboardBitmap,
+    SnapTracker, TrayIcon, WindowHotkeys,
 };
+use din_ui_core::archive::{self, ArchiveJob};
 use din_ui_core::hotkeys::Hotkeys;
 use din_ui_core::pin_viewport::PinViewport;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 use tracing::{error, info, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -33,7 +35,8 @@ pub struct AppController {
     pub overlay_quick_copy: bool,
     pub editing_pin: Option<HWND>,
     pub config: AppConfig,
-    pub history: HistoryStore,
+    /// 截图历史所在的文件夹，数据目录切换后跟着换。
+    pub history_dir: PathBuf,
 }
 
 impl AppController {
@@ -90,9 +93,9 @@ impl AppController {
             || self.config.dark_material_blur != next.dark_material_blur
             || self.config.dark_material_opacity != next.dark_material_opacity
             || self.config.dark_material_tint != next.dark_material_tint;
-        let expected_history_dir = AppConfig::app_data_dir().join("history");
-        if self.history.root() != expected_history_dir {
-            self.history = HistoryStore::open(expected_history_dir);
+        let history_dir = HistoryStore::default_dir();
+        if self.history_dir != history_dir {
+            self.history_dir = history_dir;
             history_ui::refresh_if_open();
         }
         pin::apply_pin_preferences(
@@ -104,6 +107,12 @@ impl AppController {
             &next.pin_double_click,
             next.pin_default_topmost,
         );
+        let restore_changed = self.config.restore_pins != next.restore_pins;
+        if restore_changed {
+            // 关掉时连已经存下的图片一起删掉。
+            pin::set_restore_enabled(next.restore_pins);
+            pin::save_open_pins();
+        }
         self.config = next;
         if material_changed {
             material_host::set_active_config(self.config.material_config());
@@ -159,26 +168,19 @@ impl AppController {
         }
     }
 
-    pub fn archive_capture(&mut self, frame: &CapturedFrame, kind: &str, auto_save: bool) {
-        if let Err(err) = self
-            .history
-            .record_frame(frame, kind, self.config.history_limit)
-        {
-            error!("failed to record capture history: {err}");
-        }
-        if auto_save && self.config.auto_save {
-            let dir = PathBuf::from(&self.config.save_dir);
-            if std::fs::create_dir_all(&dir).is_ok() {
-                let path = dir.join(self.config.format_auto_save_filename());
-                if let Ok(bytes) = frame.encode_png() {
-                    if let Err(err) = std::fs::write(&path, bytes) {
-                        error!("auto-save PNG failed: {err}");
-                    } else {
-                        info!(path = %path.display(), "auto-saved screenshot");
-                    }
-                }
-            }
-        }
+    /// 把截图交给后台写进历史，按设置再自动保存一份。
+    pub fn archive_capture(&self, png: Arc<LazyPng>, kind: &'static str, auto_save: bool) {
+        let auto_save = (auto_save && self.config.auto_save).then(|| {
+            PathBuf::from(&self.config.save_dir).join(self.config.format_auto_save_filename())
+        });
+        let job = ArchiveJob {
+            png,
+            kind,
+            history_dir: self.history_dir.clone(),
+            history_limit: self.config.history_limit,
+            auto_save,
+        };
+        archive::submit(job, |err| error!("failed to archive capture: {err}"));
     }
 
     /// 一键框选复制到剪贴板：若当前正处于截图蒙层中，直接将当前选区/悬停区域复制到剪贴板；
@@ -342,16 +344,26 @@ impl AppController {
 
         // 先销毁所有全屏置顶 Overlay，再持久化标注样式偏好并执行剪贴板/保存/贴图动作。
         let (snapshot, outcome, next_prefs) = overlay.take_result();
-        if self.config.annotation != next_prefs {
-            self.config.annotation = next_prefs;
-            if let Err(err) = self.config.save() {
-                warn!("failed to persist annotation prefs: {err}");
-            }
+        let prefs_changed = self.config.annotation != next_prefs;
+        self.config.annotation = next_prefs;
+        // 复制时剪贴板最急，设置等写完剪贴板再存。
+        let copying = matches!(outcome, Some(CaptureOutcome::CopyImage(_)));
+        if prefs_changed && !copying {
+            self.save_prefs();
         }
         if let Some(outcome) = outcome {
             self.handle_capture_outcome(snapshot, outcome, editing_pin, quick_copy);
         }
+        if prefs_changed && copying {
+            self.save_prefs();
+        }
         memory::reclaim_with_overlay_state(false);
+    }
+
+    fn save_prefs(&self) {
+        if let Err(err) = self.config.save() {
+            warn!("failed to persist annotation prefs: {err}");
+        }
     }
 
     pub fn handle_capture_outcome(
@@ -377,38 +389,11 @@ impl AppController {
                 Err(err) => error!("failed to copy color: {err}"),
             },
             CaptureOutcome::CopyImage(rect) => {
+                if let Some(cropped) = capture_image(snapshot, rect) {
+                    self.copy_capture(cropped, quick_copy);
+                }
                 if editing_pin.is_none() {
                     self.remember_selection(rect);
-                }
-                let Some(cropped) = capture_image(snapshot, rect) else {
-                    return;
-                };
-                self.archive_capture(&cropped, "复制", true);
-                match write_image_to_clipboard(&cropped) {
-                    Ok(()) => {
-                        if quick_copy {
-                            toast::show_pill_toast(trf!(
-                                "已复制到剪贴板 · {} × {}",
-                                "Copied to clipboard · {} × {}",
-                                cropped.width(),
-                                cropped.height()
-                            ));
-                        }
-                        info!(
-                            width = cropped.width(),
-                            height = cropped.height(),
-                            quick_copy,
-                            "copied screenshot to clipboard"
-                        );
-                    }
-                    Err(err) => {
-                        error!("clipboard write failed: {err}");
-                        if quick_copy {
-                            toast::show_pill_toast(
-                                tr!("写入剪贴板失败", "Couldn't write to the clipboard").into(),
-                            );
-                        }
-                    }
                 }
             }
             CaptureOutcome::SaveImage(rect) => {
@@ -418,7 +403,8 @@ impl AppController {
                 let Some(cropped) = capture_image(snapshot, rect) else {
                     return;
                 };
-                self.archive_capture(&cropped, "保存", false);
+                let png = Arc::new(LazyPng::new(cropped.clone()));
+                self.archive_capture(png, "保存", false);
                 match save_png_with_dialog(self.hwnd, &cropped) {
                     Ok(Some(path)) => info!(path = %path.display(), "saved screenshot"),
                     Ok(None) => info!("save dialog dismissed"),
@@ -432,7 +418,8 @@ impl AppController {
                 let Some(cropped) = capture_image(snapshot, rect) else {
                     return;
                 };
-                self.archive_capture(&cropped, "贴图", true);
+                let png = Arc::new(LazyPng::new(cropped.clone()));
+                self.archive_capture(png, "贴图", true);
                 if let Some(pin_hwnd) = editing_pin {
                     match pin::replace_pin_frame(pin_hwnd, cropped) {
                         Ok(()) => {
@@ -471,6 +458,31 @@ impl AppController {
                     Err(err) => error!("failed to start screen recording: {err}"),
                 }
             }
+        }
+    }
+
+    /// 先写剪贴板，再把同一份图交给后台归档。
+    fn copy_capture(&self, frame: CapturedFrame, quick_copy: bool) {
+        let (width, height) = (frame.width(), frame.height());
+        let bitmap = ClipboardBitmap::new(&frame);
+        let png = Arc::new(LazyPng::new(frame));
+        let written = write_bitmap_with_lazy_png(&bitmap, Arc::clone(&png));
+        self.archive_capture(png, "复制", true);
+        let notice = match written {
+            Ok(()) => {
+                info!(width, height, quick_copy, "copied screenshot to clipboard");
+                trf!(
+                    "已复制到剪贴板 · {width} × {height}",
+                    "Copied to clipboard · {width} × {height}"
+                )
+            }
+            Err(err) => {
+                error!("clipboard write failed: {err}");
+                tr!("写入剪贴板失败", "Couldn't write to the clipboard").into()
+            }
+        };
+        if quick_copy {
+            toast::show_pill_toast(notice);
         }
     }
 

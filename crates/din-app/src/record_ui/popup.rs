@@ -73,6 +73,7 @@ pub fn set_active_popup(state: &mut RecordSessionState, next: Option<RecordPopup
 }
 
 /// 界面快照脚本用：依次展开录制条上的四个选项菜单。
+#[cfg(feature = "ui-snapshots")]
 pub fn debug_open_popup(nth: usize) {
     const KINDS: [RecordPopupKind; 4] = [
         RecordPopupKind::Delay,

@@ -1,7 +1,9 @@
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use din_core::tr;
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError, SurfaceRole};
+use din_ui_core::archive;
 use din_ui_core::history_view::{HistoryControl, HistoryModel};
 use tracing::error;
 use windows::core::w;
@@ -9,11 +11,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, GetSystemMetrics, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, GetClientRect, GetSystemMetrics, PostMessageW, RegisterClassW,
     SetForegroundWindow, SetWindowTextW, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW,
     MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT,
-    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    WM_SETCURSOR, WM_SIZE, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::floating_ui::Win32Window;
@@ -28,6 +30,10 @@ use crate::text::FontSet;
 use din_ui_core::window::FloatingWindow;
 
 const HISTORY_CLASS: windows::core::PCWSTR = w!("Din.HistoryWindow");
+/// 后台读好了一张缩略图。
+const WM_HISTORY_THUMB: u32 = WM_USER + 150;
+/// 刚截的图已经写进历史。
+const WM_HISTORY_SYNC: u32 = WM_USER + 151;
 
 struct HistoryWinState {
     hwnd: HWND,
@@ -105,6 +111,7 @@ pub fn open_history_window() -> Result<(), PlatformError> {
             let _ = SetForegroundWindow(hwnd);
             let _ = InvalidateRect(hwnd, None, false);
         }
+        sync_after_archive(hwnd);
         return Ok(());
     }
 
@@ -156,13 +163,15 @@ pub fn open_history_window() -> Result<(), PlatformError> {
     let ch = (rc.bottom - rc.top).max(1);
 
     let material = WindowMaterial::new_panel(hwnd, SurfaceRole::MainPanel);
+    let raw = hwnd.0 as isize;
+    let notify = Arc::new(move || post(raw, WM_HISTORY_THUMB));
     let state = HistoryWinState {
         hwnd,
         material,
         fonts: FontSet::new(scale),
         bgra: vec![0u8; (cw as usize) * (ch as usize) * 4],
         tracking: false,
-        ui: HistoryModel::new(HistoryStore::open_default(), scale, cw, ch),
+        ui: HistoryModel::new(HistoryStore::open_default(), scale, (cw, ch), notify),
     };
 
     HISTORY_WIN.with(|slot| {
@@ -181,7 +190,27 @@ pub fn open_history_window() -> Result<(), PlatformError> {
     unsafe {
         let _ = InvalidateRect(hwnd, None, false);
     }
+    sync_after_archive(hwnd);
     Ok(())
+}
+
+/// 从后台线程通知窗口；窗口已关闭时消息直接丢掉。
+fn post(hwnd: isize, msg: u32) {
+    unsafe {
+        let _ = PostMessageW(HWND(hwnd as *mut _), msg, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// 刚截的图可能还在后台写：窗口不等它，写完再补进列表。
+fn sync_after_archive(hwnd: HWND) {
+    if archive::is_idle() {
+        return;
+    }
+    let raw = hwnd.0 as isize;
+    din_core::background(move || {
+        archive::wait_idle();
+        post(raw, WM_HISTORY_SYNC);
+    });
 }
 
 fn render_history(st: &mut HistoryWinState, hdc: HDC) {
@@ -210,6 +239,19 @@ unsafe extern "system" fn history_wnd_proc(
                 .unwrap_or(1.0);
             mmi.ptMinTrackSize.x = (680.0 * s).round() as i32;
             mmi.ptMinTrackSize.y = (460.0 * s).round() as i32;
+            LRESULT(0)
+        }
+        WM_HISTORY_THUMB | WM_HISTORY_SYNC => {
+            HISTORY_WIN.with(|slot| {
+                if let Some(st) = slot.borrow_mut().as_mut() {
+                    if msg == WM_HISTORY_SYNC {
+                        st.ui.sync();
+                    } else {
+                        st.ui.take_thumbs();
+                    }
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            });
             LRESULT(0)
         }
         WM_SIZE => {
@@ -344,33 +386,21 @@ unsafe extern "system" fn history_wnd_proc(
                     }
                     HistoryControl::Refresh => {
                         st.ui.reload();
+                        sync_after_archive(hwnd);
                         st.ui.toast = Some(tr!("已刷新历史列表", "History refreshed"));
                         let _ = InvalidateRect(hwnd, None, false);
                         None
                     }
                     HistoryControl::ClearAll => {
-                        st.ui.store.clear();
-                        st.ui.thumbs.clear();
-                        st.ui.selected = None;
+                        st.ui.clear();
                         st.ui.toast = Some(tr!("已清空历史记录", "History cleared"));
                         let _ = InvalidateRect(hwnd, None, false);
                         None
                     }
                     HistoryControl::Delete => {
-                        if let Some(idx) = st.ui.selected {
-                            if let Some(id) = st.ui.store.entries().get(idx).map(|e| e.id) {
-                                st.ui.store.delete(id);
-                                if idx < st.ui.thumbs.len() {
-                                    st.ui.thumbs.remove(idx);
-                                }
-                                if st.ui.store.entries().is_empty() {
-                                    st.ui.selected = None;
-                                } else {
-                                    st.ui.selected = Some(idx.min(st.ui.store.entries().len() - 1));
-                                }
-                                st.ui.toast = Some(tr!("已删除选中记录", "Screenshot deleted"));
-                                let _ = InvalidateRect(hwnd, None, false);
-                            }
+                        if st.ui.delete_selected() {
+                            st.ui.toast = Some(tr!("已删除选中记录", "Screenshot deleted"));
+                            let _ = InvalidateRect(hwnd, None, false);
                         }
                         None
                     }

@@ -48,6 +48,19 @@ jobs:
       - name: Run headless demo host
         run: cargo run -p din-demo -- demo-out
 
+      # 设置、截图工具栏、历史和翻译窗口与仓库里的标准图逐像素比较。
+      # 有意改了界面时运行 `cargo run -p din-demo -- update`，把新图一起提交。
+      - name: Compare UI with baseline images
+        run: cargo run -p din-demo -- check ui-diff
+
+      - name: Upload UI differences
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-diff
+          path: ui-diff
+          if-no-files-found: ignore
+
       - name: Upload demo images
         uses: actions/upload-artifact@v4
         with:
@@ -173,13 +186,16 @@ jobs:
       - name: Check binary size (<= 2 MiB)
         shell: pwsh
         run: |
+          $limit = 2097152
           $size = (Get-Item dist/din.exe).Length
-          Write-Host "din.exe size: $size bytes (limit 2097152)"
-          Write-Host "::notice title=din.exe size::$size bytes (limit 2097152)"
-          if ($size -gt 2097152) {
-            Write-Error "din.exe 超过 2 MiB 上限：$size > 2097152"
+          $left = $limit - $size
+          if ($left -lt 0) {
+            Write-Error "din.exe 超过 2 MiB 上限：$size > $limit"
             exit 1
           }
+          # 少于 16 KB 时提醒先腾空间，免得下一个功能做完才发现放不下。
+          $level = if ($left -lt 16384) { "warning" } else { "notice" }
+          Write-Host "::$level title=din.exe size::$size bytes, $left bytes left (limit $limit)"
 
       - name: Extract Release Notes from CHANGELOG
         if: env.RELEASE_TAG != ''
@@ -230,27 +246,51 @@ jobs:
             dist/Din-Setup-*.exe
             dist/Din-Setup-*.exe.sha256
 
-  # 界面截图只供人工核对，约需 5 分钟；单独运行，不拖住发版。
+  # 界面截图只供人工核对；单独运行，不拖住发版。
+  # 截图脚本不进正式版，这里另编译一份带脚本的 din.exe，不上传也不发布。
   ui-snapshots:
-    needs: windows-build
     runs-on: windows-latest
     permissions:
       contents: write
+    env:
+      # 只用来截图，不用压体积，省掉全程序优化能快很多。
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
-      - name: Download portable artifact
-        uses: actions/download-artifact@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          name: din.exe
-          path: dist
+          submodules: recursive
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Cache DKMaterial library
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/dkmaterial/*/DKMaterial.lib
+            target/dkmaterial/*/DKMaterial.stamp
+          key: dkmaterial-${{ hashFiles('third_party/DKMaterial/CMakeLists.txt', 'third_party/DKMaterial/include/**', 'third_party/DKMaterial/src/**', 'third_party/DKMaterial/adapters/**', 'crates/din-platform/native/**', 'crates/din-platform/build.rs') }}
+
+      - name: Lint snapshot build
+        run: cargo clippy -p din-app --all-targets --features ui-snapshots -- -D warnings
+
+      - name: Build din.exe with the snapshot script
+        run: cargo build --release -p din-app --features ui-snapshots
 
       - name: Render UI snapshots (visual check)
-        continue-on-error: true
         shell: pwsh
         run: |
           $dir = Join-Path $PWD 'ui-snapshots'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $env:DIN_UI_SNAPSHOT_DIR = $dir
-          $p = Start-Process -FilePath dist/din.exe -PassThru
+          $p = Start-Process -FilePath target/release/din.exe -PassThru
           if (-not $p.WaitForExit(600000)) {
             Write-Host 'snapshot script timed out'
             Stop-Process -Id $p.Id -Force
@@ -268,8 +308,27 @@ jobs:
           $shots = @(Get-ChildItem $dir -Filter *.png).Count
           $shotsEn = @(Get-ChildItem $dir -Filter en_*.png).Count
           Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English), exit code $($p.ExitCode)%0A" + ($lines -join '%0A'))
+          # 少拍一张、中途退出，或 Aero 下的翻译文字看不清，都算失败。
+          $problems = @()
+          $expected = 200
+          if ($shots -lt $expected) { $problems += "只有 $shots 张截图，应有 $expected 张" }
+          if (-not (Test-Path $done)) { $problems += '截图脚本没有走完' }
+          if ($p.ExitCode -ne 0) { $problems += "退出码 $($p.ExitCode)" }
+          $contrast = Join-Path $dir 'contrast.txt'
+          $areas = if (Test-Path $contrast) { @(Get-Content -LiteralPath $contrast) } else { @() }
+          Write-Host ("::notice title=Aero text contrast::" + ($areas -join '%0A'))
+          if ($areas.Count -ne 4) { $problems += "量到 $($areas.Count) 处文字对比度，应有 4 处" }
+          foreach ($area in $areas) {
+            $name, $ratio = $area -split "`t"
+            if ([double]$ratio -lt 4.5) { $problems += "$name 对比度 $ratio，低于 4.5" }
+          }
+          if ($problems.Count -gt 0) {
+            Write-Host ("::error title=UI snapshots::" + ($problems -join '%0A'))
+            exit 1
+          }
 
       - name: Upload UI snapshots
+        if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:

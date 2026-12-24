@@ -35,12 +35,25 @@ mod record_ui;
 mod screen_draw;
 mod settings_ui;
 mod sha256;
+#[cfg(feature = "ui-snapshots")]
 mod snapshot_script;
 mod stitch_ui;
 mod toast;
 mod translate_ui;
 mod tray_menu;
+#[cfg(feature = "ui-snapshots")]
 mod ui_snapshot;
+/// 正式版不带界面截图功能，各处调用在编译时就消失。
+#[cfg(not(feature = "ui-snapshots"))]
+mod ui_snapshot {
+    use windows::Win32::Foundation::HWND;
+
+    pub const fn enabled() -> bool {
+        false
+    }
+
+    pub fn dump(_: HWND, _: i32, _: i32, _: &[u8], _: bool) {}
+}
 mod updater;
 
 use self::controller::AppController;
@@ -88,6 +101,7 @@ const WM_LANGUAGE_CHANGED: u32 = WM_USER + 144;
 fn main() {
     // 界面核心不直接访问系统，需要的查询在这里接上；必须早于读取主题和绘制文字。
     din_ui_core::host::install(&host::WindowsHost);
+    #[cfg(feature = "ui-snapshots")]
     if ui_snapshot::enabled() {
         text::set_text_audit(ui_snapshot::check_text_fit);
     }
@@ -128,6 +142,8 @@ fn main() {
     if !ui_snapshot::enabled()
         && should_request_admin_on_startup(startup_config.run_as_admin, is_elevated(), handoff)
     {
+        // 接下来由提权后的新进程接管，本进程会退出；先报到，免得更新脚本以为新版打不开。
+        updater::report_started();
         match relaunch_as_admin() {
             Ok(true) => {
                 info!("relaunched as administrator, exiting unelevated instance");
@@ -143,19 +159,20 @@ fn main() {
     }
     // 管理员开机自启动任务按当前 exe 路径自愈（Din 被移动后自动修正指向）。
     if startup_config.admin_auto_start && is_elevated() && !ui_snapshot::enabled() {
-        std::thread::spawn(|| {
+        din_core::background(|| {
             if let Err(err) = admin_autostart::install_task() {
                 warn!("failed to refresh admin autostart task: {err}");
             }
         });
     }
 
-    updater::cleanup_stale_update_files();
     // 后台找一次本机微信 OCR，首次识别和设置页状态都不用再等扫描。
     din_ocr::prewarm_local_ocr_detection();
     if let Err(err) = run_app() {
         error!("fatal error: {err}");
     }
+    // 贴图存档、刚复制的历史和自动保存可能还在后台写。
+    din_ui_core::archive::wait_idle();
     // 主线程的线程局部变量要到进程关闭阶段才析构，此时再释放材质会话或 Direct2D 工厂
     // 会让进程崩溃（0xc0000005 / 0x87a），所以必须在这里提前释放。
     din_platform::detach_thread_sessions();
@@ -172,7 +189,7 @@ fn refresh_shell_icon_cache_once() {
     if std::fs::read_to_string(&marker).ok().as_deref() == Some(current) {
         return;
     }
-    std::thread::spawn(move || {
+    din_core::background(move || {
         unsafe {
             windows::Win32::UI::Shell::SHChangeNotify(
                 windows::Win32::UI::Shell::SHCNE_ASSOCCHANGED,
@@ -231,6 +248,7 @@ fn run_app() -> Result<(), PlatformError> {
         &config.pin_double_click,
         config.pin_default_topmost,
     );
+    pin::set_restore_enabled(config.restore_pins && !ui_snapshot::enabled());
     let mut hotkeys = Hotkeys::new(WindowHotkeys(hwnd));
     hotkeys.rebind(&config);
     let tray = TrayIcon::create(hwnd, &hotkeys.tray_tooltip(None))?;
@@ -248,7 +266,7 @@ fn run_app() -> Result<(), PlatformError> {
         overlay_quick_copy: false,
         editing_pin: None,
         config,
-        history: HistoryStore::open_default(),
+        history_dir: HistoryStore::default_dir(),
     }));
     pin::set_controller_hwnd(hwnd);
     record_ui::set_controller_hwnd(hwnd);
@@ -270,6 +288,7 @@ fn run_app() -> Result<(), PlatformError> {
             SetTimer(hwnd, TIMER_BG_UPDATE_CHECK, BG_UPDATE_CHECK_DELAY_MS, None);
         }
     }
+    #[cfg(feature = "ui-snapshots")]
     if ui_snapshot::enabled() {
         snapshot_script::start(hwnd);
     }
@@ -282,6 +301,7 @@ fn run_app() -> Result<(), PlatformError> {
     ) {
         warn!("failed to send Din startup notification");
     }
+    pin::restore_pins();
     screen_draw::set_dock_orientation_str(&floating_dock_layout);
     if show_floating_dock {
         screen_draw::show_floating_dock();
@@ -296,6 +316,7 @@ fn run_app() -> Result<(), PlatformError> {
             DispatchMessageW(&msg);
         }
 
+        pin::save_open_pins();
         let _ = KillTimer(hwnd, TIMER_IDLE_MAINTENANCE);
         let _ = KillTimer(hwnd, TIMER_BG_UPDATE_CHECK);
         let _ = KillTimer(hwnd, TIMER_MATERIAL_PREWARM);

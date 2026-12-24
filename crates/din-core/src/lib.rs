@@ -1,3 +1,4 @@
+pub mod background;
 pub mod color;
 pub mod error;
 pub mod frame;
@@ -5,6 +6,7 @@ pub mod geometry;
 pub mod hotkey;
 pub mod http;
 pub mod lang;
+pub mod lazy_png;
 pub mod link;
 pub mod material;
 pub mod ocr;
@@ -15,6 +17,7 @@ pub mod snap;
 pub mod translate;
 pub mod tray;
 
+pub use background::background;
 pub use color::Rgba;
 pub use error::CoreError;
 pub use frame::CapturedFrame;
@@ -26,13 +29,14 @@ pub use hotkey::{
 };
 pub use http::{HttpClient, HttpError, HttpRequest, HttpResponse, HttpTimeouts};
 pub use lang::{is_english, lang, pick, set_lang, Lang, Tr};
+pub use lazy_png::LazyPng;
 pub use link::{is_safe_http_url, QrDetection};
 pub use material::{BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
 pub use ocr::{OcrEngine, OcrError, OcrLine, OcrProviderKind, OcrResult, OcrWord};
 pub use order::insert_by_key;
 pub use platform::{HotkeyBackend, RegionCapture, ScreenCapture, Tray};
 pub use record::{AudioSource, RecordEncoder, RecordFormat};
-pub use snap::{SnapElement, SnapUpdate, SnapWindow};
+pub use snap::{is_coarse_hit, SnapElement, SnapReport, SnapUpdate, SnapWindow};
 pub use translate::{
     TranslateError, TranslateLine, TranslateRequest, TranslateResult, Translator, TranslatorKind,
 };

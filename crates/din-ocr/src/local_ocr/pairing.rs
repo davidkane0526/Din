@@ -82,51 +82,28 @@ pub fn pick_best_ocr_pair(
     ocr_candidates: &[PathBuf],
     runtime_candidates: &[PathBuf],
 ) -> (Option<PathBuf>, Option<PathBuf>) {
-    let mut v4_ocrs: Vec<&PathBuf> = ocr_candidates
-        .iter()
-        .filter(|p| is_v4_ocr_component(p))
-        .collect();
-    v4_ocrs.sort_by(|a, b| natural_path_cmp(a, b));
-
-    let mut v3_ocrs: Vec<&PathBuf> = ocr_candidates
-        .iter()
-        .filter(|p| is_v3_ocr_component(p))
-        .collect();
-    v3_ocrs.sort_by(|a, b| natural_path_cmp(a, b));
-
-    let mut v4_dirs: Vec<&PathBuf> = runtime_candidates
-        .iter()
-        .filter(|d| is_v4_runtime_dir(d))
-        .collect();
-    v4_dirs.sort_by(|a, b| natural_path_cmp(a, b));
-
-    let mut v3_dirs: Vec<&PathBuf> = runtime_candidates
-        .iter()
-        .filter(|d| !is_v4_runtime_dir(d))
-        .collect();
-    v3_dirs.sort_by(|a, b| natural_path_cmp(a, b));
+    let v4_ocr = newest(ocr_candidates, is_v4_ocr_component);
+    let v3_ocr = newest(ocr_candidates, is_v3_ocr_component);
+    let v4_dir = newest(runtime_candidates, is_v4_runtime_dir);
+    let v3_dir = newest(runtime_candidates, |d| !is_v4_runtime_dir(d));
 
     // 1. 优先完整配对的微信 4.x（Weixin.exe + wxocr.dll）
-    if let (Some(ocr), Some(dir)) = (v4_ocrs.last(), v4_dirs.last()) {
-        return (Some((*ocr).clone()), Some((*dir).clone()));
+    if v4_ocr.is_some() && v4_dir.is_some() {
+        return (v4_ocr, v4_dir);
     }
     // 2. 其次完整配对的微信 3.x（WeChatOCR.exe + [3.9.x.x]）
-    if let (Some(ocr), Some(dir)) = (v3_ocrs.last(), v3_dirs.last()) {
-        return (Some((*ocr).clone()), Some((*dir).clone()));
+    if v3_ocr.is_some() && v3_dir.is_some() {
+        return (v3_ocr, v3_dir);
     }
     // 3. 若某一代运行库缺失但存在其它含 mmmojo 的目录，v3 组件也可尝试复用最新运行库目录
-    if let Some(ocr) = v3_ocrs.last() {
-        let mut all_dirs: Vec<&PathBuf> = runtime_candidates.iter().collect();
-        all_dirs.sort_by(|a, b| natural_path_cmp(a, b));
-        return (Some((*ocr).clone()), all_dirs.last().map(|d| (*d).clone()));
-    }
-
-    let mut all_ocrs: Vec<&PathBuf> = ocr_candidates.iter().collect();
-    all_ocrs.sort_by(|a, b| natural_path_cmp(a, b));
-    let mut all_dirs: Vec<&PathBuf> = runtime_candidates.iter().collect();
-    all_dirs.sort_by(|a, b| natural_path_cmp(a, b));
     (
-        all_ocrs.last().map(|p| (*p).clone()),
-        all_dirs.last().map(|p| (*p).clone()),
+        v3_ocr.or_else(|| newest(ocr_candidates, |_| true)),
+        newest(runtime_candidates, |_| true),
     )
+}
+
+/// 符合条件的路径里版本号最大的一个。
+fn newest(paths: &[PathBuf], keep: fn(&Path) -> bool) -> Option<PathBuf> {
+    let kept = paths.iter().filter(|p| keep(p));
+    kept.max_by(|a, b| natural_path_cmp(a, b)).cloned()
 }

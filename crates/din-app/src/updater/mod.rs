@@ -4,9 +4,9 @@ mod http;
 mod install;
 
 use self::http::{https_get, is_redirect_status};
-pub use self::install::{cleanup_stale_update_files, download_and_install};
+pub use self::install::{download_and_install, report_started, update_failed};
 use din_core::{tr, trf};
-pub use din_ui_core::settings::{DownloadProgress, CURRENT_VERSION};
+pub use din_ui_core::settings::CURRENT_VERSION;
 pub use din_ui_core::update::{
     cached_available_update, set_cached_available_update, sync_cached_from_check_result,
     UpdateChannel, UpdateCheckResult,
@@ -17,8 +17,6 @@ use din_ui_core::update::{
     GITHUB_REPO,
 };
 
-/// 热更新后新进程的启动参数：等待旧进程释放单实例锁后再接管。
-pub const AFTER_UPDATE_ARG: &str = "--after-update";
 const GITHUB_API_HOST: &str = "api.github.com";
 const MIN_EXE_SIZE: u64 = 64 * 1024;
 const MAX_EXE_SIZE: u64 = 256 * 1024 * 1024;

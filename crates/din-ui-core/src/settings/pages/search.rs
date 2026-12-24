@@ -222,6 +222,11 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
         desc: Tr("贴图置顶", "Pin on top"),
     },
     SearchEntry {
+        tab: SettingsTab::Capture,
+        title: Tr("重启后恢复贴图", "Restore pins after a restart"),
+        desc: Tr("退出 更新 重新打开", "Exit, update, reopen"),
+    },
+    SearchEntry {
         tab: SettingsTab::Annotation,
         title: Tr("自定义快捷色板", "Quick colors"),
         desc: Tr("标注颜色 色板", "Annotation colors, palette"),
@@ -415,7 +420,7 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry {
         tab: SettingsTab::ConfigMigration,
         title: Tr("导出当前配置", "Export current config"),
-        desc: Tr("备份导出", "Backup, export"),
+        desc: Tr("备份导出 AI Key", "Backup, export, AI key"),
     },
     SearchEntry {
         tab: SettingsTab::ConfigMigration,
@@ -458,14 +463,14 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
 pub fn render_search_results(ctx: &mut PageCtx<'_, '_>, query: &str, cy: i32) -> i32 {
     let pt = ctx.pt;
     let s = ctx.scale();
-    let q = query.to_lowercase();
+    let q = query.to_ascii_lowercase();
     let matches: Vec<&SearchEntry> = SEARCH_INDEX
         .iter()
         .filter(|e| {
             // 两种语言都能搜到，切换界面语言后不用重新记关键词。
             [e.title.0, e.title.1, e.desc.0, e.desc.1, e.tab.label()]
                 .iter()
-                .any(|t| t.to_lowercase().contains(&q))
+                .any(|t| t.to_ascii_lowercase().contains(&q))
         })
         .collect();
     if matches.is_empty() {

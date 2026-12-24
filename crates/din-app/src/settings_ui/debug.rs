@@ -3,7 +3,6 @@
 use super::actions::apply_dropdown_choice;
 use super::SETTINGS_WIN;
 use crate::config::AppConfig;
-use crate::updater::DownloadProgress;
 use din_core::tr;
 use din_ui_core::settings::*;
 use windows::Win32::Foundation::{LPARAM, WPARAM};

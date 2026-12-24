@@ -9,6 +9,7 @@ pub use self::dock::{
     current_dock_orientation_str, hide_floating_dock, is_dock_visible, set_dock_orientation_str,
     set_dock_visible, show_floating_dock, toggle_dock_from_tray, toggle_from_hotkey,
 };
+#[cfg(feature = "ui-snapshots")]
 pub use self::toolbar::debug_show_dock_menu;
 use self::toolbar::toolbar_wnd_proc;
 use crate::floating_ui::FloatingTooltip;

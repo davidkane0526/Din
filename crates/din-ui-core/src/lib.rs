@@ -10,6 +10,7 @@
 //! `session` → `icons` → `controls`、`popover`、`render` → 各窗口模块。
 
 pub mod appearance;
+pub mod archive;
 pub mod canvas;
 pub mod caption;
 pub mod color_picker;
@@ -18,6 +19,7 @@ pub mod controls;
 pub mod diagnostics;
 pub mod dirs;
 pub mod history;
+pub mod history_thumbs;
 pub mod history_view;
 pub mod host;
 pub mod hotkeys;
@@ -25,12 +27,14 @@ pub mod icons;
 pub mod image_editor;
 pub mod paint;
 pub mod pin;
+pub mod pin_store;
 pub mod pin_viewport;
 pub mod placement;
 pub mod popover;
 pub mod popup_menu;
 pub mod record;
 pub mod render;
+pub mod safe_file;
 pub mod screen_draw;
 pub mod session;
 pub mod settings;
@@ -42,6 +46,7 @@ pub mod theme;
 pub mod toast;
 pub mod translate;
 pub mod update;
+pub mod update_script;
 pub mod widgets;
 pub mod window;
 

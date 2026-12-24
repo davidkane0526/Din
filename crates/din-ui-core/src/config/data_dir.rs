@@ -2,6 +2,7 @@
 
 use super::AppConfig;
 use crate::host::host;
+use crate::safe_file::with_suffix;
 use din_core::{tr, trf};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +32,22 @@ pub fn resolve_initial_data_dir() -> PathBuf {
     AppConfig::default_app_data_dir()
 }
 
-/// 将 `old_dir` 下的 `config.toml`、`history/` 与 `error.log` 迁移到 `new_dir`。
+/// 复制一个文件夹里的全部文件，文件夹不存在时返回 `false`。
+fn copy_files(from: &Path, to: &Path) -> std::io::Result<bool> {
+    if !from.is_dir() {
+        return Ok(false);
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let src = entry?.path();
+        if let Some(name) = src.file_name().filter(|_| src.is_file()) {
+            fs::copy(&src, to.join(name))?;
+        }
+    }
+    Ok(true)
+}
+
+/// 将 `old_dir` 下的 `config.toml`、`history/`、`pins/` 与 `error.log` 迁移到 `new_dir`。
 ///
 /// 返回 `Ok(true)` 表示目标目录已存在 `config.toml`（直接切换而不覆盖原有备份）；
 /// 返回 `Ok(false)` 表示已完成迁移并清理旧目录文件。
@@ -58,19 +74,7 @@ pub fn migrate_data_dir_files(old_dir: &Path, new_dir: &Path) -> std::io::Result
 
     let old_hist = old_dir.join("history");
     let new_hist = new_dir.join("history");
-    if old_hist.is_dir() {
-        fs::create_dir_all(&new_hist)?;
-        for entry in fs::read_dir(&old_hist)? {
-            let entry = entry?;
-            let src = entry.path();
-            if src.is_file() {
-                let file_name = entry.file_name();
-                if file_name == "index.tsv" {
-                    continue;
-                }
-                fs::copy(&src, new_hist.join(&file_name))?;
-            }
-        }
+    if copy_files(&old_hist, &new_hist)? {
         let old_index = old_hist.join("index.tsv");
         if old_index.is_file() {
             if let Ok(content) = fs::read_to_string(&old_index) {
@@ -99,7 +103,16 @@ pub fn migrate_data_dir_files(old_dir: &Path, new_dir: &Path) -> std::io::Result
         let _ = fs::remove_dir_all(&old_hist);
     }
 
+    let old_pins = old_dir.join("pins");
+    if copy_files(&old_pins, &new_dir.join("pins"))? {
+        let _ = fs::remove_dir_all(&old_pins);
+    }
+
     let _ = fs::remove_file(&old_cfg);
+    // 备份里也有 AI Key，不能留在旧目录。
+    for suffix in [".bak", ".bad", ".tmp"] {
+        let _ = fs::remove_file(with_suffix(&old_cfg, suffix));
+    }
     let _ = fs::remove_file(&old_log);
     let _ = fs::remove_dir(old_dir);
 
@@ -161,6 +174,8 @@ impl AppConfig {
             return Ok(DataDirSwitchOutcome::Unchanged);
         }
 
+        // 刚截的图可能还在往旧目录写，等写完再搬。
+        crate::archive::wait_idle();
         // 切换前确保当前内存配置至少已落盘（若目标目录尚无配置则随迁移一起带过去）
         let _ = current.save_to(&old_dir.join("config.toml"));
 

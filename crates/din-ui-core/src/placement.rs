@@ -1,9 +1,36 @@
 //! 悬浮工具条与提示气泡的摆放。坐标都是桌面物理像素。
 
-use din_core::PhysicalRect;
+use din_core::{PhysicalPoint, PhysicalRect};
 
 fn overlaps(a: PhysicalRect, b: PhysicalRect) -> bool {
     a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
+}
+
+/// 恢复窗口位置用：在任一屏幕上还看得见、抓得到就不动，否则挪进最近的屏幕。
+pub fn keep_on_screen(rect: PhysicalRect, screens: &[PhysicalRect]) -> PhysicalPoint {
+    const GRIP: u32 = 48;
+    let here = PhysicalPoint::new(rect.x, rect.y);
+    let reachable = |s: &PhysicalRect| {
+        rect.intersect(s)
+            .is_some_and(|v| v.width >= GRIP.min(rect.width) && v.height >= GRIP.min(rect.height))
+    };
+    if screens.iter().any(reachable) {
+        return here;
+    }
+    let inside = |s: &PhysicalRect| {
+        // 比屏幕还大时对齐左上角。
+        let fit =
+            |at: i32, size: u32, lo: i32, len: u32| at.min(lo + len as i32 - size as i32).max(lo);
+        PhysicalPoint::new(
+            fit(rect.x, rect.width, s.x, s.width),
+            fit(rect.y, rect.height, s.y, s.height),
+        )
+    };
+    screens
+        .iter()
+        .map(inside)
+        .min_by_key(|p| i64::from(p.x.abs_diff(here.x)) + i64::from(p.y.abs_diff(here.y)))
+        .unwrap_or(here)
 }
 
 /// 悬浮栏默认贴在选区右下方，触底时翻到上方。
@@ -85,6 +112,28 @@ mod tests {
     use super::*;
 
     const SCREEN: (i32, i32) = (1920, 1080);
+
+    #[test]
+    fn a_window_from_an_unplugged_screen_moves_into_view() {
+        let main = PhysicalRect::new(0, 0, 1920, 1080);
+        let side = PhysicalRect::new(1920, 0, 2560, 1440);
+        let pin = |x, y| PhysicalRect::new(x, y, 400, 300);
+        let at = |rect, screens: &[PhysicalRect]| {
+            let p = keep_on_screen(rect, screens);
+            (p.x, p.y)
+        };
+        assert_eq!(at(pin(3000, 900), &[main, side]), (3000, 900));
+        // 副屏拔掉后挪到主屏右边缘，纵向不变或收进屏幕。
+        assert_eq!(at(pin(3000, 200), &[main]), (1520, 200));
+        assert_eq!(at(pin(3000, 900), &[main]), (1520, 780));
+        // 半露在外、还抓得到的不动；只剩一条边的收回来。
+        assert_eq!(at(pin(-200, 100), &[main]), (-200, 100));
+        assert_eq!(at(pin(-390, 100), &[main]), (0, 100));
+        // 比屏幕大的对齐左上角；没有屏幕信息时不动。
+        let huge = PhysicalRect::new(5000, 5000, 3000, 2000);
+        assert_eq!(at(huge, &[main]), (0, 0));
+        assert_eq!(at(huge, &[]), (5000, 5000));
+    }
 
     #[test]
     fn bar_flips_above_a_selection_near_the_bottom() {

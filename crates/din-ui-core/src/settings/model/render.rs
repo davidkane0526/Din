@@ -13,6 +13,8 @@ pub struct RenderEnv<'a> {
     pub translucent: bool,
     pub material_status: &'a str,
     pub material_ok: bool,
+    /// 「关于」页显示的版本号，正式界面传 `CURRENT_VERSION`。
+    pub version: &'a str,
     pub ocr: OcrEngineStatus,
 }
 
@@ -59,6 +61,7 @@ impl SettingsModel {
                     active_hotkeys: &self.active_hotkeys,
                     recording_hotkey: self.recording_hotkey,
                     show_ai_api_key: self.show_ai_api_key,
+                    export_api_key: self.export_api_key,
                     ai_testing: self.ai_testing,
                     ai_test_status: self.ai_test_status.as_ref(),
                     update_checking: self.update_checking,
@@ -69,6 +72,7 @@ impl SettingsModel {
                     update_status: self.update_status.as_ref(),
                     ocr: env.ocr,
                     material_status: (env.material_status, env.material_ok),
+                    version: env.version,
                     confirm_reset: self.confirm_reset,
                 };
                 let cy = {

@@ -95,7 +95,7 @@ pub fn toggle_admin_auto_start(st: &mut SettingsState) {
         },
         false,
     );
-    std::thread::spawn(move || {
+    din_core::background(move || {
         let result = apply_admin_auto_start(desired);
         let payload = Box::new((desired, result));
         unsafe {
@@ -295,10 +295,7 @@ pub fn run_modal_dialog(hwnd: HWND, action: ModalDialogAction) {
                 if let Some(st) = slot.borrow_mut().as_mut() {
                     match read_res {
                         Ok(content) => {
-                            st.ui.config = AppConfig::from_toml_str_with_language(
-                                &content,
-                                &st.ui.config.language,
-                            );
+                            st.ui.config = st.ui.config.import_toml(&content);
                             st.ui.config.apply_language();
                             st.ui.ai_test_status = None;
                             sync_settings_material(st);

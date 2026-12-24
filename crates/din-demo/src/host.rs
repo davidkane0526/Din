@@ -20,6 +20,10 @@ impl HostSystem for DemoHost {
         "2026-01-01_12-00-00".into()
     }
 
+    fn local_time(&self, _unix_secs: u64) -> String {
+        "2026-01-01 12:00".into()
+    }
+
     fn custom_data_dir(&self) -> Option<PathBuf> {
         Some(std::env::temp_dir().join("din-demo"))
     }

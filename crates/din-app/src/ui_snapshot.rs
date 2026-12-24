@@ -1,5 +1,7 @@
 //! 界面快照：仅供 CI 做视觉核对。
 //!
+//! 只在开启 `ui-snapshots` 功能时编译，正式版不含这些代码。
+//!
 //! 设置环境变量 `DIN_UI_SNAPSHOT_DIR` 启动 Din 后：
 //! - 每个窗口每次上屏时，把最终画面（含文字）按"当前场景名 + 窗口类名"另存为 PNG；
 //!   半透明窗口会先叠到一张固定的彩色"桌面"背景上，便于看出透明度与层次；
@@ -225,4 +227,56 @@ pub fn dump_screen(name: &str) {
             }
         }
     }
+}
+
+/// 量屏幕上一块区域里文字与底色的对比度（WCAG 算法），记进 `contrast.txt` 供 CI 检查。
+///
+/// 底色取出现最多的颜色；文字取与它对比最强的千分之二像素里最弱的一个，不受个别杂点影响。
+pub fn record_contrast(name: &str, rect: din_core::PhysicalRect) {
+    let Some(dir) = dir() else {
+        return;
+    };
+    let Ok(frame) = din_capture::gdi::capture_gdi(rect) else {
+        return;
+    };
+    let pixels = frame.bgra.as_chunks::<4>().0;
+    let mut counts = std::collections::HashMap::new();
+    for p in pixels {
+        *counts.entry([p[2], p[1], p[0]]).or_insert(0usize) += 1;
+    }
+    let Some((&ground, _)) = counts.iter().max_by_key(|(_, n)| **n) else {
+        return;
+    };
+    let luminance = |c: [u8; 3]| {
+        let [r, g, b] = c.map(|v| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let base = luminance(ground);
+    let mut ratios: Vec<(f64, usize)> = counts
+        .iter()
+        .map(|(c, n)| {
+            let l = luminance(*c);
+            ((base.max(l) + 0.05) / (base.min(l) + 0.05), *n)
+        })
+        .collect();
+    ratios.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut left = pixels.len() / 500;
+    let ratio = ratios
+        .iter()
+        .find(|(_, n)| {
+            let done = left < *n;
+            left = left.saturating_sub(*n);
+            done
+        })
+        .map_or(1.0, |r| r.0);
+    let path = dir.join("contrast.txt");
+    let known = std::fs::read_to_string(&path).unwrap_or_default();
+    let _ = std::fs::write(&path, format!("{known}{name}\t{ratio:.2}\n"));
 }

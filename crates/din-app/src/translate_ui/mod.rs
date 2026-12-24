@@ -90,6 +90,7 @@ pub fn refresh_language_if_open() {
 }
 
 /// 界面快照脚本用：展开译文一栏（不发起翻译）。
+#[cfg(feature = "ui-snapshots")]
 pub fn debug_show_translation() {
     for hwnd in OPEN_TRANSLATE_HWNDS.with(|list| list.borrow().clone()) {
         unsafe {
@@ -101,6 +102,31 @@ pub fn debug_show_translation() {
             }
         }
     }
+}
+
+/// 界面快照脚本用：原文、译文两个文本框在屏幕上的位置，不含滚动条。
+#[cfg(feature = "ui-snapshots")]
+pub fn debug_text_areas() -> Vec<(&'static str, din_core::PhysicalRect)> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut out = Vec::new();
+    for hwnd in OPEN_TRANSLATE_HWNDS.with(|list| list.borrow().clone()) {
+        unsafe {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const TranslateWinState;
+            let Some(st) = ptr.as_ref() else {
+                continue;
+            };
+            for (name, edit) in [("source", st.source_edit), ("translation", st.trans_edit)] {
+                let mut rc = RECT::default();
+                if GetWindowRect(edit, &mut rc).is_ok() {
+                    let bar = (20.0 * st.ui.scale) as i32;
+                    let w = (rc.right - rc.left - bar).max(1) as u32;
+                    let h = (rc.bottom - rc.top).max(1) as u32;
+                    out.push((name, din_core::PhysicalRect::new(rc.left, rc.top, w, h)));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// 让系统 EDIT 的滚动条跟随深浅主题（深色用 DarkMode_Explorer）。
@@ -339,7 +365,7 @@ pub fn spawn_translate_window(
     }
 
     let hwnd_raw = hwnd.0 as isize;
-    std::thread::spawn(move || {
+    din_core::background(move || {
         let ocr = OcrManager::new(ocr_config_for_thread);
         let configured_name = ocr.active_engine().name().to_string();
         match ocr.recognize_with_provider(&frame_for_ocr) {
