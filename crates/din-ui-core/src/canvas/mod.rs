@@ -31,9 +31,7 @@ pub use draw::{
 pub use prefs::AnnotationPrefs;
 
 const DEFAULT_COLOR: Rgba = Rgba::new(0xD9, 0x4B, 0x38, 0xFF);
-
 const DEFAULT_WATERMARK_COLOR: Rgba = Rgba::new(0x88, 0x90, 0x9E, 0xFF);
-
 pub(super) const WHITE: Rgba = Rgba::new(0xFF, 0xFF, 0xFF, 0xFF);
 
 pub const COLOR_PALETTE: [Rgba; 6] = [

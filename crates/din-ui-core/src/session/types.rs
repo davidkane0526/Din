@@ -4,7 +4,6 @@ use crate::canvas::{ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, 
 use din_core::{tr, PhysicalPoint, PhysicalRect};
 
 pub const HANDLE_HIT_RADIUS: i32 = 8;
-
 pub const MIN_SELECTION_PX: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

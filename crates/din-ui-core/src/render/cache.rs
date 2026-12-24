@@ -82,25 +82,15 @@ impl MonitorCache {
 }
 
 pub const LAYER_COUNT: usize = 10;
-
 pub const LAYER_CANVAS: usize = 0;
-
 pub const LAYER_REGION: usize = 1;
-
 pub const LAYER_SHAPE_HANDLES: usize = 2;
-
 pub const LAYER_TOOLBAR: usize = 3;
-
 pub const LAYER_STYLE_BAR: usize = 4;
-
 pub const LAYER_RULER: usize = 5;
-
 pub const LAYER_GUIDE: usize = 6;
-
 pub const LAYER_MAGNIFIER: usize = 7;
-
 pub const LAYER_COLOR_PICKER: usize = 8;
-
 pub const LAYER_SIZE_EDITOR: usize = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

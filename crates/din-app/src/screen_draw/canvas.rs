@@ -1,0 +1,383 @@
+//! 画布窗口。
+
+use super::toolbar::{cursor_in_toolbar_rect, point_in_toolbar_rect, run_command};
+use super::{
+    current_local_cursor, ensure_classes_registered, ensure_topmost_order, is_key_down,
+    toggle_click_through, with_session, ANIM_INTERVAL_MS, CANVAS_CLASS, TIMER_ANIM,
+};
+use crate::floating_ui::mouse_point;
+use crate::host::Screen;
+use din_core::ScreenCapture;
+use din_core::{PhysicalPoint, PhysicalRect};
+use din_ui_core::screen_draw::state::DrawTool;
+use std::mem::size_of;
+use std::ptr::null_mut;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::Ime::{
+    ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow, CFS_POINT, COMPOSITIONFORM,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_SHIFT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongW, GetWindowRect, KillTimer,
+    LoadCursorW, SetCursor, SetTimer, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HTTRANSPARENT,
+    HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IDC_IBEAM, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, WM_CHAR, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WS_VISIBLE,
+};
+
+pub struct CanvasLayerBuffer {
+    pub mem_dc: HDC,
+    pub bitmap: HBITMAP,
+    pub prev_bmp: HGDIOBJ,
+    pub bits: *mut u8,
+    pub byte_len: usize,
+}
+
+impl CanvasLayerBuffer {
+    pub fn new(width: i32, height: i32) -> Option<Self> {
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        unsafe {
+            let screen_dc = GetDC(None);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            if mem_dc.is_invalid() {
+                return None;
+            }
+            let mut bits = null_mut();
+            let Ok(bitmap) = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+            else {
+                let _ = DeleteDC(mem_dc);
+                return None;
+            };
+            if bits.is_null() {
+                let _ = DeleteObject(bitmap);
+                let _ = DeleteDC(mem_dc);
+                return None;
+            }
+            let prev_bmp = SelectObject(mem_dc, bitmap);
+            Some(Self {
+                mem_dc,
+                bitmap,
+                prev_bmp,
+                bits: bits as *mut u8,
+                byte_len: width as usize * height as usize * 4,
+            })
+        }
+    }
+}
+
+impl Drop for CanvasLayerBuffer {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.mem_dc, self.prev_bmp);
+            let _ = DeleteObject(self.bitmap);
+            let _ = DeleteDC(self.mem_dc);
+        }
+    }
+}
+
+pub struct CanvasHost {
+    pub hwnd: HWND,
+    pub layer: CanvasLayerBuffer,
+    pub static_bgra: Vec<u8>,
+    pub timer_running: bool,
+}
+
+pub fn create_canvas_host(bounds: PhysicalRect) -> Option<CanvasHost> {
+    let Ok(hinstance) = (unsafe { GetModuleHandleW(None) }) else {
+        return None;
+    };
+    ensure_classes_registered(hinstance.into());
+    let layer = CanvasLayerBuffer::new(bounds.width as i32, bounds.height as i32)?;
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            CANVAS_CLASS,
+            trw!("Din 屏幕画笔画布", "Din screen pen canvas"),
+            WS_POPUP | WS_VISIBLE,
+            bounds.x,
+            bounds.y,
+            bounds.width as i32,
+            bounds.height as i32,
+            None,
+            None,
+            hinstance,
+            None,
+        )
+    }
+    .ok()?;
+    let byte_len = bounds.width as usize * bounds.height as usize * 4;
+    Some(CanvasHost {
+        hwnd,
+        layer,
+        static_bgra: vec![0u8; byte_len],
+        timer_running: false,
+    })
+}
+
+pub fn destroy_canvas_host(canvas: Option<CanvasHost>) {
+    if let Some(ch) = canvas {
+        unsafe {
+            if ch.timer_running {
+                let _ = KillTimer(ch.hwnd, TIMER_ANIM);
+            }
+            let _ = DestroyWindow(ch.hwnd);
+        }
+    }
+}
+
+pub fn monitor_for_window(hwnd: HWND) -> Option<(PhysicalRect, f32)> {
+    let monitors = Screen.monitors().ok()?;
+    if monitors.is_empty() {
+        return None;
+    }
+    let mut rc = RECT::default();
+    let center = if unsafe { GetWindowRect(hwnd, &mut rc).is_ok() } {
+        PhysicalPoint::new((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2)
+    } else {
+        PhysicalPoint::new(0, 0)
+    };
+    let mon = monitors
+        .iter()
+        .find(|m| m.bounds.contains(center))
+        .unwrap_or(&monitors[0]);
+    Some((mon.bounds, mon.scale_factor()))
+}
+
+pub fn sync_canvas_click_through(canvas_hwnd: HWND, toolbar_hwnd: HWND, click_through: bool) {
+    unsafe {
+        let ex = GetWindowLongW(canvas_hwnd, GWL_EXSTYLE) as u32;
+        let next = if click_through {
+            ex | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0
+        } else {
+            ex & !(WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0)
+        };
+        if next != ex {
+            SetWindowLongW(canvas_hwnd, GWL_EXSTYLE, next as i32);
+            let _ = SetWindowPos(
+                canvas_hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+    ensure_topmost_order(canvas_hwnd, toolbar_hwnd);
+    if !click_through {
+        unsafe {
+            let _ = SetFocus(canvas_hwnd);
+        }
+    }
+}
+
+pub fn sync_anim_timer() {
+    let action = with_session(|st| {
+        let need = st.ui.needs_animation();
+        let canvas = st.canvas.as_mut()?;
+        if need == canvas.timer_running {
+            return None;
+        }
+        canvas.timer_running = need;
+        Some((canvas.hwnd, need))
+    });
+    if let Some((hwnd, start)) = action.flatten() {
+        unsafe {
+            if start {
+                let _ = SetTimer(hwnd, TIMER_ANIM, ANIM_INTERVAL_MS, None);
+            } else {
+                let _ = KillTimer(hwnd, TIMER_ANIM);
+            }
+        }
+    }
+}
+
+pub unsafe extern "system" fn canvas_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_NCHITTEST => {
+            // 画布是全屏置顶窗口，z 序偶尔会盖到悬浮面板上方（材质伴生窗/重排时序），
+            // 之前只把光标换成箭头却吞掉点击，面板按钮点不了。命中面板矩形时返回
+            // HTTRANSPARENT，让鼠标消息落到同线程下方的面板窗口，悬停/点击/拖动都由面板处理。
+            // 已按下开始的笔画走 SetCapture，不经过命中测试，拖过面板不会断笔。
+            if point_in_toolbar_rect(mouse_point(lparam)) {
+                LRESULT(HTTRANSPARENT as isize)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
+        WM_SETCURSOR => {
+            let tool = with_session(|st| (st.ui.state.click_through, st.ui.state.tool));
+            let id = match tool {
+                _ if cursor_in_toolbar_rect() => IDC_ARROW,
+                Some((false, DrawTool::Text)) => IDC_IBEAM,
+                Some((false, _)) => IDC_CROSS,
+                _ => IDC_ARROW,
+            };
+            if let Ok(cur) = LoadCursorW(None, id) {
+                SetCursor(cur);
+                return LRESULT(1);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_LBUTTONDOWN => {
+            if cursor_in_toolbar_rect() {
+                return LRESULT(0);
+            }
+            with_session(|st| {
+                let now_ms = st.now_ms();
+                st.ui.state.begin_pointer(mouse_point(lparam), now_ms);
+                st.redraw_all();
+            });
+            let _ = SetCapture(hwnd);
+            let _ = SetFocus(hwnd);
+            sync_anim_timer();
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            if cursor_in_toolbar_rect() {
+                if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
+                    SetCursor(cur);
+                }
+                return LRESULT(0);
+            }
+            let pt = mouse_point(lparam);
+            let shift = is_key_down(VK_SHIFT.0 as i32);
+            with_session(|st| {
+                let now_ms = st.now_ms();
+                let moved = st.ui.state.move_pointer(pt, shift, now_ms);
+                let spot = st.ui.state.update_spotlight_cursor(pt);
+                if moved || spot {
+                    st.present_canvas();
+                    if moved && st.ui.state.tool == DrawTool::Eraser {
+                        st.redraw_toolbar();
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let _ = ReleaseCapture();
+            with_session(|st| {
+                if st.ui.state.end_pointer() {
+                    st.redraw_all();
+                }
+            });
+            sync_anim_timer();
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let had_text = with_session(|st| {
+                let had_text = st.ui.state.text_draft.is_some();
+                if had_text {
+                    st.ui.state.commit_text();
+                    st.redraw_all();
+                }
+                had_text
+            });
+            if had_text == Some(true) {
+                sync_anim_timer();
+            } else {
+                toggle_click_through();
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let up = (wparam.0 >> 16) as i16 > 0;
+            with_session(|st| {
+                if st.ui.wheel(up) {
+                    st.redraw_toolbar();
+                }
+                st.present_canvas();
+            });
+            LRESULT(0)
+        }
+        WM_IME_STARTCOMPOSITION => {
+            let pos = with_session(|st| {
+                st.ui.state.text_draft.as_ref().map(|td| POINT {
+                    x: td.pos.x,
+                    y: td.pos.y + td.font_size as i32 + 4,
+                })
+            })
+            .flatten();
+            if let Some(pt) = pos {
+                let himc = ImmGetContext(hwnd);
+                if !himc.0.is_null() {
+                    let cf = COMPOSITIONFORM {
+                        dwStyle: CFS_POINT,
+                        ptCurrentPos: pt,
+                        ..Default::default()
+                    };
+                    let _ = ImmSetCompositionWindow(himc, &cf);
+                    let _ = ImmReleaseContext(hwnd, himc);
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_CHAR => {
+            let changed = char::from_u32(wparam.0 as u32).is_some_and(|ch| {
+                with_session(|st| {
+                    let changed = st.ui.state.push_text_char(ch);
+                    if changed {
+                        st.present_canvas();
+                    }
+                    changed
+                }) == Some(true)
+            });
+            if changed {
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_KEYDOWN => {
+            let ctrl = is_key_down(VK_CONTROL.0 as i32);
+            let shift = is_key_down(VK_SHIFT.0 as i32);
+            match with_session(|st| st.ui.key(wparam.0 as u16, ctrl, shift)).flatten() {
+                Some(cmd) => {
+                    run_command(cmd);
+                    LRESULT(0)
+                }
+                None => DefWindowProcW(hwnd, msg, wparam, lparam),
+            }
+        }
+        WM_TIMER if wparam.0 == TIMER_ANIM => {
+            with_session(|st| {
+                let cursor = current_local_cursor(st.ui.state.bounds);
+                let now_ms = st.now_ms();
+                if st.ui.tick(now_ms, cursor) {
+                    st.present_canvas();
+                }
+            });
+            sync_anim_timer();
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}

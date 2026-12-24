@@ -77,7 +77,5 @@ pub fn icon_color(active: bool, disabled: bool) -> Rgba {
 }
 
 pub const STRIP_FILL: Rgba = Rgba::new(0xFF, 0x4D, 0x4F, 0x3A);
-
 pub const STRIP_BORDER: Rgba = Rgba::new(0xF5, 0x4A, 0x4E, 0xDC);
-
 pub const CROP_MASK: Rgba = Rgba::new(0x10, 0x14, 0x1E, 0x62);

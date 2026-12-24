@@ -3,13 +3,9 @@
 use std::time::{Duration, Instant};
 
 pub const AUTO_SCROLL_TICK_MS: u64 = 16;
-
 pub const SMOOTH_WHEEL_DELTA: i16 = 10;
-
 pub const COARSE_FULL_DELTA: i16 = 120;
-
 pub const COARSE_POST_DELAY: Duration = Duration::from_millis(550);
-
 pub const SEND_INPUT_FALLBACK_DELAY: Duration = Duration::from_millis(1050);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

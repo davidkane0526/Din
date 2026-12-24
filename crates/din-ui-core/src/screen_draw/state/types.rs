@@ -12,13 +12,9 @@ pub const DRAW_COLORS: [Rgba; 6] = [
 ];
 
 pub const STROKE_WIDTHS: [f32; 3] = [3.5, 7.0, 12.0];
-
 pub const LASER_LIFETIME_MS: u64 = 1400;
-
 pub const HIGHLIGHTER_ALPHA: u8 = 110;
-
 pub const SPOTLIGHT_DIM_ALPHA: u8 = 175;
-
 pub const MAX_UNDO_DEPTH: usize = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
