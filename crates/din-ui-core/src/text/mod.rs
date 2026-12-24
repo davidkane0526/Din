@@ -7,11 +7,8 @@
 //! - [`measure_text_caret_offset`]：输入光标相对遮罩左上角的位置；
 //! - [`FontSet`]：某个缩放下的整套字体，由窗口持有。
 //!
-//! Windows 用 `directwrite`；其他平台目前只有 `portable`，够编译和跑布局逻辑，还不能画字。
-//! 移植时新增一个实现文件并在这里按平台选用。
-
-// 字体规格只有真正的字体实现会读，占位实现用不到。
-#![cfg_attr(not(windows), allow(dead_code))]
+//! Windows 用 `directwrite`；其他平台用 `portable`，它读取系统字体并自行画字。
+//! 想用系统文字接口（如 Core Text）时，新增一个实现文件并在这里按平台选用。
 
 use din_core::Rgba;
 
@@ -25,7 +22,9 @@ use crate::theme::{
 mod directwrite;
 #[cfg(windows)]
 use directwrite as backend;
-#[cfg(not(windows))]
+// Windows 上只为测试而编译，这样不必换机器就能验证它。
+#[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code))]
 mod portable;
 #[cfg(not(windows))]
 use portable as backend;
@@ -38,6 +37,8 @@ pub use backend::{
 pub(crate) use directwrite::{create_canvas_text_layout, release_dwrite_cache, with_canvas_d2d};
 #[cfg(windows)]
 pub use directwrite::{draw_multiline_text, set_text_audit};
+#[cfg(not(windows))]
+pub use portable::{draw_multiline_text, TextSurface};
 
 // 字重取值与 OpenType / DirectWrite 一致。
 const WEIGHT_SEMI_LIGHT: i32 = 350;
@@ -61,7 +62,9 @@ pub enum TextStyle {
 }
 
 impl TextStyle {
+    #[cfg(windows)]
     const COUNT: usize = 10;
+    #[cfg(windows)]
     const ALL: [Self; Self::COUNT] = [
         Self::UiTitle,
         Self::UiBody,
@@ -75,6 +78,7 @@ impl TextStyle {
         Self::UiDisplay,
     ];
 
+    #[cfg(windows)]
     #[inline]
     const fn index(self) -> usize {
         match self {
@@ -156,6 +160,7 @@ pub enum TextAlign {
 }
 
 impl TextAlign {
+    #[cfg(windows)]
     #[inline]
     const fn index(self) -> usize {
         match self {

@@ -14,5 +14,5 @@
 /assets/                            @davidkane0526
 /crates/din-core/               @davidkane0526
 /crates/din-platform/           @davidkane0526
-/crates/din-app/src/updater.rs  @davidkane0526
-/crates/din-app/src/config.rs   @davidkane0526
+/crates/din-app/src/updater/    @davidkane0526
+/crates/din-ui-core/src/config/ @davidkane0526

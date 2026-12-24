@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use din_ocr::{
     AiApiProtocol, AiVisionOcrConfig, LocalOcrConfig, OcrConfig, OcrProviderKind, PpOcrConfig,
-    WindowsOcrConfig,
+    SystemOcrConfig,
 };
 
 use crate::config::AppConfig;
@@ -10,7 +10,7 @@ use crate::config::AppConfig;
 /// 将应用持久化配置转换为 `din-ocr` 运行时配置。
 pub fn ocr_config(config: &AppConfig) -> OcrConfig {
     let provider = match config.ocr_engine.as_str() {
-        "windows" => OcrProviderKind::WindowsNative,
+        "windows" => OcrProviderKind::SystemNative,
         "pp_ocr" => OcrProviderKind::PpOcr,
         "ai" => OcrProviderKind::AiVision,
         _ => OcrProviderKind::LocalOcr,
@@ -21,13 +21,13 @@ pub fn ocr_config(config: &AppConfig) -> OcrConfig {
     };
     OcrConfig {
         provider,
-        fallback_to_windows: config.ocr_fallback_windows,
+        fallback_to_system: config.ocr_fallback_windows,
         local: LocalOcrConfig {
             ocr_exe_path: opt_path(&config.local_ocr_exe),
             runtime_dir: opt_path(&config.local_ocr_dir),
             bridge_exe: opt_path(&config.local_ocr_bridge),
         },
-        windows: WindowsOcrConfig::default(),
+        system: SystemOcrConfig::default(),
         pp_ocr: PpOcrConfig {
             worker_exe: opt_path(&config.pp_ocr_worker),
             model_dir: opt_path(&config.pp_ocr_models),

@@ -16,6 +16,7 @@ pub mod color_picker;
 pub mod config;
 pub mod controls;
 pub mod diagnostics;
+pub mod dirs;
 pub mod history;
 pub mod history_view;
 pub mod host;

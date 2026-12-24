@@ -9,6 +9,7 @@ members = [
     "crates/din-recorder",
     "crates/din-ui-core",
     "crates/din-app",
+    "crates/din-demo",
     "crates/g2p",
 ]
 
@@ -25,6 +26,7 @@ din-ocr = { path = "crates/din-ocr" }
 din-stitch = { path = "crates/din-stitch" }
 din-recorder = { path = "crates/din-recorder" }
 din-ui-core = { path = "crates/din-ui-core" }
+ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 png = "0.18"
 rqrr = { version = "0.9", default-features = false }
 thiserror = "2"
