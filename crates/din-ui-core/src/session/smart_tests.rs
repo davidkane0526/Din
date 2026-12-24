@@ -187,6 +187,23 @@ fn objects_stay_inside_the_window_under_the_cursor() {
     assert!(s.take_smart_job().is_none());
 }
 
+/// 贴图压在别的窗口的边上：选贴图里的物体，不受下面看不见的元素影响，也不去查它们。
+#[test]
+fn pins_hide_the_elements_behind_them() {
+    let pin = PhysicalRect::new(60, 50, 200, 120);
+    let behind = PhysicalRect::new(110, 0, 290, 300);
+    let mut s = session();
+    s.snap_windows = vec![window(0, pin, &[]), window(7, SCREEN, &[behind])];
+    hover(&mut s, DISC.0, DISC.1);
+    assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
+    assert_eq!(s.snap_query_target(), None);
+    assert!(s.handle_wheel(1));
+    assert_eq!(s.hovered_snap, Some(pin));
+    // 点在贴图的空白处，选中的是整张贴图。
+    hover(&mut s, 220, 60);
+    assert_eq!(s.hovered_snap, Some(pin));
+}
+
 #[test]
 fn leaving_the_object_stops_the_search() {
     let mut s = session();

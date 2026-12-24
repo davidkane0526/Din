@@ -103,7 +103,8 @@ impl CaptureSession {
         {
             return None;
         }
-        self.snap_window_at(self.cursor).map(|w| (w.hwnd, w.bounds))
+        let window = self.snap_window_at(self.cursor)?;
+        (window.hwnd != 0).then_some((window.hwnd, window.bounds))
     }
 
     /// 光标下由内到外的候选区域（界面元素加画面里的物体），和默认选中的那一层。

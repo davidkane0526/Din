@@ -14,6 +14,7 @@ pub struct SnapElement {
 #[derive(Debug, Clone)]
 pub struct SnapWindow {
     /// 系统窗口标识（Windows 上是 `HWND`），只用来把后续结果对应回同一个窗口。
+    /// 0 表示里面没有界面元素可查，比如 Din 自己的贴图。
     pub hwnd: isize,
     pub bounds: PhysicalRect,
     pub elements: Vec<SnapElement>,

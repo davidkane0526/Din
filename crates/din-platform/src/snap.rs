@@ -162,7 +162,9 @@ impl SnapTracker {
                 .collect(),
             ..Default::default()
         });
+        // 编号为 0 的（贴图）没有元素可查；它在光标下时，也不去查它盖住的窗口。
         let front = windows.iter().find(|w| w.bounds.contains(cursor));
+        let front = front.filter(|w| w.hwnd != 0);
         {
             let mut state = shared.lock();
             if let Some(w) = front {
@@ -179,7 +181,7 @@ impl SnapTracker {
         known.retain(|&h| windows.iter().any(|w| w.hwnd == h));
         // 弹出窗口最先，其次光标所在窗口，其余保持 Z 轴顺序。
         let mut targets = Vec::new();
-        for w in windows {
+        for w in windows.iter().filter(|w| w.hwnd != 0) {
             let target = Target {
                 hwnd: w.hwnd,
                 bounds: w.bounds,
@@ -193,7 +195,7 @@ impl SnapTracker {
         let popups = targets.iter().filter(|t| t.is_popup).map(|t| t.hwnd);
         let popups = popups.collect();
 
-        if !windows.is_empty() {
+        if !targets.is_empty() {
             let probe = Arc::clone(&shared);
             din_core::background(move || probe_loop(&probe));
             let scan = Arc::clone(&shared);

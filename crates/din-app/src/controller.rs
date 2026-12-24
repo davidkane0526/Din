@@ -218,9 +218,10 @@ impl AppController {
         // 在创建 Overlay 之前先采集可见窗口轮廓并冻结桌面帧，防止抢占焦点导致悬浮弹窗消失。
         // 元素采集与截屏并行，利用截屏耗时取得光标下的元素，不额外拖慢首帧。
         let t_win = Instant::now();
-        let snap_windows = virtual_bounds(&monitors)
+        let mut snap_windows = virtual_bounds(&monitors)
             .map(|desktop| Screen.windows(desktop))
             .unwrap_or_default();
+        crate::pin::mark_pins(&mut snap_windows);
         let mut cursor = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut cursor);

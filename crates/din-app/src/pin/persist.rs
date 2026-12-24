@@ -187,6 +187,29 @@ mod tests {
         unsafe { pin_states() }.map(|(hwnd, _)| hwnd).collect()
     }
 
+    /// 截图时贴图是一个独立的窗口，范围只有图片本身；隐藏的、鼠标穿透的不算。
+    #[test]
+    fn visible_pins_are_capture_targets() {
+        let desktop = PhysicalRect::new(0, 0, 800, 600);
+        let bounds = PhysicalRect::new(60, 70, 220, 130);
+        let frame = CapturedFrame::new(bounds, vec![200; 220 * 130 * 4]).unwrap();
+        let listed = || {
+            let mut windows = Screen.windows(desktop);
+            crate::pin::mark_pins(&mut windows);
+            let is_pin = |w: &&din_core::SnapWindow| w.hwnd == 0;
+            windows
+                .iter()
+                .filter(is_pin)
+                .map(|w| w.bounds)
+                .collect::<Vec<_>>()
+        };
+        crate::pin::spawn_pin_window(frame).unwrap();
+        assert_eq!(listed(), [bounds]);
+        toggle_all_pins_visibility();
+        assert!(listed().is_empty());
+        close(open_pins());
+    }
+
     /// 5 张不同样子的贴图，存下、全部关掉再恢复，位置和样子都一样；关掉的不再出现。
     #[test]
     fn pins_look_the_same_after_a_restart() {

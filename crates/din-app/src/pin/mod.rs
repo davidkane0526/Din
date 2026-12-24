@@ -16,7 +16,7 @@ use self::actions::resize_centered;
 pub use self::persist::{restore_pins, save_open_pins, set_restore_enabled};
 use self::render::{present_layered_pin, render_color_card, render_text_card};
 use self::window::register_pin_class;
-use din_core::{CapturedFrame, PhysicalPoint};
+use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect, SnapWindow};
 use din_platform::{read_clipboard_content, ClipboardContent};
 use din_ui_core::pin::*;
 use std::cell::RefCell;
@@ -307,6 +307,32 @@ pub fn disable_all_click_through() {
             }
         }
     }
+}
+
+/// 截图时把窗口列表里的贴图换成图片本身的范围，不含四周的阴影。
+///
+/// 编号改成 0，不去查里面的界面元素：贴图没有元素，而且查询要等本线程回应，正忙着截图时会互相等。
+pub fn mark_pins(windows: &mut Vec<SnapWindow>) {
+    windows.retain_mut(|w| {
+        let Some((hwnd, state)) = unsafe { pin_states() }.find(|(h, _)| h.0 as isize == w.hwnd)
+        else {
+            return true;
+        };
+        let mut rc = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rc) }.is_err() {
+            return false;
+        }
+        let m = state.metrics();
+        let (img_w, img_h) = image_size(&state.frame, state.scale, state.collapsed);
+        let (x, y) = (rc.left + m.img_offset_x(), rc.top + m.img_offset_y());
+        let image = PhysicalRect::new(x, y, img_w as u32, img_h as u32);
+        // 露在屏幕里的部分才截得到。
+        let Some(shown) = image.intersect(&w.bounds) else {
+            return false;
+        };
+        (w.hwnd, w.bounds) = (0, shown);
+        true
+    });
 }
 
 /// 当前所有活动贴图是否均处于隐藏状态。

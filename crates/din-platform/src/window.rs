@@ -92,7 +92,12 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    if pid == state.current_pid {
+    let mut class_buf = [0u16; 64];
+    let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) }.max(0) as usize;
+    let class_name = String::from_utf16_lossy(&class_buf[..class_len]);
+    // 自己的窗口只列贴图：它盖住了下面的窗口，不列出来就会选到看不见的东西。
+    let is_pin = pid == state.current_pid && class_name == "Din.PinWindow";
+    if pid == state.current_pid && !is_pin {
         return BOOL(1);
     }
 
@@ -130,9 +135,6 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     }
 
     // 跳过桌面背景容器，避免空桌面区域误吸附。
-    let mut class_buf = [0u16; 64];
-    let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) }.max(0) as usize;
-    let class_name = String::from_utf16_lossy(&class_buf[..class_len]);
     if matches!(class_name.as_str(), "Progman" | "WorkerW") {
         return BOOL(1);
     }
@@ -156,7 +158,7 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // 但同类窗口里也有铺满整屏的隐形覆盖层，会挡住下方所有真实窗口，只按尺寸剔除这一种。
     let shell_like =
         (ex_style & WS_EX_TOOLWINDOW.0) != 0 || class_name == "Windows.UI.Core.CoreWindow";
-    if shell_like && covers_monitor(hwnd, &rect) {
+    if shell_like && !is_pin && covers_monitor(hwnd, &rect) {
         return BOOL(1);
     }
 
