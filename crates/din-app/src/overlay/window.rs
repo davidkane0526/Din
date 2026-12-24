@@ -299,11 +299,10 @@ pub unsafe fn on_set_cursor(ctx: &WindowCtx) -> LRESULT {
         && shared.session.hit_test(gp) == HitTarget::Inside
     {
         IDC_SIZEALL
-    } else if shared.session.canvas.active_tool.is_some()
-        && shared.session.hit_test(gp) == HitTarget::Inside
+    } else if shared.session.smart_on()
+        || (shared.session.canvas.active_tool.is_some()
+            && shared.session.hit_test(gp) == HitTarget::Inside)
     {
-        IDC_CROSS
-    } else if shared.session.smart_on() {
         IDC_CROSS
     } else {
         cursor_for_hit(shared.session.hit_test(gp))
