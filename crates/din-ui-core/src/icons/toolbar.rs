@@ -89,6 +89,27 @@ pub fn draw_toolbar_icon_sized(
                 d - hs
             });
         }
+        ToolbarAction::Tool(ToolKind::Trace) => {
+            // 一块不规则的物体，外面一圈轮廓，两个顶点。
+            rasterize_sdf(surface, cx, cy, box_px, color, |p| {
+                let ring = [
+                    (6.0, 9.0),
+                    (14.0, 5.5),
+                    (18.8, 12.0),
+                    (14.5, 18.5),
+                    (6.8, 16.8),
+                ];
+                let at = |i: usize| Vec2::new(ring[i % 5].0, ring[i % 5].1);
+                let mut d = f32::MAX;
+                for i in 0..5 {
+                    d = d.min(sd_segment(p, at(i), at(i + 1)));
+                }
+                for i in [1, 3] {
+                    d = d.min(sd_circle(p, at(i), 1.4));
+                }
+                d - hs
+            });
+        }
         ToolbarAction::Tool(ToolKind::Text) => {
             // 精致衬线 T：顶部微折翼 + 垂直主干 + 底部基线，与方形图标同视觉体量。
             rasterize_sdf(surface, cx, cy, box_px, color, |p| {

@@ -198,6 +198,13 @@ impl CaptureSession {
                             self.canvas.thickness.round() as u32,
                             StyleWidget::ThicknessBtn,
                         ),
+                        Some(ToolKind::Trace) => (
+                            tr!("描边", "Outline"),
+                            1,
+                            100,
+                            self.canvas.thickness.round() as u32,
+                            StyleWidget::ThicknessBtn,
+                        ),
                         Some(ToolKind::Polyline) => (
                             tr!("折线", "Polyline"),
                             1,

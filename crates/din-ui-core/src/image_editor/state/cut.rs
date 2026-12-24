@@ -101,6 +101,7 @@ pub fn excise_strip(frame: &CapturedFrame, sel: StripSelection) -> Option<Captur
                 }
             }
             Some(CapturedFrame {
+                transparent: frame.transparent,
                 bounds: PhysicalRect::new(0, 0, new_w as u32, h as u32),
                 bgra,
             })
@@ -122,6 +123,7 @@ pub fn excise_strip(frame: &CapturedFrame, sel: StripSelection) -> Option<Captur
                 bgra.extend_from_slice(&frame.bgra[y1 * row_bytes..]);
             }
             Some(CapturedFrame {
+                transparent: frame.transparent,
                 bounds: PhysicalRect::new(0, 0, w as u32, new_h as u32),
                 bgra,
             })
@@ -150,6 +152,7 @@ pub fn crop_frame(frame: &CapturedFrame, rect: PhysicalRect) -> Option<CapturedF
         bgra.extend_from_slice(&frame.bgra[off..off + copy_bytes]);
     }
     Some(CapturedFrame {
+        transparent: frame.transparent,
         bounds: PhysicalRect::new(0, 0, new_w as u32, new_h as u32),
         bgra,
     })

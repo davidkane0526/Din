@@ -66,6 +66,7 @@ fn windows_native_ocr_reads_small_screen_text() {
         out
     };
     let frame = din_core::CapturedFrame {
+        transparent: false,
         bounds: din_core::PhysicalRect::new(0, 0, w as u32, h as u32),
         bgra,
     };

@@ -45,6 +45,8 @@ impl AnnotationCanvas {
                     style: self.arrow_style,
                 });
             }
+            // 由会话在后台识别，见 `session/smart.rs`。
+            ToolKind::Trace => {}
             ToolKind::Polyline => {
                 self.click_polyline_point(pt, false);
             }

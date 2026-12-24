@@ -21,6 +21,7 @@ fn annotates_the_last_pixels_of_a_scrolled_pin_without_cropping() {
     let white = [255; 4];
     let marker = [17, 25, 29, 255];
     let mut frame = CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(0, 0, 400, 900),
         bgra: white.repeat(400 * 900),
     };
@@ -31,6 +32,7 @@ fn annotates_the_last_pixels_of_a_scrolled_pin_without_cropping() {
     let screen_rect = viewport.screen_rect;
     let mut session = CaptureSession::new(
         CapturedFrame {
+            transparent: false,
             bounds: monitor.bounds,
             bgra: vec![0; 320 * 240 * 4],
         },
@@ -54,6 +56,7 @@ fn annotates_the_last_pixels_of_a_scrolled_pin_without_cropping() {
         snap_tracker: SnapTracker::start(&[], PhysicalPoint::default()),
         qr_epoch: 0,
         pending_qr: Arc::new(Mutex::new(None)),
+        pending_smart: Default::default(),
         panels: None,
         external_dkm_panels: false,
     };

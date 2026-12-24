@@ -86,9 +86,10 @@ pub fn draw_active_shape_handles(
                     _ => None,
                 },
             };
-            for (seg_idx, w) in pts.windows(2).enumerate() {
-                let ctrl = ctrls.get(seg_idx).copied().flatten();
-                let mid = crate::canvas::quad_bezier_midpoint(w[0], ctrl, w[1]);
+            for seg_idx in 0..pts.len() - 1 {
+                let Some(mid) = crate::canvas::bend_handle(pts, ctrls, seg_idx) else {
+                    continue;
+                };
                 let mx = (mid.x - mb.x) as f32;
                 let my = (mid.y - mb.y) as f32;
                 if hovered_seg == Some(seg_idx) {

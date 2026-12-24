@@ -49,8 +49,8 @@ pub fn compute_shortcut_guide_rect(
 
 pub struct ShortcutGuideLayout {
     pub panel_rect: PhysicalRect,
-    pub rows: [(&'static str, &'static str); 13],
-    pub pill_widths: [i32; 13],
+    pub rows: [(&'static str, &'static str); 14],
+    pub pill_widths: [i32; 14],
     pub pad_x: i32,
     pub pad_y: i32,
     pub row_h: i32,
@@ -77,7 +77,7 @@ pub fn compute_shortcut_guide_layout(
     } else {
         tr!("切换检测窗口或元素", "Snap to windows or elements")
     };
-    let rows: [(&'static str, &'static str); 13] = [
+    let rows: [(&'static str, &'static str); 14] = [
         ("W / A / S / D", tr!("移动鼠标光标", "Move the pointer")),
         (
             tr!("鼠标滚轮", "Mouse wheel"),
@@ -87,6 +87,7 @@ pub fn compute_shortcut_guide_layout(
             ),
         ),
         ("Tab", tab_desc),
+        ("Q", tr!("去掉物体周围的背景", "Remove the background")),
         (", / .", tr!("查看截图历史记录", "View screenshot history")),
         (
             "R / Shift+R",
@@ -132,7 +133,7 @@ pub fn compute_shortcut_guide_layout(
     let col_gap = (10.0 * scale).round() as i32;
     let header_h = (26.0 * scale).round() as i32;
 
-    let mut pill_widths = [0i32; 13];
+    let mut pill_widths = [0i32; 14];
     let mut key_col_w = 0i32;
     let mut desc_col_w = 0i32;
     for (i, &(key, desc)) in rows.iter().enumerate() {

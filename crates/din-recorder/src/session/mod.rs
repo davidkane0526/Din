@@ -126,6 +126,7 @@ fn run_capture_loop<H: RecordHost>(
     };
     let frame_interval = Duration::from_secs_f64(1.0 / fps as f64);
     let mut frame = CapturedFrame {
+        transparent: false,
         bounds: rect,
         bgra: vec![0u8; frame_bytes],
     };

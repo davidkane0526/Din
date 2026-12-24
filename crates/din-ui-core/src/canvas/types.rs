@@ -10,11 +10,20 @@ pub enum ToolKind {
     Pen,
     Arrow,
     Polyline,
+    /// 点一下物体，把它的边缘画成闭合折线。
+    Trace,
     Text,
     Watermark,
     Step,
     Mosaic,
     Eraser,
+}
+
+impl ToolKind {
+    /// 画出来的是折线，可以拖顶点、拉弯、整体移动。
+    pub fn makes_polyline(self) -> bool {
+        matches!(self, Self::Polyline | Self::Trace)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

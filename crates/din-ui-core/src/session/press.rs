@@ -5,7 +5,7 @@ use super::types::{
     StyleAction, StylePopover, StyleWidget, ToolbarAction, ToolbarMenu,
 };
 use super::CaptureSession;
-use crate::canvas::{StrokeMode, ToolKind};
+use crate::canvas::{is_ring, StrokeMode, ToolKind};
 use crate::size_editor::SizeEditorHit;
 use din_core::PhysicalPoint;
 
@@ -172,12 +172,16 @@ impl CaptureSession {
                 return;
             }
         }
-        if self.canvas.active_tool == Some(ToolKind::Polyline) && !self.canvas.is_drawing_polyline()
-        {
+        let lines = self
+            .canvas
+            .active_tool
+            .is_some_and(ToolKind::makes_polyline);
+        if lines && !self.canvas.is_drawing_polyline() {
             if let Some(hit) = self.hit_active_polyline(pt) {
                 match hit {
                     PolylineHit::Vertex(index) => {
-                        self.drag = DragMode::MovingPolylineVertex { index };
+                        let closed = self.canvas.active_polyline().is_some_and(is_ring);
+                        self.drag = DragMode::MovingPolylineVertex { index, closed };
                     }
                     PolylineHit::CurveControl(seg_index) => {
                         self.drag = DragMode::BendingPolylineSegment { seg_index };
@@ -220,10 +224,12 @@ impl CaptureSession {
                 } else if self.canvas.active_tool == Some(ToolKind::Polyline) {
                     self.canvas.click_polyline_point(pt, self.shift_down);
                     self.drag = DragMode::Drawing { anchor: pt };
+                } else if self.canvas.active_tool == Some(ToolKind::Trace) {
+                    self.trace_click(pt);
                 } else if self.canvas.active_tool.is_some() {
                     self.canvas.begin_draw(pt);
                     self.drag = DragMode::Drawing { anchor: pt };
-                } else if self.pin_image_bounds.is_none() {
+                } else if self.pin_image_bounds.is_none() && self.cut().is_none() {
                     if let Some(origin) = self.selection {
                         self.clear_qr();
                         self.drag = DragMode::Moving { origin, grab: pt };
@@ -312,6 +318,7 @@ impl CaptureSession {
             Some(CaptureOutcome::Cancelled)
         } else if self.selection.is_some() {
             self.selection = None;
+            self.drop_smart();
             self.clear_qr();
             self.canvas.clear();
             self.drag = DragMode::Idle;
@@ -329,7 +336,8 @@ impl CaptureSession {
             self.drag = DragMode::Idle;
             return None;
         }
-        if self.canvas.active_tool.is_some() {
+        // 刚点了别处、还没算完：这时复制的会是上一个物体。
+        if self.canvas.active_tool.is_some() || self.smart_busy() {
             return None;
         }
         let sel = self.selection?;

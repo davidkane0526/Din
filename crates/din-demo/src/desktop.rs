@@ -39,6 +39,7 @@ fn paint_desktop() -> CapturedFrame {
         line(2, "The quick brown fox 0123456789", TextStyle::MonoRegular),
     ]);
     CapturedFrame {
+        transparent: false,
         bounds: DESKTOP,
         bgra: canvas.bgra,
     }

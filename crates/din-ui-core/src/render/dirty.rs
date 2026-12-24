@@ -67,9 +67,10 @@ pub fn rect_subtract_stack(a: PhysicalRect, b: PhysicalRect, out: &mut [Physical
 }
 
 #[inline]
+/// 把选区里的原图拷上来；选中物体时，物体以外仍是压暗的。
 pub fn copy_rect_from_snapshot(
     dst: &mut [u8],
-    snapshot: &CapturedFrame,
+    session: &CaptureSession,
     cache: &MonitorCache,
     dst_width_px: usize,
     r: PhysicalRect,
@@ -77,6 +78,7 @@ pub fn copy_rect_from_snapshot(
     if r.width == 0 || r.height == 0 {
         return;
     }
+    let snapshot = &session.snapshot;
     let dst_stride = dst_width_px * 4;
     let src_stride = snapshot.width() as usize * 4;
     let dst_x0 = r.x as usize * 4;
@@ -88,11 +90,52 @@ pub fn copy_rect_from_snapshot(
         dst[dst_off..dst_off + row_bytes]
             .copy_from_slice(&snapshot.bgra[src_off..src_off + row_bytes]);
     }
+    if let Some(cut) = session.cut() {
+        // 画布原点在桌面上的位置。
+        let ox = snapshot.bounds.x + cache.src_x0 as i32;
+        let oy = snapshot.bounds.y + cache.src_y0 as i32;
+        veil_outside_cut(
+            dst,
+            cache,
+            dst_width_px,
+            cut,
+            r.translated(ox, oy),
+            (ox, oy),
+        );
+    }
+}
+
+/// `r` 是桌面坐标，`origin` 是画布左上角在桌面上的位置。
+fn veil_outside_cut(
+    dst: &mut [u8],
+    cache: &MonitorCache,
+    dst_width_px: usize,
+    cut: &CapturedFrame,
+    r: PhysicalRect,
+    origin: (i32, i32),
+) {
+    let Some(r) = r.intersect(&cut.bounds) else {
+        return;
+    };
+    for y in r.y..r.bottom() {
+        for x in r.x..r.right() {
+            let (cx, cy) = ((x - cut.bounds.x) as usize, (y - cut.bounds.y) as usize);
+            let a = cut.bgra[(cy * cut.width() as usize + cx) * 4 + 3] as u32;
+            if a == 255 {
+                continue;
+            }
+            let i = ((y - origin.1) as usize * dst_width_px + (x - origin.0) as usize) * 4;
+            for c in i..i + 3 {
+                let (raw, veil) = (dst[c] as u32, cache.veiled_bgra[c] as u32);
+                dst[c] = ((raw * a + veil * (255 - a)) / 255) as u8;
+            }
+        }
+    }
 }
 
 pub fn restore_base_rect(
     dst: &mut [u8],
-    snapshot: &CapturedFrame,
+    session: &CaptureSession,
     cache: &MonitorCache,
     width_px: usize,
     curr_highlight: Option<PhysicalRect>,
@@ -100,7 +143,7 @@ pub fn restore_base_rect(
 ) {
     if let Some(hl) = curr_highlight {
         if let Some(inter) = r.intersect(&hl) {
-            copy_rect_from_snapshot(dst, snapshot, cache, width_px, inter);
+            copy_rect_from_snapshot(dst, session, cache, width_px, inter);
         }
         let mut strips = [PhysicalRect::default(); 4];
         let n = rect_subtract_stack(r, hl, &mut strips);
@@ -189,5 +232,5 @@ pub fn blit_cached_background(
     };
 
     let local = PhysicalRect::new(sel.x - mb.x, sel.y - mb.y, sel.width, sel.height);
-    copy_rect_from_snapshot(dst_bgra, &session.snapshot, cache, mb.width as usize, local);
+    copy_rect_from_snapshot(dst_bgra, session, cache, mb.width as usize, local);
 }

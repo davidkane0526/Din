@@ -229,6 +229,16 @@ pub fn dump_screen(name: &str) {
     }
 }
 
+/// 认物体和描边每一步的结果，记进 `smart.txt` 供 CI 检查。
+pub fn record_smart(line: &str) {
+    let Some(dir) = dir() else {
+        return;
+    };
+    let path = dir.join("smart.txt");
+    let known = std::fs::read_to_string(&path).unwrap_or_default();
+    let _ = std::fs::write(&path, format!("{known}{line}\n"));
+}
+
 /// 量屏幕上一块区域里文字与底色的对比度（WCAG 算法），记进 `contrast.txt` 供 CI 检查。
 ///
 /// 底色取出现最多的颜色；文字取与它对比最强的千分之二像素里最弱的一个，不受个别杂点影响。

@@ -60,11 +60,13 @@ pub fn handle_key_down(ctx: &WindowCtx, vk: u16) {
         KeyAction::None => {}
         KeyAction::Redraw => shared.invalidate_all(),
         KeyAction::SelectionChanged => {
+            shared.run_smart_job();
             shared.schedule_qr_scan();
             shared.invalidate_all();
         }
         KeyAction::QuerySnap => {
             shared.query_snap();
+            shared.run_smart_job();
             shared.invalidate_all();
         }
         KeyAction::MoveCursor(to) => {
@@ -150,6 +152,7 @@ pub unsafe fn on_left_down(ctx: &WindowCtx, hwnd: HWND, lparam: LPARAM) -> LRESU
     SetCapture(hwnd);
     let _ = SetFocus(hwnd);
     shared.session.on_left_down(pt);
+    shared.run_smart_job();
     shared.invalidate_all();
     LRESULT(0)
 }

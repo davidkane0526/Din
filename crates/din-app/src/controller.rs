@@ -251,6 +251,7 @@ impl AppController {
                 quick_copy_mode,
                 last_selection: self.config.last_selection,
                 initial_selection: None,
+                initial_cut: None,
                 annotation_prefs: self.config.annotation.clone(),
                 pin_viewport: None,
             },
@@ -286,6 +287,7 @@ impl AppController {
             .or_else(|| monitors.iter().position(|monitor| monitor.is_primary))
             .unwrap_or(0);
         let bounds = monitors[monitor_index].bounds;
+        let mut initial_cut = None;
         let (snapshot, initial_selection, pin_viewport) = if pin_hwnd.0.is_null()
             || pin_frame.width() > bounds.width
             || pin_frame.height() > bounds.height
@@ -293,6 +295,7 @@ impl AppController {
             monitors = vec![monitors.swap_remove(monitor_index)];
             let viewport = PinViewport::new(pin_frame, &monitors[0]);
             let snapshot = CapturedFrame {
+                transparent: false,
                 bounds,
                 bgra: [38, 32, 30, 255].repeat(bounds.width as usize * bounds.height as usize),
             };
@@ -306,6 +309,12 @@ impl AppController {
                 }
             };
             let placed = place_frame_onto_snapshot(&mut snapshot, &pin_frame);
+            if pin_frame.transparent {
+                initial_cut = Some(CapturedFrame {
+                    bounds: placed,
+                    ..pin_frame
+                });
+            }
             (snapshot, Some(placed), None)
         };
         match ActiveOverlay::start(
@@ -320,6 +329,7 @@ impl AppController {
                 quick_copy_mode: false,
                 last_selection: self.config.last_selection,
                 initial_selection,
+                initial_cut,
                 annotation_prefs: self.config.annotation.clone(),
                 pin_viewport,
             },
@@ -524,8 +534,23 @@ pub fn place_frame_onto_snapshot(
     for y in 0..h as usize {
         let src_off = y * src_w * 4;
         let dst_off = ((dst_y0 + y) * dst_w + dst_x0) * 4;
-        snapshot.bgra[dst_off..dst_off + copy_bytes]
-            .copy_from_slice(&pin.bgra[src_off..src_off + copy_bytes]);
+        let src = &pin.bgra[src_off..src_off + copy_bytes];
+        let dst = &mut snapshot.bgra[dst_off..dst_off + copy_bytes];
+        if !pin.transparent {
+            dst.copy_from_slice(src);
+            continue;
+        }
+        for (d, s) in dst
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src.as_chunks::<4>().0)
+        {
+            let a = s[3] as u32;
+            for c in 0..3 {
+                d[c] = ((s[c] as u32 * a + d[c] as u32 * (255 - a)) / 255) as u8;
+            }
+        }
     }
     PhysicalRect::new(gx, gy, w, h)
 }

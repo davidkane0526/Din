@@ -135,6 +135,7 @@ mod tests {
         assert!(!mgr.active_engine().is_available());
 
         let empty = CapturedFrame {
+            transparent: false,
             bounds: PhysicalRect::default(),
             bgra: Vec::new(),
         };
@@ -167,6 +168,7 @@ mod tests {
     #[test]
     fn runtime_failure_falls_back_to_windows_ocr_when_enabled() {
         let frame = CapturedFrame {
+            transparent: false,
             bounds: PhysicalRect::new(0, 0, 4, 4),
             bgra: vec![255; 4 * 4 * 4],
         };

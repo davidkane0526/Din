@@ -30,6 +30,7 @@ const D: u16 = b'D' as u16;
 const G: u16 = b'G' as u16;
 const L: u16 = b'L' as u16;
 const M: u16 = b'M' as u16;
+const Q: u16 = b'Q' as u16;
 const R: u16 = b'R' as u16;
 const S: u16 = b'S' as u16;
 const T: u16 = b'T' as u16;
@@ -233,6 +234,7 @@ impl CaptureSession {
             match vk {
                 0x32 => self.select_arrow_group_tool(ToolKind::Polyline),
                 0x33 => self.select_arrow_group_tool(ToolKind::Arrow),
+                0x34 => self.select_arrow_group_tool(ToolKind::Trace),
                 0x38 => self.select_text_group_tool(ToolKind::Text),
                 MINUS => self.select_text_group_tool(ToolKind::Watermark),
                 _ => return self.plain_shortcut(vk, ctrl, shift),
@@ -261,6 +263,7 @@ impl CaptureSession {
                     KeyAction::None
                 }
             }
+            Q if !ctrl && self.toggle_cut() => KeyAction::SelectionChanged,
             Z if ctrl => redraw_if(self.canvas.undo()),
             Y if ctrl => redraw_if(self.canvas.redo()),
             SHIFT => {

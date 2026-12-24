@@ -191,12 +191,15 @@ pub fn read_clipboard_content() -> Result<Option<ClipboardContent>, PlatformErro
     let _guard = ClipboardGuard::open()?;
 
     if unsafe { IsClipboardFormatAvailable(CF_DIBV5) }.is_ok() {
-        if let Some(frame) = read_dib_format(CF_DIBV5) {
+        // 别的程序写的第四个字节常常是乱的，只有自己写的才当透明度用。
+        let owner = clipboard_owner();
+        let ours = !owner.0.is_null() && unsafe { GetClipboardOwner() }.is_ok_and(|o| o == owner);
+        if let Some(frame) = read_dib_format(CF_DIBV5, ours) {
             return Ok(Some(ClipboardContent::Image(frame)));
         }
     }
     if unsafe { IsClipboardFormatAvailable(CF_DIB) }.is_ok() {
-        if let Some(frame) = read_dib_format(CF_DIB) {
+        if let Some(frame) = read_dib_format(CF_DIB, false) {
             return Ok(Some(ClipboardContent::Image(frame)));
         }
     }
@@ -231,7 +234,7 @@ fn read_unicode_text() -> Option<String> {
     }
 }
 
-fn read_dib_format(format: u32) -> Option<CapturedFrame> {
+fn read_dib_format(format: u32, with_alpha: bool) -> Option<CapturedFrame> {
     unsafe {
         let handle = GetClipboardData(format).ok()?;
         let hmem = HGLOBAL(handle.0);
@@ -243,13 +246,14 @@ fn read_dib_format(format: u32) -> Option<CapturedFrame> {
         if ptr.is_null() {
             return None;
         }
-        let result = parse_dib_bytes(std::slice::from_raw_parts(ptr, total_size));
+        let result = parse_dib_bytes(std::slice::from_raw_parts(ptr, total_size), with_alpha);
         let _ = GlobalUnlock(hmem);
         result
     }
 }
 
-fn parse_dib_bytes(bytes: &[u8]) -> Option<CapturedFrame> {
+/// `with_alpha` 表示位图是 [`build_dibv5_bytes`] 写的，第四个字节是真的透明度。
+fn parse_dib_bytes(bytes: &[u8], with_alpha: bool) -> Option<CapturedFrame> {
     if bytes.len() < size_of::<BITMAPINFOHEADER>() {
         return None;
     }
@@ -282,6 +286,7 @@ fn parse_dib_bytes(bytes: &[u8]) -> Option<CapturedFrame> {
     }
     let pixels = &bytes[pixel_offset..];
     let mut bgra = vec![0u8; width * height * 4];
+    let mut transparent = false;
 
     for y in 0..height {
         let src_row = if top_down { y } else { height - 1 - y };
@@ -289,13 +294,23 @@ fn parse_dib_bytes(bytes: &[u8]) -> Option<CapturedFrame> {
         let dst = &mut bgra[y * width * 4..(y + 1) * width * 4];
 
         if bpp == 32 {
-            for (s, d) in src
+            for (&[b, g, r, a], d) in src
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .zip(dst.as_chunks_mut::<4>().0.iter_mut())
             {
-                *d = [s[0], s[1], s[2], 255];
+                *d = [b, g, r, 255];
+                if with_alpha && a < 255 {
+                    // 写的时候垫了白底，这里还原成原来的颜色。
+                    let lift = 255 - a as u32;
+                    let color = |c: u8| match a {
+                        0 => 255,
+                        _ => ((c as u32).saturating_sub(lift) * 255 / a as u32).min(255) as u8,
+                    };
+                    *d = [color(b), color(g), color(r), a];
+                    transparent = true;
+                }
             }
         } else {
             for (s, d) in src
@@ -309,7 +324,10 @@ fn parse_dib_bytes(bytes: &[u8]) -> Option<CapturedFrame> {
         }
     }
 
-    CapturedFrame::new(PhysicalRect::new(0, 0, width as u32, height as u32), bgra).ok()
+    let bounds = PhysicalRect::new(0, 0, width as u32, height as u32);
+    let mut frame = CapturedFrame::new(bounds, bgra).ok()?;
+    frame.transparent = transparent;
+    Some(frame)
 }
 
 fn set_clipboard_bytes(format: u32, data: &[u8]) -> Result<(), PlatformError> {
@@ -371,8 +389,11 @@ fn build_dibv5_bytes(frame: &CapturedFrame) -> Vec<u8> {
     // 采用自底向上行序，确保老版本 Win32 程序正确解析 DIBV5 位图。
     for row in (0..height).rev() {
         let start = row * stride;
-        for &[b, g, r, _] in frame.bgra[start..start + stride].as_chunks::<4>().0 {
-            out.extend_from_slice(&[b, g, r, 255]);
+        for &[b, g, r, a] in frame.bgra[start..start + stride].as_chunks::<4>().0 {
+            // 透明图先垫白底再附上透明度：不认透明度的程序看到白底，认的照样透明。
+            let a = if frame.transparent { a } else { 255 };
+            let on_white = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8 + (255 - a);
+            out.extend_from_slice(&[on_white(b), on_white(g), on_white(r), a]);
         }
     }
 
@@ -467,6 +488,36 @@ mod tests {
         let png = Arc::new(LazyPng::new(frame(value)));
         write_bitmap_with_lazy_png(&bitmap, Arc::clone(&png)).unwrap();
         png
+    }
+
+    #[test]
+    fn transparency_survives_only_in_our_own_bitmaps() {
+        let mut cut = frame(0);
+        cut.transparent = true;
+        for (i, p) in cut.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *p = match i % 3 {
+                0 => [30, 120, 210, 255],
+                1 => [30, 120, 210, 128],
+                _ => [255, 255, 255, 0],
+            };
+        }
+        let dib = build_dibv5_bytes(&cut);
+        let back = parse_dib_bytes(&dib, true).unwrap();
+        assert!(back.transparent);
+        for (a, b) in cut.bgra.iter().zip(&back.bgra) {
+            assert!(a.abs_diff(*b) <= 2, "{a} {b}");
+        }
+        // 不认透明度的程序看到的是垫了白底的图。
+        let plain = parse_dib_bytes(&dib, false).unwrap();
+        assert!(!plain.transparent);
+        assert_eq!(
+            plain.bgra[..12],
+            [30, 120, 210, 255, 142, 187, 232, 255, 255, 255, 255, 255]
+        );
+        // 普通截图的第四个字节是什么都不影响结果。
+        let dib = build_dibv5_bytes(&frame(7));
+        assert!(!parse_dib_bytes(&dib, true).unwrap().transparent);
+        assert_eq!(dib[dib.len() - 4..], [7, 7, 7, 255]);
     }
 
     /// 系统分配的内存可能比写入的略大，只比较开头。

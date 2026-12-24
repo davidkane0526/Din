@@ -1,7 +1,7 @@
 /// 按 `key` 升序插入，键相同时排在已有元素之后；逐个插入的结果与稳定排序一致。
 ///
 /// 仅用于几个到几十个元素的短列表：标准库 `sort_by_key` 会为每种元素类型展开约 4 KB 代码，
-/// 而 `din.exe` 有 2 MiB 上限。
+/// 而 `din.exe` 有体积上限。
 pub fn insert_by_key<T, K: PartialOrd>(list: &mut Vec<T>, item: T, key: impl Fn(&T) -> K) {
     let new = key(&item);
     let at = list.iter().position(|x| key(x) > new).unwrap_or(list.len());

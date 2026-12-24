@@ -14,9 +14,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EndMenu, EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, KillTimer,
-    PostMessageW, PostQuitMessage, SetCursorPos, SetTimer, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP,
+    EndMenu, EnumWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+    KillTimer, PostMessageW, PostQuitMessage, SetCursorPos, SetTimer, WM_CLOSE, WM_COMMAND,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
 };
 
 use crate::canvas::ToolKind;
@@ -78,6 +78,8 @@ enum Step {
     CaptureTool(ToolKind, StylePopover),
     CaptureMenu(ToolbarMenu),
     CapturePicker,
+    /// 认出画面里的物体，和描边工具：贴图、截图、移上去、滚轮换层、点选、去背景、描边。
+    CaptureSmart(u8),
     RecordBar,
     RecordPopup(usize),
     StitchBar,
@@ -157,6 +159,9 @@ fn steps() -> Vec<Step> {
         v.push(Step::Escape);
         v.push(Step::CloseAll);
         if theme == "light" {
+            v.extend((0..10).map(Step::CaptureSmart));
+            v.extend([Step::Escape; 4]);
+            v.push(Step::CloseAll);
             v.push(Step::RecordBar);
             v.extend((0..4).map(Step::RecordPopup));
             v.push(Step::CloseAll);
@@ -246,6 +251,7 @@ fn fake_frame(w: u32, h: u32) -> CapturedFrame {
         }
     }
     CapturedFrame {
+        transparent: false,
         bounds: PhysicalRect::new(200, 150, w, h),
         bgra,
     }
@@ -314,6 +320,76 @@ fn with_session(controller: &RefCell<AppController>, f: impl FnOnce(&mut Capture
 
 fn lparam_xy(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
+}
+
+/// 核对上一步的结果：蓝色块应是 259 × 129，边上允许差一两个像素。
+fn check_smart(s: &CaptureSession, n: u8) {
+    let size = |r: PhysicalRect| (r.width as i32, r.height as i32);
+    let hovered = s.hovered_snap.map(size);
+    let selected = s.selection.map(size);
+    let is_block = |r: Option<(i32, i32)>| {
+        r.is_some_and(|(w, h)| (w - 259).abs() <= 2 && (h - 129).abs() <= 2)
+    };
+    let ring = s
+        .canvas
+        .active_polyline()
+        .is_some_and(crate::canvas::is_ring);
+    let plain = s.cut().is_none() && s.canvas.items.is_empty();
+    let (what, ok) = match n {
+        3 => ("移上去就认出", is_block(hovered) && selected.is_none()),
+        4 => ("往外换层", hovered.is_some_and(|(w, _)| w > 261)),
+        5 => ("往里换层", is_block(hovered)),
+        6 => ("点一下选中，不描边", is_block(selected) && plain),
+        7 => ("去掉背景", is_block(selected) && s.cut().is_some()),
+        _ => ("描边工具", s.cut().is_some() && ring),
+    };
+    let verdict = if ok { "ok" } else { "fail" };
+    let line = format!("{verdict}\t{what}\t{hovered:?}\t{selected:?}");
+    crate::ui_snapshot::record_smart(&line);
+}
+
+/// 走真实的窗口消息，连同后台识别和回传一起核对。点的是假截图右下角的蓝色块。
+fn smart_step(controller: &RefCell<AppController>, n: u8) {
+    if n == 0 {
+        // 够宽，蓝色块才不会挨着贴图的蓝色边框，挨着就连成一块了。
+        let _ = crate::pin::spawn_pin_window(fake_frame(560, 280));
+        return;
+    }
+    if n == 1 {
+        controller.borrow_mut().start_capture();
+        return;
+    }
+    let Some(ov) = find_window("Din.OverlayWindow") else {
+        return;
+    };
+    let post = |msg, w: usize, l| unsafe {
+        let _ = PostMessageW(ov, msg, WPARAM(w), l);
+    };
+    if (3..=7).contains(&n) || n == 9 {
+        with_session(controller, |s| check_smart(s, n));
+    }
+    match n {
+        2 | 5 | 8 => {
+            let mut rc = Default::default();
+            let pin = find_window("Din.PinWindow").unwrap_or_default();
+            let _ = unsafe { GetWindowRect(pin, &mut rc) };
+            // 贴图四周有阴影，按中心换算到蓝色块上。
+            let (x, y) = ((rc.left + rc.right) / 2 + 60, (rc.top + rc.bottom) / 2 + 40);
+            let _ = unsafe { SetCursorPos(x, y) };
+            post(WM_MOUSEMOVE, 0, lparam_xy(x, y));
+            if n > 2 {
+                post(WM_LBUTTONDOWN, 1, lparam_xy(x, y));
+                post(WM_LBUTTONUP, 0, lparam_xy(x, y));
+            }
+        }
+        3 => post(WM_MOUSEWHEEL, 120 << 16, LPARAM(0)),
+        4 => post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0)),
+        6 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
+        7 => with_session(controller, |s| {
+            s.select_arrow_group_tool(ToolKind::Trace);
+        }),
+        _ => {}
+    }
 }
 
 /// 主控窗口的定时器回调。
@@ -568,6 +644,18 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
                 s.open_color_picker(None, PhysicalRect::new(420, 420, 24, 24));
             });
         }
+        Step::CaptureSmart(n) => {
+            let names = [
+                "", "", "hover", "outer", "", "picked", "cut", "trace", "traced", "",
+            ];
+            let name = names[n as usize];
+            set_scene(&if name.is_empty() {
+                String::new()
+            } else {
+                format!("{t}_capture_smart_{name}")
+            });
+            smart_step(controller, n);
+        }
         Step::RecordBar => {
             set_scene(&format!("{t}_record_bar"));
             let _ = crate::record_ui::spawn_record_session(PhysicalRect::new(200, 160, 560, 320));
@@ -682,7 +770,7 @@ fn show_demo_tray(hwnd: HWND) {
 fn log_settings_window_state(name: &str) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, GWL_EXSTYLE,
+        GetForegroundWindow, GetWindowLongPtrW, IsIconic, GWL_EXSTYLE,
     };
     let all = din_windows();
     for (h, class) in &all {

@@ -126,6 +126,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "din-segment"
+version = "0.7.0-beta.1"
+
+[[package]]
 name = "din-stitch"
 version = "0.7.0-beta.1"
 dependencies = [
@@ -138,6 +142,7 @@ version = "0.7.0-beta.1"
 dependencies = [
  "ab_glyph",
  "din-core",
+ "din-segment",
  "din-stitch",
  "png",
  "windows",

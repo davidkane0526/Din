@@ -246,6 +246,7 @@ mod tests {
                 px[3] = 255;
             }
             let frame = CapturedFrame {
+                transparent: false,
                 bounds: PhysicalRect::new(0, 0, w, h),
                 bgra,
             };
@@ -269,6 +270,7 @@ mod tests {
             px[3] = 255;
         }
         let frame = CapturedFrame {
+            transparent: false,
             bounds: PhysicalRect::new(0, 0, w, h),
             bgra: bgra.clone(),
         };
@@ -285,6 +287,7 @@ mod tests {
             }
         }
         let frame2 = CapturedFrame {
+            transparent: false,
             bounds: PhysicalRect::new(0, 0, w, h),
             bgra: changed.clone(),
         };
@@ -299,6 +302,7 @@ mod tests {
 
         // 画面完全没变化：不新增帧，把停留时长并入上一帧。
         let frame3 = CapturedFrame {
+            transparent: false,
             bounds: PhysicalRect::new(0, 0, w, h),
             bgra: changed,
         };
