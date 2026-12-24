@@ -3,6 +3,7 @@ pub mod error;
 pub mod frame;
 pub mod geometry;
 pub mod hotkey;
+pub mod http;
 pub mod lang;
 pub mod link;
 pub mod material;
@@ -11,6 +12,7 @@ pub mod order;
 pub mod platform;
 pub mod record;
 pub mod snap;
+pub mod translate;
 pub mod tray;
 
 pub use color::Rgba;
@@ -22,14 +24,18 @@ pub use hotkey::{
     DEFAULT_PIN_HOTKEY, DEFAULT_QUICK_COPY_HOTKEY, DEFAULT_SCREEN_DRAW_HOTKEY,
     DEFAULT_TOGGLE_PINS_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS,
 };
+pub use http::{HttpClient, HttpError, HttpRequest, HttpResponse, HttpTimeouts};
 pub use lang::{is_english, lang, pick, set_lang, Lang, Tr};
 pub use link::{is_safe_http_url, QrDetection};
 pub use material::{BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
-pub use ocr::{OcrLine, OcrResult, OcrWord};
+pub use ocr::{OcrEngine, OcrError, OcrLine, OcrProviderKind, OcrResult, OcrWord};
 pub use order::insert_by_key;
 pub use platform::{HotkeyBackend, RegionCapture, ScreenCapture, Tray};
 pub use record::{AudioSource, RecordFormat};
 pub use snap::{SnapElement, SnapUpdate, SnapWindow};
+pub use translate::{
+    TranslateError, TranslateLine, TranslateRequest, TranslateResult, Translator, TranslatorKind,
+};
 pub use tray::{
     TrayMenuState, CMD_CAPTURE, CMD_DISABLE_UPDATE_NOTIFY, CMD_EXIT, CMD_HISTORY,
     CMD_IGNORE_UPDATE, CMD_PIN_CLIPBOARD, CMD_RECENT_COLOR_BASE, CMD_RESTART_AS_ADMIN,

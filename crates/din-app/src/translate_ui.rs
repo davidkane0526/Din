@@ -466,7 +466,7 @@ fn trigger_translation_if_needed(hwnd: HWND, st: &mut TranslateWinState) {
             source_lang: "auto".into(),
             target_lang: target.into(),
         };
-        let web_translator = FreeWebTranslator;
+        let web_translator = FreeWebTranslator::default();
         let used_ai = prefer_ai_trans && ai_translator.is_available();
         let full_translated = if used_ai {
             ai_translator

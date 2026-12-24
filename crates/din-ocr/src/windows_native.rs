@@ -5,7 +5,7 @@ use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBit
 use windows::Media::Ocr::OcrEngine as WinRtOcrEngine;
 use windows::Storage::Streams::DataWriter;
 
-use crate::{OcrEngine, OcrError, OcrLine, OcrProviderKind, OcrResult, OcrWord};
+use crate::{OcrEngine, OcrError, OcrLine, OcrProviderKind, OcrResult, OcrWord, SystemOcrConfig};
 
 const MISSING_PACK_HINT: Tr = Tr("系统没有可用的 OCR 语言包。请在 Windows 设置 → 时间和语言 → 语言和区域 → 中文（简体）→ 语言选项里安装「光学字符识别」后重试", "Windows has no OCR language pack installed. In Windows Settings → Time & language → Language & region, open the options of your language, install \"Optical character recognition\", then try again");
 
@@ -14,20 +14,13 @@ const UPSCALE_MAX_PIXELS: u64 = 2_000_000;
 /// 长图分段识别时相邻两段的重叠高度（放大后的像素），避免一行字被切成两半。
 const STRIP_OVERLAP: u32 = 120;
 
-#[derive(Debug, Clone, Default)]
-pub struct WindowsOcrConfig {
-    /// 可选 BCP-47 语言标签（如 `"zh-Hans-CN"`、`"en-US"`）；为 `None` 时自动挑选：
-    /// 已安装简体中文识别包就用简体中文（同样能认英文），否则用繁体中文，再否则用系统用户语言。
-    pub language_tag: Option<String>,
-}
-
 /// Windows 10/11 系统原生离线 OCR 实现（基于 WinRT `Windows.Media.Ocr`）。
 pub struct WindowsOcrEngine {
-    config: WindowsOcrConfig,
+    config: SystemOcrConfig,
 }
 
 impl WindowsOcrEngine {
-    pub fn new(config: WindowsOcrConfig) -> Self {
+    pub fn new(config: SystemOcrConfig) -> Self {
         Self { config }
     }
 
@@ -281,7 +274,7 @@ fn recognize_strip(
 
 impl OcrEngine for WindowsOcrEngine {
     fn kind(&self) -> OcrProviderKind {
-        OcrProviderKind::WindowsNative
+        OcrProviderKind::SystemNative
     }
 
     fn name(&self) -> &'static str {
