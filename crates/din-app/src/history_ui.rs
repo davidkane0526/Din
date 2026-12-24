@@ -2,6 +2,7 @@ use std::cell::RefCell;
 
 use din_core::tr;
 use din_platform::{save_png_with_dialog, write_image_to_clipboard, PlatformError, SurfaceRole};
+use din_ui_core::archive;
 use din_ui_core::history_view::{HistoryControl, HistoryModel};
 use tracing::error;
 use windows::core::w;
@@ -92,6 +93,8 @@ pub fn refresh_if_open() {
 
 /// 打开或前置统一主题自绘的现代化缩略图截图历史中心。
 pub fn open_history_window() -> Result<(), PlatformError> {
+    // 刚截的图可能还在后台写，等它进了列表再打开。
+    archive::wait_idle();
     let existing = HISTORY_WIN.with(|slot| slot.borrow().as_ref().map(|s| s.hwnd));
     if let Some(hwnd) = existing {
         HISTORY_WIN.with(|slot| {
@@ -343,6 +346,7 @@ unsafe extern "system" fn history_wnd_proc(
                         None
                     }
                     HistoryControl::Refresh => {
+                        archive::wait_idle();
                         st.ui.reload();
                         st.ui.toast = Some(tr!("已刷新历史列表", "History refreshed"));
                         let _ = InvalidateRect(hwnd, None, false);
@@ -362,6 +366,10 @@ unsafe extern "system" fn history_wnd_proc(
                                 st.ui.store.delete(id);
                                 if idx < st.ui.thumbs.len() {
                                     st.ui.thumbs.remove(idx);
+                                }
+                                // 窗口开着时又截过图，列表变了，缩略图要重新对上。
+                                if st.ui.thumbs.len() != st.ui.store.entries().len() {
+                                    st.ui.reload();
                                 }
                                 if st.ui.store.entries().is_empty() {
                                     st.ui.selected = None;

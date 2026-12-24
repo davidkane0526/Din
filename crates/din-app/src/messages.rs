@@ -18,12 +18,14 @@ use din_core::{
 use din_platform::{
     hotkey_action, is_elevated, relaunch_as_admin, write_text_to_clipboard, WM_TRAY_ICON,
 };
+use din_ui_core::archive;
 use std::cell::RefCell;
 use tracing::{error, info, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, GWLP_USERDATA,
-    WM_COMMAND, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
+    WM_COMMAND, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMER,
 };
 
 /// 切换界面语言后，已打开的窗口立即换成新语言，不用重启。
@@ -54,6 +56,10 @@ pub unsafe extern "system" fn controller_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // 剪贴板可能在处理别的消息时来取内容，退出时控制器已经收起也会来，所以不经过它。
+    if din_platform::handle_clipboard_message(hwnd, msg, wparam) {
+        return LRESULT(0);
+    }
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<AppController>;
     if ptr.is_null() {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -100,6 +106,13 @@ pub unsafe extern "system" fn controller_wnd_proc(
                 refresh_all_materials();
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_ENDSESSION => {
+            // 关机或注销：返回后进程随时会被结束，先把截图写完。
+            if wparam.0 != 0 {
+                archive::wait_idle();
+            }
+            LRESULT(0)
         }
         WM_LANGUAGE_CHANGED => on_language_changed(),
         pin::WM_PIN_ANNOTATE => {

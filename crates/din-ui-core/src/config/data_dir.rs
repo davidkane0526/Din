@@ -161,6 +161,8 @@ impl AppConfig {
             return Ok(DataDirSwitchOutcome::Unchanged);
         }
 
+        // 刚截的图可能还在往旧目录写，等写完再搬。
+        crate::archive::wait_idle();
         // 切换前确保当前内存配置至少已落盘（若目标目录尚无配置则随迁移一起带过去）
         let _ = current.save_to(&old_dir.join("config.toml"));
 

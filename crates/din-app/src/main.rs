@@ -170,6 +170,8 @@ fn main() {
     if let Err(err) = run_app() {
         error!("fatal error: {err}");
     }
+    // 复制后马上退出时，历史和自动保存可能还在后台写。
+    din_ui_core::archive::wait_idle();
     // 主线程的线程局部变量要到进程关闭阶段才析构，此时再释放材质会话或 Direct2D 工厂
     // 会让进程崩溃（0xc0000005 / 0x87a），所以必须在这里提前释放。
     din_platform::detach_thread_sessions();
@@ -262,7 +264,7 @@ fn run_app() -> Result<(), PlatformError> {
         overlay_quick_copy: false,
         editing_pin: None,
         config,
-        history: HistoryStore::open_default(),
+        history_dir: HistoryStore::default_dir(),
     }));
     pin::set_controller_hwnd(hwnd);
     record_ui::set_controller_hwnd(hwnd);

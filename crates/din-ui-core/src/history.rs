@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use din_core::{CapturedFrame, PhysicalPoint};
@@ -17,6 +18,13 @@ pub struct HistoryEntry {
     pub path: PathBuf,
 }
 
+/// 后台归档和历史窗口各开各的仓库，改索引时必须先拿到它，再读最新内容、改、写回。
+static INDEX: Mutex<()> = Mutex::new(());
+
+fn lock_index() -> MutexGuard<'static, ()> {
+    INDEX.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// 本地轻量截图历史仓库：图片以 PNG 落盘，元数据以 TSV 索引维护并自动按上限清理旧文件。
 pub struct HistoryStore {
     root: PathBuf,
@@ -24,8 +32,12 @@ pub struct HistoryStore {
 }
 
 impl HistoryStore {
+    pub fn default_dir() -> PathBuf {
+        AppConfig::app_data_dir().join("history")
+    }
+
     pub fn open_default() -> Self {
-        Self::open(AppConfig::app_data_dir().join("history"))
+        Self::open(Self::default_dir())
     }
 
     pub fn open(root: PathBuf) -> Self {
@@ -50,6 +62,11 @@ impl HistoryStore {
     }
 
     pub fn reload(&mut self) {
+        let _index = lock_index();
+        self.read_index();
+    }
+
+    fn read_index(&mut self) {
         self.entries.clear();
         let Ok(content) = fs::read_to_string(self.index_path()) else {
             return;
@@ -120,23 +137,38 @@ impl HistoryStore {
         kind: &str,
         limit: usize,
     ) -> std::io::Result<HistoryEntry> {
+        let png = frame
+            .encode_png()
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        self.record_png(&png, (frame.width(), frame.height()), kind, limit)
+    }
+
+    /// 归档一张已经压缩好的截图。
+    pub fn record_png(
+        &mut self,
+        png: &[u8],
+        (width, height): (u32, u32),
+        kind: &str,
+        limit: usize,
+    ) -> std::io::Result<HistoryEntry> {
         fs::create_dir_all(&self.root)?;
+        let _index = lock_index();
+        self.read_index();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        let id = now.as_millis() as u64;
+        // 同一毫秒内的两张也要各有各的文件。
+        let last = self.entries.first().map_or(0, |e| e.id);
+        let id = (now.as_millis() as u64).max(last.saturating_add(1));
         let ts = now.as_secs();
         let path = self.root.join(format!("shot_{id}.png"));
-        let png_bytes = frame
-            .encode_png()
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
-        fs::write(&path, png_bytes)?;
+        fs::write(&path, png)?;
 
         let entry = HistoryEntry {
             id,
             timestamp: ts,
-            width: frame.width(),
-            height: frame.height(),
+            width,
+            height,
             kind: kind.to_string(),
             path,
         };
@@ -153,6 +185,8 @@ impl HistoryStore {
     }
 
     pub fn delete(&mut self, id: u64) {
+        let _index = lock_index();
+        self.read_index();
         if let Some(pos) = self.entries.iter().position(|e| e.id == id) {
             let removed = self.entries.remove(pos);
             let _ = fs::remove_file(removed.path);
@@ -161,6 +195,8 @@ impl HistoryStore {
     }
 
     pub fn clear(&mut self) {
+        let _index = lock_index();
+        self.read_index();
         for e in self.entries.drain(..) {
             let _ = fs::remove_file(e.path);
         }

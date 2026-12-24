@@ -1,19 +1,23 @@
 use std::mem::size_of;
 use std::ptr::copy_nonoverlapping;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use din_core::{CapturedFrame, PhysicalRect};
+use din_core::{CapturedFrame, LazyPng, PhysicalRect};
 use windows::core::w;
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFOHEADER, BITMAPV5HEADER, BI_BITFIELDS, BI_RGB, LCS_GM_IMAGES,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS, WM_RENDERFORMAT,
 };
 
 use crate::error::PlatformError;
@@ -82,6 +86,92 @@ pub fn write_image_to_clipboard(frame: &CapturedFrame) -> Result<(), PlatformErr
     }
 
     Ok(())
+}
+
+/// 剪贴板里登记过、还没交出去的 PNG。
+static PROMISED_PNG: Mutex<Option<Arc<LazyPng>>> = Mutex::new(None);
+
+fn promised_png() -> MutexGuard<'static, Option<Arc<LazyPng>>> {
+    PROMISED_PNG.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 已经排好、可以直接写进剪贴板的位图。
+pub struct ClipboardBitmap(Vec<u8>);
+
+impl ClipboardBitmap {
+    pub fn new(frame: &CapturedFrame) -> Self {
+        Self(build_dibv5_bytes(frame))
+    }
+}
+
+/// 立即写入位图，PNG 只登记不压缩：有程序来取时系统会给所有者窗口发 `WM_RENDERFORMAT`，
+/// 届时由 [`handle_clipboard_message`] 交出。大图因此不用等压缩完就能粘贴。
+pub fn write_bitmap_with_lazy_png(
+    bitmap: &ClipboardBitmap,
+    png: Arc<LazyPng>,
+) -> Result<(), PlatformError> {
+    let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    let has_owner = !clipboard_owner().0.is_null();
+
+    let _guard = ClipboardGuard::open()?;
+    // 清空时系统会给上一个所有者发 `WM_DESTROYCLIPBOARD`，那也可能是我们自己，
+    // 所以要先清空再登记新的 PNG。
+    unsafe {
+        EmptyClipboard().map_err(|e| PlatformError::Clipboard(format!("EmptyClipboard: {e}")))?;
+    }
+    set_clipboard_bytes(CF_DIBV5, &bitmap.0)?;
+    if png_format == 0 {
+        return Ok(());
+    }
+    if has_owner {
+        *promised_png() = Some(png);
+        // 传空句柄表示延迟提供；返回值本来就是空的，不能当作失败。
+        unsafe {
+            let _ = SetClipboardData(png_format, HANDLE::default());
+        }
+    } else if let Some(bytes) = png.bytes() {
+        // 没有窗口能接收取数据的请求，只能现在就写。
+        set_clipboard_bytes(png_format, bytes)?;
+    }
+    Ok(())
+}
+
+/// 处理剪贴板发给所有者窗口的消息，返回是否已处理。退出时窗口销毁前也会收到。
+pub fn handle_clipboard_message(hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
+    match msg {
+        // 有程序来取 PNG。此时剪贴板由对方打开着，不能再打开一次。
+        WM_RENDERFORMAT => {
+            render_png(wparam.0 as u32);
+            true
+        }
+        // 所有者就要没了，把还没交出的内容补进去，退出后仍能粘贴 PNG。
+        WM_RENDERALLFORMATS => {
+            if let Ok(_guard) = ClipboardGuard::open() {
+                if unsafe { GetClipboardOwner() }.is_ok_and(|owner| owner == hwnd) {
+                    render_png(unsafe { RegisterClipboardFormatW(w!("PNG")) });
+                }
+            }
+            true
+        }
+        WM_DESTROYCLIPBOARD => {
+            promised_png().take();
+            true
+        }
+        _ => false,
+    }
+}
+
+fn render_png(format: u32) {
+    if format == 0 || format != unsafe { RegisterClipboardFormatW(w!("PNG")) } {
+        return;
+    }
+    let png = promised_png().clone();
+    if let Some(bytes) = png.as_ref().and_then(|p| p.bytes()) {
+        // 交出后系统自己留了一份，这边不用再占内存。
+        if set_clipboard_bytes(format, bytes).is_ok() {
+            promised_png().take();
+        }
+    }
 }
 
 pub fn write_text_to_clipboard(text: &str) -> Result<(), PlatformError> {
@@ -292,40 +382,140 @@ fn build_dibv5_bytes(frame: &CapturedFrame) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::DataExchange::GetClipboardOwner;
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{LPARAM, LRESULT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
+        RegisterClassW, MSG, PM_REMOVE, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP,
     };
+
+    /// 剪贴板全系统只有一个，用到它的测试要排队。
+    static CLIPBOARD: Mutex<()> = Mutex::new(());
+
+    fn clipboard_turn() -> MutexGuard<'static, ()> {
+        CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    unsafe extern "system" fn owner_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if handle_clipboard_message(hwnd, msg, wparam) {
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    fn owner_window() -> HWND {
+        let class = HSTRING::from("Din.Test.ClipboardOwner");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(owner_proc),
+            lpszClassName: windows::core::PCWSTR(class.as_ptr()),
+            ..Default::default()
+        };
+        let style = WINDOW_EX_STYLE::default();
+        unsafe {
+            RegisterClassW(&wc);
+            CreateWindowExW(
+                style, &class, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None,
+            )
+        }
+        .unwrap()
+    }
+
+    /// 像别的程序那样取剪贴板里的 PNG。
+    fn read_png() -> Option<Vec<u8>> {
+        unsafe {
+            OpenClipboard(None).ok()?;
+            let format = RegisterClipboardFormatW(w!("PNG"));
+            let data = GetClipboardData(format).ok().map(|handle| {
+                let hmem = HGLOBAL(handle.0);
+                let ptr = GlobalLock(hmem) as *const u8;
+                let bytes = std::slice::from_raw_parts(ptr, GlobalSize(hmem)).to_vec();
+                let _ = GlobalUnlock(hmem);
+                bytes
+            });
+            let _ = CloseClipboard();
+            data
+        }
+    }
+
+    /// 在另一个线程取 PNG；所有者窗口在本线程，期间要照常处理消息。
+    fn read_png_from_elsewhere() -> Option<Vec<u8>> {
+        let reader = std::thread::spawn(read_png);
+        while !reader.is_finished() {
+            let mut msg = MSG::default();
+            unsafe {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        reader.join().unwrap()
+    }
+
+    fn frame(value: u8) -> CapturedFrame {
+        let bounds = PhysicalRect::new(0, 0, 64, 48);
+        CapturedFrame::new(bounds, vec![value; 64 * 48 * 4]).unwrap()
+    }
+
+    fn copy(value: u8) -> Arc<LazyPng> {
+        let bitmap = ClipboardBitmap::new(&frame(value));
+        let png = Arc::new(LazyPng::new(frame(value)));
+        write_bitmap_with_lazy_png(&bitmap, Arc::clone(&png)).unwrap();
+        png
+    }
+
+    /// 系统分配的内存可能比写入的略大，只比较开头。
+    fn same_png(read: Option<Vec<u8>>, png: &LazyPng) -> bool {
+        read.is_some_and(|r| r.starts_with(png.bytes().unwrap()))
+    }
 
     #[test]
     fn written_content_names_din_as_the_owner() {
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
-                w!("Din clipboard owner test"),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                None,
-                None,
-            )
-            .unwrap()
-        };
+        let _turn = clipboard_turn();
+        let hwnd = owner_window();
         set_clipboard_owner(hwnd);
 
-        let frame = CapturedFrame::new(PhysicalRect::new(0, 0, 2, 2), vec![200; 16]).unwrap();
-        write_image_to_clipboard(&frame).unwrap();
+        write_image_to_clipboard(&frame(200)).unwrap();
         assert_eq!(unsafe { GetClipboardOwner() }.unwrap(), hwnd);
-
+        copy(120);
+        assert_eq!(unsafe { GetClipboardOwner() }.unwrap(), hwnd);
         write_text_to_clipboard("din").unwrap();
         assert_eq!(unsafe { GetClipboardOwner() }.unwrap(), hwnd);
+        // 换成别的内容后，不再留着上一张图。
+        assert!(promised_png().is_none());
 
         set_clipboard_owner(HWND::default());
         unsafe { DestroyWindow(hwnd).unwrap() };
+    }
+
+    #[test]
+    fn png_is_handed_over_on_request_and_kept_after_exit() {
+        let _turn = clipboard_turn();
+        let hwnd = owner_window();
+        set_clipboard_owner(hwnd);
+
+        let png = copy(40);
+        // 位图立即可用，不等 PNG。
+        let Ok(Some(ClipboardContent::Image(bitmap))) = read_clipboard_content() else {
+            panic!("剪贴板里没有位图");
+        };
+        assert_eq!(bitmap.bgra[..3], [40, 40, 40]);
+        assert!(same_png(read_png_from_elsewhere(), &png));
+        assert!(promised_png().is_none());
+
+        // 没人取过 PNG 就退出：窗口销毁前补交，之后仍能粘贴。
+        let png = copy(90);
+        unsafe { DestroyWindow(hwnd).unwrap() };
+        assert!(same_png(read_png(), &png));
+
+        // 没有所有者窗口时直接写入。
+        set_clipboard_owner(HWND::default());
+        let png = copy(150);
+        assert!(same_png(read_png(), &png));
     }
 }

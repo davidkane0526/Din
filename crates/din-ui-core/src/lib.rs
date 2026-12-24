@@ -10,6 +10,7 @@
 //! `session` → `icons` → `controls`、`popover`、`render` → 各窗口模块。
 
 pub mod appearance;
+pub mod archive;
 pub mod canvas;
 pub mod caption;
 pub mod color_picker;

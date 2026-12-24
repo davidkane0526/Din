@@ -5,6 +5,7 @@ pub mod geometry;
 pub mod hotkey;
 pub mod http;
 pub mod lang;
+pub mod lazy_png;
 pub mod link;
 pub mod material;
 pub mod ocr;
@@ -26,6 +27,7 @@ pub use hotkey::{
 };
 pub use http::{HttpClient, HttpError, HttpRequest, HttpResponse, HttpTimeouts};
 pub use lang::{is_english, lang, pick, set_lang, Lang, Tr};
+pub use lazy_png::LazyPng;
 pub use link::{is_safe_http_url, QrDetection};
 pub use material::{BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
 pub use ocr::{OcrEngine, OcrError, OcrLine, OcrProviderKind, OcrResult, OcrWord};
