@@ -1,14 +1,12 @@
 //! 元素吸附的纯匹配逻辑：合并点查询链与窗口元素树，生成由内到外的候选层级。
 
 use din_core::{insert_by_key, PhysicalPoint, PhysicalRect};
-use din_core::{SnapElement, SnapUpdate, SnapWindow};
+use din_core::{is_coarse_hit, SnapElement, SnapUpdate, SnapWindow};
 
 use super::{CaptureSession, DragMode};
 
 /// 滚轮选定层级后，光标在此距离（物理像素）内的抖动不会让选区跳回最内层。
 const PICK_JITTER_PX: i32 = 6;
-/// 点查询命中区域超过窗口面积的这一百分比时视为过粗，改用元素树的更细结果。
-const COARSE_PERCENT: u64 = 35;
 
 /// 最近一次点查询得到的元素链（由内到外，不含顶层窗口）。
 #[derive(Debug, Default)]
@@ -130,7 +128,8 @@ impl CaptureSession {
         let Some(probe) = probe else {
             return collapse(tree_chain(&win.elements, pt), win.bounds, tol);
         };
-        if area(&probe[0]) * 100 <= area(&win.bounds) * COARSE_PERCENT {
+        // 命中过粗时改用元素树的更细结果。
+        if !is_coarse_hit(&probe[0], &win.bounds) {
             return collapse(probe.iter().copied(), win.bounds, tol);
         }
         let mut merged = Vec::new();

@@ -4,43 +4,34 @@
 //!   Din 自己的全屏蒙层，也由目标应用自行裁决重叠元素的前后关系，通常只需几毫秒。
 //! - **扫描线程**：用 UI Automation 逐父节点批量采集元素树，为点查询过粗的应用兜底，
 //!   并赶在蒙层抢占前台之前采完菜单等失焦即消失的弹出窗口。
+//!
+//! 刚启动的应用要过一会儿才答得出元素，两个线程按 [`settle`] 的节奏复查到认出或超时为止。
 
-use std::collections::VecDeque;
+mod report;
+mod scan;
+mod settle;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use din_core::{insert_by_key, PhysicalPoint, PhysicalRect, SnapElement, SnapUpdate, SnapWindow};
+use din_core::{insert_by_key, PhysicalPoint, PhysicalRect, SnapUpdate, SnapWindow};
 use windows::core::{IUnknown, Interface, VARIANT};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsHungAppWindow, IsWindowVisible, PostMessageW, OBJID_CLIENT,
 };
 
+pub use self::report::snap_reports;
+use self::report::Visit;
+use self::scan::{scan_windows, Target};
+use self::settle::{chain_is_fine, probe_delay};
+
 const MAX_WINDOWS: usize = 8;
-const MAX_NODES: usize = 1200;
 const MAX_DEPTH: u8 = 28;
 const MIN_SIDE: u32 = 12;
-/// 光标所在窗口最可能被截取，给足配额；其余窗口各自限时，避免重型窗口饿死后续窗口。
-const CURSOR_WINDOW_BUDGET: Duration = Duration::from_millis(280);
-const OTHER_WINDOW_BUDGET: Duration = Duration::from_millis(80);
-/// 单次跨进程调用上限：`cancel` 无法打断进行中的 COM 调用，只能靠超时兜底。
-const UIA_CALL_TIMEOUT_MS: u32 = 400;
-/// Chromium 首次被查询时才开始构建无障碍树，节点过少说明尚未就绪，稍后重扫。
-const SPARSE_NODES: usize = 40;
-const RESCAN_DELAYS: [Duration; 2] = [Duration::from_millis(150), Duration::from_millis(300)];
-/// Chromium 的 `accHitTest` 先返回近似值，真实命中异步算好后留给下一次调用，
-/// 因此光标停稳后需按此间隔复查数次。
-const PROBE_RECHECKS: [Duration; 4] = [
-    Duration::from_millis(15),
-    Duration::from_millis(40),
-    Duration::from_millis(80),
-    Duration::from_millis(200),
-];
 /// 首帧前的等待上限，自 `start` 起算；采集与截屏并行，通常截屏结束时已无需再等。
 const INITIAL_WAIT: Duration = Duration::from_millis(15);
 /// 菜单一旦消失就再也采不到，仅在确有弹出窗口时放宽首帧等待。
@@ -64,6 +55,12 @@ struct Query {
 #[derive(Default)]
 struct State {
     query: Option<Query>,
+    /// 最近一次请求的位置；取走 `query` 后仍保留，供补扫判断光标在哪。
+    at: Option<Query>,
+    /// `at` 处是否已经认出比整窗更细的元素。
+    fine: bool,
+    /// 光标先后停过的窗口及其识别过程，最后一项是当前窗口。
+    visits: Vec<Visit>,
     updates: Vec<SnapUpdate>,
     notify: Option<(isize, u32)>,
     probed: bool,
@@ -114,6 +111,28 @@ impl Shared {
 }
 
 impl State {
+    fn aim(&mut self, query: Query) {
+        self.query = Some(query);
+        self.at = Some(query);
+        self.fine = false;
+        if self.visits.last().is_none_or(|v| v.hwnd != query.hwnd) {
+            if let Some(visit) = self.visits.last_mut() {
+                visit.leave();
+            }
+            self.visits.push(Visit::new(query.hwnd));
+        }
+    }
+
+    /// 记下在 `query` 处认出了 `levels` 层元素；光标已移走时不算数。
+    fn settle(&mut self, query: Query, levels: usize) {
+        if levels > 0 && self.at == Some(query) {
+            self.fine = true;
+            if let Some(visit) = self.visits.last_mut() {
+                visit.recognised(levels);
+            }
+        }
+    }
+
     fn post_notify(&self) {
         if let Some((hwnd, msg)) = self.notify {
             unsafe {
@@ -146,11 +165,13 @@ impl SnapTracker {
         let front = windows.iter().find(|w| w.bounds.contains(cursor));
         {
             let mut state = shared.lock();
-            state.query = front.map(|w| Query {
-                hwnd: w.hwnd,
-                bounds: w.bounds,
-                pt: cursor,
-            });
+            if let Some(w) = front {
+                state.aim(Query {
+                    hwnd: w.hwnd,
+                    bounds: w.bounds,
+                    pt: cursor,
+                });
+            }
             state.probed = front.is_none();
         }
 
@@ -214,7 +235,7 @@ impl SnapTracker {
 
     /// 请求查询某点；只保留最新请求，鼠标高速移动时不会积压。
     pub fn query(&self, hwnd: isize, bounds: PhysicalRect, pt: PhysicalPoint) {
-        self.shared.lock().query = Some(Query { hwnd, bounds, pt });
+        self.shared.lock().aim(Query { hwnd, bounds, pt });
         self.shared.wake.notify_all();
     }
 
@@ -229,9 +250,12 @@ impl Drop for SnapTracker {
         let stayed = self.popups.iter().filter(|&&h| self.shared.in_place(h));
         lingering().extend(stayed);
         // 持锁置位，避免工作线程在检查与等待之间错过唤醒。
-        let _state = self.shared.lock();
+        let mut state = self.shared.lock();
         self.shared.cancel.store(true, Ordering::Relaxed);
         self.shared.wake.notify_all();
+        let visits = std::mem::take(&mut state.visits);
+        drop(state);
+        report::save(visits);
     }
 }
 
@@ -272,10 +296,14 @@ fn probe_loop(shared: &Shared) {
     let _com = ComGuard::new();
     let mut last: Option<(Query, Vec<PhysicalRect>)> = None;
     let mut recheck = 0;
+    let mut asked = Instant::now();
     loop {
         let mut state = shared.lock();
         while state.query.is_none() && !shared.cancelled() {
-            let Some(&delay) = PROBE_RECHECKS.get(recheck) else {
+            let delay = last
+                .as_ref()
+                .and_then(|_| probe_delay(recheck, asked.elapsed(), state.fine));
+            let Some(delay) = delay else {
                 state = shared.wake.wait(state).unwrap_or_else(|e| e.into_inner());
                 continue;
             };
@@ -294,7 +322,12 @@ fn probe_loop(shared: &Shared) {
         let fresh = state.query.take();
         drop(state);
 
-        recheck = if fresh.is_some() { 0 } else { recheck + 1 };
+        if fresh.is_some() {
+            recheck = 0;
+            asked = Instant::now();
+        } else {
+            recheck += 1;
+        }
         let Some(query) = fresh.or(last.as_ref().map(|(q, _)| *q)) else {
             continue;
         };
@@ -315,9 +348,18 @@ fn probe_loop(shared: &Shared) {
                 chain: chain.clone(),
             });
         }
-        last = Some((query, chain));
-        shared.lock().probed = true;
+        {
+            let mut state = shared.lock();
+            state.probed = true;
+            if let Some(visit) = state.visits.last_mut() {
+                visit.probes += 1;
+            }
+            if chain_is_fine(&chain, &query.bounds) {
+                state.settle(query, chain.len());
+            }
+        }
         shared.wake.notify_all();
+        last = Some((query, chain));
     }
 }
 
@@ -433,200 +475,4 @@ fn push_clipped(
 
 fn is_snappable(r: &PhysicalRect) -> bool {
     r.width >= MIN_SIDE && r.height >= MIN_SIDE
-}
-
-// ---------------------------------------------------------------------------
-// 整窗扫描（UI Automation）
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy)]
-struct Target {
-    hwnd: isize,
-    bounds: PhysicalRect,
-    is_popup: bool,
-    is_front: bool,
-}
-
-struct Scanner {
-    automation: IUIAutomation,
-    condition: IUIAutomationCondition,
-    cache: IUIAutomationCacheRequest,
-}
-
-impl Scanner {
-    fn new() -> windows::core::Result<Self> {
-        unsafe {
-            let automation: IUIAutomation2 =
-                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
-            let _ = automation.SetConnectionTimeout(UIA_CALL_TIMEOUT_MS);
-            let _ = automation.SetTransactionTimeout(UIA_CALL_TIMEOUT_MS);
-            let cache = automation.CreateCacheRequest()?;
-            cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
-            cache.AddProperty(UIA_ControlTypePropertyId)?;
-            cache.AddProperty(UIA_IsOffscreenPropertyId)?;
-            Ok(Self {
-                condition: automation.ControlViewCondition()?,
-                automation: automation.cast()?,
-                cache,
-            })
-        }
-    }
-
-    /// 广度优先采集元素树；每个父节点只发起一次跨进程调用，步间可取消。
-    fn scan(&self, target: &Target, budget: Duration, shared: &Shared) -> Vec<SnapElement> {
-        struct Node {
-            element: IUIAutomationElement,
-            index: Option<usize>,
-            rect: PhysicalRect,
-            clip: PhysicalRect,
-            depth: u8,
-        }
-
-        let mut out = Vec::new();
-        let hwnd = HWND(target.hwnd as *mut _);
-        let Ok(root) = (unsafe { self.automation.ElementFromHandle(hwnd) }) else {
-            return out;
-        };
-        let deadline = Instant::now() + budget;
-        let mut queue = VecDeque::from([Node {
-            element: root,
-            index: None,
-            rect: target.bounds,
-            clip: target.bounds,
-            depth: 0,
-        }]);
-
-        while let Some(node) = queue.pop_front() {
-            if shared.cancelled() || Instant::now() >= deadline {
-                break;
-            }
-            let Ok(children) = (unsafe {
-                node.element
-                    .FindAllBuildCache(TreeScope_Children, &self.condition, &self.cache)
-            }) else {
-                continue;
-            };
-            // 窗口一旦移动，后续坐标不再可信；此前采到的仍与画面一致，予以保留。
-            if !shared.in_place(target.hwnd) {
-                break;
-            }
-            for i in 0..unsafe { children.Length() }.unwrap_or(0) {
-                if out.len() >= MAX_NODES {
-                    return out;
-                }
-                let Ok(element) = (unsafe { children.GetElement(i) }) else {
-                    continue;
-                };
-                // 隐藏标签页会带着真实坐标上报离屏，必须跳过，否则会与当前页重叠。
-                if unsafe { element.CachedIsOffscreen() }.is_ok_and(|b| b.as_bool()) {
-                    continue;
-                }
-                let kind = unsafe { element.CachedControlType() }.unwrap_or_default();
-                if kind == UIA_ThumbControlTypeId || kind == UIA_SeparatorControlTypeId {
-                    continue;
-                }
-                let r = unsafe { element.CachedBoundingRectangle() }.unwrap_or(RECT::default());
-                let raw = PhysicalRect::from_ltrb(r.left, r.top, r.right, r.bottom);
-
-                let mut next = Node {
-                    element,
-                    index: node.index,
-                    rect: node.rect,
-                    clip: node.clip,
-                    depth: node.depth + 1,
-                };
-                // 无尺寸的逻辑容器自身不可吸附，但其子元素可能有真实位置，沿用父级信息下钻。
-                if !raw.is_empty() {
-                    let Some(rect) = raw.intersect(&node.clip).filter(is_snappable) else {
-                        continue;
-                    };
-                    // 与父级完全重合的包装层不单独成级。
-                    if rect != node.rect {
-                        out.push(SnapElement {
-                            rect,
-                            parent: node.index,
-                        });
-                        next.index = Some(out.len() - 1);
-                        next.rect = rect;
-                    }
-                    if is_viewport(kind) {
-                        next.clip = rect;
-                    }
-                }
-                if next.depth < MAX_DEPTH {
-                    queue.push_back(next);
-                }
-            }
-        }
-        out
-    }
-}
-
-/// 会裁剪子内容的滚动视口类控件。
-fn is_viewport(kind: UIA_CONTROLTYPE_ID) -> bool {
-    [
-        UIA_DocumentControlTypeId,
-        UIA_ListControlTypeId,
-        UIA_TreeControlTypeId,
-        UIA_DataGridControlTypeId,
-        UIA_PaneControlTypeId,
-    ]
-    .contains(&kind)
-}
-
-fn scan_windows(shared: &Shared, targets: &[Target]) {
-    let _com = ComGuard::new();
-    let Ok(scanner) = Scanner::new() else {
-        return;
-    };
-    let mut sparse = Vec::new();
-    for target in targets {
-        if !target.is_popup {
-            let mut state = shared.lock();
-            if !state.popups_done {
-                state.popups_done = true;
-                shared.wake.notify_all();
-            }
-        }
-        if shared.cancelled() {
-            return;
-        }
-        if is_hung(target.hwnd) {
-            continue;
-        }
-        let budget = if target.is_front || target.is_popup {
-            CURSOR_WINDOW_BUDGET
-        } else {
-            OTHER_WINDOW_BUDGET
-        };
-        let elements = scanner.scan(target, budget, shared);
-        if elements.len() < SPARSE_NODES && !target.is_popup {
-            sparse.push((*target, elements.len()));
-        }
-        publish_elements(shared, target.hwnd, elements);
-    }
-
-    for delay in RESCAN_DELAYS {
-        if sparse.is_empty() {
-            return;
-        }
-        shared.pause(delay);
-        for (target, count) in &mut sparse {
-            if shared.cancelled() {
-                return;
-            }
-            let elements = scanner.scan(target, OTHER_WINDOW_BUDGET, shared);
-            if elements.len() > *count {
-                *count = elements.len();
-                publish_elements(shared, target.hwnd, elements);
-            }
-        }
-        sparse.retain(|(_, count)| *count < SPARSE_NODES);
-    }
-}
-
-fn publish_elements(shared: &Shared, hwnd: isize, elements: Vec<SnapElement>) {
-    if !elements.is_empty() && !shared.cancelled() {
-        shared.publish(SnapUpdate::Elements { hwnd, elements });
-    }
 }

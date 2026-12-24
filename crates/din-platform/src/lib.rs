@@ -41,7 +41,7 @@ pub use save::{
     local_datetime_stamp, pick_file_dialog, pick_folder_dialog, save_file_dialog,
     save_png_with_dialog,
 };
-pub use snap::SnapTracker;
+pub use snap::{snap_reports, SnapTracker};
 pub use tray::{TrayIcon, WM_TRAY_ICON};
 pub use user_settings::{apply_auto_start, read_custom_data_dir, write_custom_data_dir};
 pub use window::enumerate_visible_windows;

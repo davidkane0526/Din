@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use din_core::{tr, trf, MonitorInfo};
+use din_core::{tr, trf, MonitorInfo, SnapReport};
 
 pub const ERROR_LOG_FILE: &str = "error.log";
 
@@ -136,6 +136,35 @@ pub fn format_diagnostic_log(
     out
 }
 
+/// 排出最近几次截图的元素识别过程，附在诊断日志末尾；没有记录时为空。
+pub fn format_snap_reports(reports: &[SnapReport]) -> String {
+    let mut out = String::new();
+    if reports.is_empty() {
+        return out;
+    }
+    out.push_str(tr!(
+        "\n=== 元素识别（本次运行） ===\n",
+        "\n=== Element detection (this run) ===\n"
+    ));
+    for r in reports {
+        let app = if r.app.is_empty() { "?" } else { &r.app };
+        let result = match r.found_ms {
+            Some(ms) => trf!("{ms} ms, {} 层", "{ms} ms, {} levels", r.levels),
+            None => trf!(
+                "只认到整窗, 停留 {} ms",
+                "window only, stayed {} ms",
+                r.stayed_ms
+            ),
+        };
+        let _ = writeln!(
+            out,
+            "[{}] {app}: {result} (nodes={} probes={} scans={})",
+            r.time, r.nodes, r.probes, r.scans
+        );
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use din_core::PhysicalRect;
@@ -192,5 +221,28 @@ mod tests {
 
         assert!(report.contains("(未检测到显示器)"));
         assert!(report.contains("(暂无错误或警告日志记录)"));
+    }
+
+    #[test]
+    fn snap_reports_show_app_timing_and_levels() {
+        assert_eq!(format_snap_reports(&[]), "");
+        let found = SnapReport {
+            time: "2026-12-24_14-00-00".into(),
+            app: "chrome.exe".into(),
+            found_ms: Some(620),
+            stayed_ms: 1500,
+            levels: 4,
+            nodes: 310,
+            probes: 6,
+            scans: 2,
+        };
+        let missed = SnapReport {
+            app: String::new(),
+            found_ms: None,
+            ..found.clone()
+        };
+        let text = format_snap_reports(&[found, missed]);
+        assert!(text.contains("chrome.exe: 620 ms, 4 层 (nodes=310 probes=6 scans=2)"));
+        assert!(text.contains("?: 只认到整窗, 停留 1500 ms"));
     }
 }

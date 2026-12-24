@@ -4,7 +4,8 @@
 //! - Release 构建：配合 `tracing/release_max_level_warn` 编译期裁剪 `INFO/DEBUG`，
 //!   仅在发生 `WARN/ERROR` 时惰性追加写入 `<data_dir>\error.log`（自动截断上限 256 KB），
 //!   彻底移除 `tracing-subscriber` + `regex-automata` 带来的数百 KB 体积与初始化开销；
-//! - 诊断导出：按需汇总版本、环境、显示器 DPI、脱敏配置与 `error.log`，供用户反馈问题排查。
+//! - 诊断导出：按需汇总版本、环境、显示器 DPI、脱敏配置、`error.log` 与元素识别耗时，供用户反馈
+//!   问题排查。识别记录只有软件文件名、时间和数量，不含窗口标题与内容。
 
 use std::fmt::{self, Write as _};
 use std::fs::{self, OpenOptions};
@@ -21,7 +22,7 @@ use tracing::{Event, Level, Metadata, Subscriber};
 
 use crate::config::AppConfig;
 use crate::updater::CURRENT_VERSION;
-use din_ui_core::diagnostics::{format_diagnostic_log, ERROR_LOG_FILE};
+use din_ui_core::diagnostics::{format_diagnostic_log, format_snap_reports, ERROR_LOG_FILE};
 
 const MAX_LOG_BYTES: u64 = 256 * 1024;
 struct FieldCollector {
@@ -177,7 +178,7 @@ pub fn build_diagnostic_log(config: &AppConfig) -> String {
     } else {
         "release"
     };
-    format_diagnostic_log(
+    let mut out = format_diagnostic_log(
         &exported_at,
         CURRENT_VERSION,
         build_mode,
@@ -189,5 +190,7 @@ pub fn build_diagnostic_log(config: &AppConfig) -> String {
             .as_ref()
             .map(|opt| opt.as_deref())
             .map_err(String::as_str),
-    )
+    );
+    out.push_str(&format_snap_reports(&din_platform::snap_reports()));
+    out
 }
