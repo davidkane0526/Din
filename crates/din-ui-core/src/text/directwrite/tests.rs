@@ -104,3 +104,26 @@ fn directwrite_measure_and_rasterize_mask_work_accurately() {
         "caret y offset should be near glyph vertical middle: {cy}"
     );
 }
+
+#[test]
+fn engine_survives_idle_and_is_rebuilt_after_device_loss() {
+    use super::engine::{with_dwrite, DEVICE_LOST};
+    use windows::core::Interface;
+    let factory = || with_dwrite(|eng| eng.d2d.clone()).unwrap();
+
+    let first = factory();
+    crate::release_idle_caches();
+    assert_eq!(
+        factory().as_raw(),
+        first.as_raw(),
+        "idle must keep the engine"
+    );
+
+    DEVICE_LOST.set(true);
+    assert_ne!(
+        factory().as_raw(),
+        first.as_raw(),
+        "lost device must rebuild"
+    );
+    assert!(!DEVICE_LOST.get());
+}
