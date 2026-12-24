@@ -144,6 +144,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 | `din-capture` | 屏幕采集后端：DXGI Desktop Duplication 与可复用带光标 GDI 抓屏器 |
 | `din-ocr` | 多引擎 OCR 抽象（Local MMMojo / Windows 原生 / PP-OCR / AI 三协议）、二维码解析与按需翻译 |
 | `din-stitch` | 纵向 / 横向双向滚动长截图拼接算法（动态掩码、零偏移校验、羽化融合） |
+| `din-segment` | 图像分割与描边算法：点选 / 框选物体、边缘透明度与矢量轮廓（尚未接入界面） |
 | `din-recorder` | 区域录屏编码引擎：Media Foundation MP4 (`H.264 + AAC`)、WASAPI 音频采集与零依赖 GIF89a |
 | `din-demo` | 无窗口的示例宿主：在非 Windows 平台走通截图、设置页与录屏，供移植参考和 CI 检查 |
 | `din-app` | 主程序：窗口与消息循环、置顶贴图、7 分页设置中心、历史中心与在线更新 |

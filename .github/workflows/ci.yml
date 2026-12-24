@@ -20,7 +20,7 @@ jobs:
   portable-check:
     runs-on: ubuntu-latest
     env:
-      PORTABLE: -p din-core -p din-stitch -p din-ui-core -p din-ocr -p din-recorder -p din-demo
+      PORTABLE: -p din-core -p din-stitch -p din-segment -p din-ui-core -p din-ocr -p din-recorder -p din-demo
     permissions:
       contents: read
     steps:

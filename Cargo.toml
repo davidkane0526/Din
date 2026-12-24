@@ -7,6 +7,7 @@ members = [
     "crates/din-ocr",
     "crates/din-stitch",
     "crates/din-recorder",
+    "crates/din-segment",
     "crates/din-ui-core",
     "crates/din-app",
     "crates/din-demo",
@@ -25,6 +26,7 @@ din-capture = { path = "crates/din-capture" }
 din-ocr = { path = "crates/din-ocr" }
 din-stitch = { path = "crates/din-stitch" }
 din-recorder = { path = "crates/din-recorder" }
+din-segment = { path = "crates/din-segment" }
 din-ui-core = { path = "crates/din-ui-core" }
 ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 png = "0.18"
@@ -65,3 +67,7 @@ opt-level = "z"
 
 [profile.release.package.din-recorder]
 opt-level = "z"
+
+# 分割要逐像素算，用 z 会慢好几倍，点一下就能感觉到；多占的体积约 5 KB
+[profile.release.package.din-segment]
+opt-level = 2

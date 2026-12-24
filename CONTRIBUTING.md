@@ -145,7 +145,7 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 
 ### 1. Workspace 分层边界
 
-9 个 crate 保持清晰的单向依赖，不跨层耦合：
+10 个 crate 保持清晰的单向依赖，不跨层耦合：
 
 - `crates/din-core`：纯几何、物理像素、色彩/HDR 色调映射、图像编解码与平台接口（截屏、快捷键、托盘、文字识别、翻译、网络请求与录像编码）；**禁止引入任何 Win32 依赖**。
 - `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、配置，以及各窗口的状态、布局与绘制；除 `text/directwrite/` 与 `canvas/d2d/` 外**禁止调用系统接口**。
@@ -153,11 +153,12 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 - `crates/din-capture`：DXGI / GDI 抓屏与 DWM / UIA 智能吸附。
 - `crates/din-ocr`：多引擎 OCR（本地 MMMojo / Windows 原生 / PP-OCR / AI 三协议）与翻译；Windows 专用部分按平台编译，其他平台可直接使用 AI 与网页翻译。
 - `crates/din-stitch`：双向滚动长截图拼接算法。
+- `crates/din-segment`：图像分割与描边算法（点选 / 框选物体、边缘透明度、矢量轮廓），零依赖，还没接到界面。
 - `crates/din-recorder`：录屏流程、原生 Media Foundation MP4 与零依赖 GIF89a 编码；没有 MP4 编码器的平台自动改录 GIF。
 - `crates/din-app`：主事件循环、各窗口的 Win32 宿主与在线更新。
 - `crates/din-demo`：无窗口的示例宿主，用假桌面在非 Windows 平台走通截图、设置页与录屏，可作为移植参考。
 
-CI 会在 Linux 上对 `din-core`、`din-ui-core`、`din-stitch`、`din-ocr`、`din-recorder` 跑检查与测试，并运行 `din-demo`。
+CI 会在 Linux 上对 `din-core`、`din-ui-core`、`din-stitch`、`din-segment`、`din-ocr`、`din-recorder` 跑检查与测试，并运行 `din-demo`。
 
 `din-demo` 还会把设置、截图工具栏、历史和翻译窗口与 `crates/din-demo/baseline` 里的标准图比较，不一致就失败，对比图在 `ui-diff` 产物里。有意改了界面时，在 Linux（装好 `fonts-dejavu-core`、`fonts-wqy-microhei`）上运行 `cargo run -p din-demo -- update`，把新图和代码一起提交。
 
