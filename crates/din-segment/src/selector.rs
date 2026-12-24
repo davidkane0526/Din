@@ -12,6 +12,8 @@ pub struct Selector {
     level: usize,
     /// 分析过的那块画面，点选时是整幅。
     area: Bounds,
+    /// 从里面哪个物体换层上来的，以及换上来时在第几层；往里滚到那一层就还回去。
+    inner: Option<(Box<Selector>, usize)>,
 }
 
 impl Selector {
@@ -58,25 +60,84 @@ impl Selector {
             smooth,
             level,
             area,
+            inner: None,
         })
     }
 
     /// 换到更大的一层，没有更大的就返回 `false`。
     pub fn grow(&mut self, view: View) -> bool {
         if self.picker.boxed {
-            self.back()
-        } else {
-            self.next(view)
+            return self.back();
         }
+        let level = self.level;
+        let from = self.picker.bounds(view.width, level);
+        // 外框没变的层多半只是多吞了几个字，滚一下看不出区别，跳过。
+        let mut more = false;
+        while !more && self.next(view) {
+            more = self.picker.bounds(view.width, self.level) != from;
+        }
+        if more && !self.picker.is_backdrop(self.level) {
+            return true;
+        }
+        // 颜色反差大的按钮一放宽容差就漏满全屏，跳过了它所在的卡片。
+        // 这时改从物体外面紧挨着的底色出发，再找一次。
+        let outer = Self::around(view, from);
+        if outer.is_none() && more {
+            return true;
+        }
+        self.level = level;
+        let Some(mut outer) = outer else {
+            return false;
+        };
+        std::mem::swap(self, &mut outer);
+        self.inner = Some((Box::new(outer), self.level));
+        true
     }
 
     /// 换到更小的一层，没有更小的就返回 `false`。
     pub fn shrink(&mut self, view: View) -> bool {
         if self.picker.boxed {
-            self.next(view)
-        } else {
-            self.back()
+            return self.next(view);
         }
+        if let Some((inner, _)) = self.inner.take_if(|(_, from)| *from == self.level) {
+            *self = *inner;
+            return true;
+        }
+        let level = self.level;
+        let from = self.picker.bounds(view.width, level);
+        while self.back() {
+            if self.picker.bounds(view.width, self.level) != from {
+                return true;
+            }
+        }
+        self.level = level;
+        false
+    }
+
+    /// 从 `b` 的四边外侧各点一下，直到找出把它整个包住的物体。
+    fn around(view: View, b: Bounds) -> Option<Self> {
+        let (cx, cy) = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+        // 隔开几个像素，越过描边和抗锯齿。
+        const GAP: usize = 4;
+        for (x, y) in [
+            (b.x0.wrapping_sub(GAP), cy),
+            (b.x1 + GAP, cy),
+            (cx, b.y0.wrapping_sub(GAP)),
+            (cx, b.y1 + GAP),
+        ] {
+            let Some(s) = Self::click(view, x, y) else {
+                continue;
+            };
+            // 外面已经是整片背景，换一边也一样；背景最费时，不再试。
+            if s.picker.is_backdrop(s.level) {
+                return None;
+            }
+            let o = s.picker.bounds(view.width, s.level);
+            if o != b && o.x0 <= b.x0 && o.y0 <= b.y0 && o.x1 >= b.x1 && o.y1 >= b.y1 {
+                return Some(s);
+            }
+        }
+        None
     }
 
     /// 容差更大的一层，还没算过就接着淹。

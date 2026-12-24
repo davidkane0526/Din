@@ -41,8 +41,8 @@ fn anchor(f: &Field, x: usize, y: usize) -> (usize, usize) {
 }
 
 const UNREACHED: u8 = 255;
-/// 能区分的最大容差；再大说明已经跨过明显边界。
-const MAX_COST: usize = 160;
+/// 最大容差。取满，白底上的深色按钮才能继续换到外面那一层。
+const MAX_COST: usize = 254;
 
 /// 一个候选区域。
 pub struct Level {
@@ -241,7 +241,7 @@ impl Picker {
         }
         // 取平台三分之二处：越过抗锯齿和模糊边，离漏出去的位置又还有余量。
         let cost = ((self.start + end * 2 - 2) / 3) as u8;
-        let b = self.bounds(f.view.width, cost);
+        let b = self.reach(f.view.width, cost);
         let sides = (b.x0 == 0) as u8
             + (b.y0 == 0) as u8
             + (b.x1 == f.view.width) as u8
@@ -259,7 +259,17 @@ impl Picker {
         self.levels.push(Level { cost, score });
     }
 
-    fn bounds(&self, w: usize, t: u8) -> Bounds {
+    /// 这一层是整片背景，不像一个物体。
+    pub fn is_backdrop(&self, level: usize) -> bool {
+        self.levels[level].score == 0.0
+    }
+
+    /// 某一层的外框。
+    pub fn bounds(&self, w: usize, level: usize) -> Bounds {
+        self.reach(w, self.levels[level].cost)
+    }
+
+    fn reach(&self, w: usize, t: u8) -> Bounds {
         let mut b = Bounds {
             x0: w,
             y0: usize::MAX,
@@ -290,7 +300,7 @@ impl Picker {
                 y1: self.cost.len() / w,
             }
         } else {
-            self.bounds(w, t)
+            self.reach(w, t)
         };
         let mut m = Mask {
             x: b.x0 as i32 - PAD as i32,

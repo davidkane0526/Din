@@ -17,6 +17,39 @@ impl Cutout {
             .map(|p| straighten(p, &simplify(p, eps), 12.0))
             .collect()
     }
+
+    /// 适合手工调整的轮廓：顶点尽量少，弧线由每段的二次贝塞尔控制点补回来。
+    /// 每一项是一个顶点，以及它到下一个顶点那一段的控制点（直段为空）。
+    pub fn curves(&self, eps: f32) -> Vec<Vec<(Pt, Option<Pt>)>> {
+        self.outline().iter().map(|p| bend(p, eps)).collect()
+    }
+}
+
+/// 再化简一遍。每段弧与弦之间的有向面积不变，由此直接得出控制点偏多远。
+pub(crate) fn bend(pts: &[Pt], eps: f32) -> Vec<(Pt, Option<Pt>)> {
+    let (n, keep) = (pts.len(), simplify(pts, eps));
+    let next = |k: usize| keep.get(k + 1).map_or(keep[0] + n, |&i| i);
+    (0..keep.len())
+        .map(|k| {
+            let (s, e) = (keep[k], next(k));
+            let (a, b) = (pts[s], pts[e % n]);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len = dx.hypot(dy).max(1e-6);
+            let twice: f32 = (s..e)
+                .map(|i| {
+                    let (p, q) = (pts[i % n], pts[(i + 1) % n]);
+                    (p.0 - a.0) * (q.1 - a.1) - (q.0 - a.0) * (p.1 - a.1)
+                })
+                .sum();
+            // 抛物线弓形的面积是弦长乘拱高的三分之二，控制点离弦是拱高的两倍。
+            let off = 1.5 * twice / len;
+            let ctrl = (
+                (a.0 + b.0) * 0.5 + off * dy / len,
+                (a.1 + b.1) * 0.5 - off * dx / len,
+            );
+            (a, (off.abs() > 1.0).then_some(ctrl))
+        })
+        .collect()
 }
 
 /// 所有闭合轮廓。

@@ -392,3 +392,56 @@ fn any_picture_and_size_is_safe() {
         trace(v, 1 + round as usize % 30, round as u8);
     }
 }
+
+#[test]
+fn curves_keep_round_shapes_round_with_few_points() {
+    let ring: Vec<Pt> = (0..64)
+        .map(|i| (i as f32 / 64.0 * std::f32::consts::TAU).sin_cos())
+        .map(|(s, c)| (50.0 + 40.0 * c, 50.0 + 40.0 * s))
+        .collect();
+    let bent = outline::bend(&ring, 2.5);
+    assert!(bent.len() <= 16, "{} 个顶点", bent.len());
+    for (i, (a, ctrl)) in bent.iter().enumerate() {
+        let b = bent[(i + 1) % bent.len()].0;
+        let c = ctrl.expect("弧段应有控制点");
+        let mid = ((a.0 + 2.0 * c.0 + b.0) / 4.0, (a.1 + 2.0 * c.1 + b.1) / 4.0);
+        let r = (mid.0 - 50.0).hypot(mid.1 - 50.0);
+        assert!((r - 40.0).abs() < 0.2, "弧中点半径 {r}");
+    }
+    // 直边不弯。
+    let square = [(0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (0.0, 30.0)];
+    let square = outline::bend(&square, 1.5);
+    assert_eq!(square.len(), 4);
+    assert!(square.iter().all(|(_, c)| c.is_none()));
+}
+
+/// 白页上的灰卡片，卡片里一个颜色反差很大的按钮：滚一下应到卡片，不是整屏。
+#[test]
+fn growing_from_a_strong_button_stops_at_its_card() {
+    let (w, h) = (300usize, 200usize);
+    let mut px = vec![250u8; w * h * 4];
+    let mut fill = |x0: usize, y0: usize, x1: usize, y1: usize, c: [u8; 3]| {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                px[(y * w + x) * 4..][..3].copy_from_slice(&c);
+            }
+        }
+    };
+    fill(40, 30, 220, 160, [225, 225, 225]);
+    fill(80, 100, 150, 130, [10, 10, 10]);
+    let view = View::new(&px, w, h).unwrap();
+    let mut s = Selector::click(view, 100, 110).unwrap();
+    let area = |s: &mut Selector| {
+        s.cutout(view, false)
+            .alpha
+            .iter()
+            .filter(|&&a| a > 127)
+            .count()
+    };
+    assert_eq!(area(&mut s), 70 * 30);
+    assert!(s.grow(view));
+    assert_eq!(area(&mut s), 180 * 130);
+    assert!(s.shrink(view));
+    assert_eq!(area(&mut s), 70 * 30);
+    assert!(!s.shrink(view));
+}
