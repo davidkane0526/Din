@@ -12,12 +12,14 @@ mod drag;
 mod hit;
 mod keyboard;
 mod layout;
+mod object;
 mod prefs;
 mod press;
 mod qr;
 mod size_editor;
 mod smart;
 mod snap;
+mod trace;
 mod types;
 
 pub use self::types::{

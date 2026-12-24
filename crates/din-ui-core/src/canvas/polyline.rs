@@ -167,8 +167,10 @@ impl AnnotationCanvas {
             let max_x = origin_pts.iter().map(|p| p.x).max().unwrap_or(0);
             let min_y = origin_pts.iter().map(|p| p.y).min().unwrap_or(0);
             let max_y = origin_pts.iter().map(|p| p.y).max().unwrap_or(0);
-            let clamped_dx = dx.clamp(bounds.x - min_x, (bounds.right() - 1) - max_x);
-            let clamped_dy = dy.clamp(bounds.y - min_y, (bounds.bottom() - 1) - max_y);
+            // 线和选区一样宽时（描边贴着两边）没有余地可移，区间会倒过来。
+            let keep = |d: i32, lo: i32, hi: i32| if lo <= hi { d.clamp(lo, hi) } else { 0 };
+            let clamped_dx = keep(dx, bounds.x - min_x, (bounds.right() - 1) - max_x);
+            let clamped_dy = keep(dy, bounds.y - min_y, (bounds.bottom() - 1) - max_y);
             for (dst, &orig) in points.iter_mut().zip(origin_pts) {
                 *dst = PhysicalPoint::new(orig.x + clamped_dx, orig.y + clamped_dy);
             }

@@ -182,7 +182,7 @@ jobs:
           name: din-installer
           path: dist/Din-Setup-*.exe*
 
-      # din.exe 硬上限 2 MiB + 64 KB（David 定，为智能选区放宽过一次）：超限直接失败，防止体积悄悄膨胀。
+      # din.exe 硬上限 2 MiB + 64 KB（David 定，为识别画面里的物体放宽过一次）：超限直接失败，防止体积悄悄膨胀。
       - name: Check binary size (<= 2 MiB + 64 KB)
         shell: pwsh
         run: |
@@ -310,7 +310,7 @@ jobs:
           Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English), exit code $($p.ExitCode)%0A" + ($lines -join '%0A'))
           # 少拍一张、中途退出，或 Aero 下的翻译文字看不清，都算失败。
           $problems = @()
-          $expected = 210
+          $expected = 212
           if ($shots -lt $expected) { $problems += "只有 $shots 张截图，应有 $expected 张" }
           if (-not (Test-Path $done)) { $problems += '截图脚本没有走完' }
           if ($p.ExitCode -ne 0) { $problems += "退出码 $($p.ExitCode)" }
@@ -324,9 +324,9 @@ jobs:
           }
           $smart = Join-Path $dir 'smart.txt'
           $picks = if (Test-Path $smart) { @(Get-Content -LiteralPath $smart -Encoding utf8) } else { @() }
-          Write-Host ("::notice title=Smart select::" + ($picks -join '%0A'))
-          # 中英文各走五步：点选、往外、往里、只选中不描边、描边工具。
-          if ($picks.Count -ne 10 -or @($picks | Where-Object { $_ -notlike "ok*" }).Count -gt 0) { $problems += '智能选区没有选对' }
+          Write-Host ("::notice title=Object capture::" + ($picks -join '%0A'))
+          # 中英文各走六步：移上去、往外、往里、点选、去背景、描边工具。
+          if ($picks.Count -ne 12 -or @($picks | Where-Object { $_ -notlike "ok*" }).Count -gt 0) { $problems += '画面里的物体没有选对' }
           if ($problems.Count -gt 0) {
             Write-Host ("::error title=UI snapshots::" + ($problems -join '%0A'))
             exit 1

@@ -93,6 +93,7 @@ pub unsafe extern "system" fn overlay_wnd_proc(
             shared.session.shift_down = shift_down;
             shared.session.on_mouse_move(pt);
             shared.query_snap();
+            shared.run_smart_job();
             shared.invalidate_all();
             LRESULT(0)
         }
@@ -299,9 +300,8 @@ pub unsafe fn on_set_cursor(ctx: &WindowCtx) -> LRESULT {
         && shared.session.hit_test(gp) == HitTarget::Inside
     {
         IDC_SIZEALL
-    } else if shared.session.smart_on()
-        || (shared.session.canvas.active_tool.is_some()
-            && shared.session.hit_test(gp) == HitTarget::Inside)
+    } else if shared.session.canvas.active_tool.is_some()
+        && shared.session.hit_test(gp) == HitTarget::Inside
     {
         IDC_CROSS
     } else {

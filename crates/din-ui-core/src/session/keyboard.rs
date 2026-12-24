@@ -263,7 +263,7 @@ impl CaptureSession {
                     KeyAction::None
                 }
             }
-            Q if !ctrl && self.toggle_smart() => KeyAction::QuerySnap,
+            Q if !ctrl && self.toggle_cut() => KeyAction::SelectionChanged,
             Z if ctrl => redraw_if(self.canvas.undo()),
             Y if ctrl => redraw_if(self.canvas.redo()),
             SHIFT => {

@@ -229,7 +229,7 @@ pub fn dump_screen(name: &str) {
     }
 }
 
-/// 智能选区每一步的结果，记进 `smart.txt` 供 CI 检查。
+/// 认物体和描边每一步的结果，记进 `smart.txt` 供 CI 检查。
 pub fn record_smart(line: &str) {
     let Some(dir) = dir() else {
         return;

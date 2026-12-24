@@ -32,9 +32,6 @@ impl CaptureSession {
         if self.selection.is_none() {
             return self.cycle_snap_level(delta);
         }
-        if self.smart_wheel(delta) {
-            return true;
-        }
         if self.style_popover == StylePopover::Slider(SliderTarget::CornerRadius)
             || self.hovered_style == Some(StyleWidget::CornerRadiusBtn)
         {
@@ -67,9 +64,6 @@ impl CaptureSession {
         self.cursor = pt;
         self.toolbar_menu = ToolbarMenu::None;
         if self.pin_image_bounds.is_some() && self.hit_test(pt) == HitTarget::Outside {
-            return;
-        }
-        if self.smart_click(pt) {
             return;
         }
         if self.canvas.active_tool == Some(ToolKind::Shape) {

@@ -1,125 +1,127 @@
-//! 点一下找出画面里的物体，两处用到：截图时的智能选区（只选中、截取），和标注里的描边工具
-//! （画出物体的边缘）。
+//! 截图时在后台看画面：找出光标下的物体当作吸附候选（[`super::object`]）、去掉物体周围的背景，
+//! 以及标注里的描边工具（[`super::trace`]）。
 //!
-//! 分割交给宿主在后台线程做：大片背景要算几百毫秒，放在界面线程会卡。
-//! 流程是 [`CaptureSession::take_smart_job`] → [`SmartJob::run`] → [`CaptureSession::finish_smart_job`]。
+//! 大片背景要算几百毫秒，放在界面线程会卡，所以都由宿主放到后台：
+//! [`CaptureSession::take_smart_job`] → [`SmartJob::run`] → [`CaptureSession::finish_smart_job`]，
+//! 合入结果后再取一次，直到没有新的计算。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_segment::{Cutout, Selector, View};
 
+use super::object::{self, Finding};
+use super::trace::{self, Outline, Trace};
 use super::{CaptureOutcome, CaptureSession};
-use crate::canvas::{Annotation, Ring, ToolKind};
+use crate::canvas::ToolKind;
 
-/// 轮廓：几圈首尾相接的顶点，和每段的弯曲控制点，桌面坐标。
-type Rings = Vec<Ring>;
+pub(super) enum Task {
+    /// 找出这一点所在的物体。
+    Find(PhysicalPoint),
+    /// 接着找外面几层。
+    Widen(u32, Selector),
+    /// 抠出外框是第一个矩形的那一层；第二个是当时的选区。
+    Cut(u32, Selector, PhysicalRect, PhysicalRect),
+    /// 描边：从一点开始，或在上次的基础上往外一层。
+    Trace(Option<Selector>, trace::Limit),
+}
 
-enum Step {
-    Click(PhysicalPoint),
-    Grow,
-    Shrink,
+pub(super) enum Done {
+    Found(Option<Finding>),
+    Widened(u32, Selector, Vec<(PhysicalRect, bool)>),
+    Cut(u32, Selector, PhysicalRect, Option<CapturedFrame>),
+    /// 最后一项表示是不是在上次的基础上往外一层。
+    Traced(Option<Selector>, Option<Outline>, bool),
 }
 
 /// 一次后台计算。
 pub struct SmartJob {
     epoch: u32,
     frame: Arc<CapturedFrame>,
-    selector: Option<Selector>,
-    step: Step,
-    /// 描边工具要的是轮廓：限在这个范围里，按这个屏幕缩放取顶点。为空时要的是抠图。
-    outline: Option<(PhysicalRect, f32)>,
+    stop: Arc<AtomicBool>,
+    task: Task,
 }
 
-enum Found {
-    Cut(CapturedFrame),
-    Outline(Outline),
-}
-
-/// 一次描边的结果。
-struct Outline {
-    rings: Rings,
-    /// 物体盖住的地方，再点里面就换到外面一层。
-    mask: Cutout,
-    origin: PhysicalPoint,
-}
-
-/// 算好的结果；没有找到物体、或没有更大更小的一层时，`found` 为空。
 pub struct SmartResult {
     epoch: u32,
-    selector: Option<Selector>,
-    found: Option<Found>,
-    outline: bool,
-    /// 在刚描好的物体上换到外面一层。
-    again: bool,
-}
-
-/// 刚描好的一圈，还没被撤销或改动时，再点一次就换成外面一层。
-struct Trace {
-    /// 换层时借给后台，算完还回来。
-    selector: Option<Selector>,
-    outline: Outline,
-    /// 在标注列表里从第几项开始。
-    first: usize,
+    frame: Arc<CapturedFrame>,
+    /// 中途被叫停，没有算完。
+    stopped: bool,
+    done: Done,
 }
 
 #[derive(Default)]
 pub struct SmartState {
-    /// 点击就选物体，而不是拉选区。
-    on: bool,
-    /// 光标所在显示器的画面，第一次点击时截出来，之后反复用。
+    /// 最近一次截出来分析的画面：光标所在窗口，或整块显示器。
     frame: Option<Arc<CapturedFrame>>,
-    selector: Option<Selector>,
+    /// 用户按键或点击要的计算，优先于悬停时的查找。
     job: Option<SmartJob>,
     busy: bool,
-    /// 每次重新点击加一，晚到的旧结果据此丢弃。
+    /// 每次有新的按键或点击加一，晚到的旧结果据此丢弃。
     epoch: u32,
+    pub(super) hover: object::Hover,
     /// 抠好的图。只有选区还正好是它的外框时才有效，见 [`CaptureSession::cut`]。
     cut: Option<CapturedFrame>,
+    /// 去掉背景之前的选区，再按一次还原。
+    plain: Option<PhysicalRect>,
     /// 每换一张抠图加一，渲染据此判断要不要重画。
     revision: u32,
-    trace: Option<Trace>,
+    pub(super) trace: Option<Trace>,
     /// 刚才点的地方没有物体可描。
-    missed: bool,
+    pub(super) missed: bool,
 }
 
 impl SmartJob {
-    pub fn run(mut self) -> SmartResult {
+    pub fn run(self) -> SmartResult {
         let f = &*self.frame;
-        let view = View::new(&f.bgra, f.width() as usize, f.height() as usize);
-        let found = view.and_then(|view| {
-            let moved = match self.step {
-                Step::Click(pt) => {
-                    let (x, y) = (pt.x - f.bounds.x, pt.y - f.bounds.y);
-                    self.selector = Selector::click(view, x as usize, y as usize);
-                    self.selector.is_some()
-                }
-                Step::Grow => self.selector.as_mut()?.grow(view),
-                Step::Shrink => self.selector.as_mut()?.shrink(view),
-            };
-            let selector = self.selector.as_mut().filter(|_| moved)?;
-            let Some((clip, scale)) = self.outline else {
-                return to_frame(&selector.cutout(view, true), f.bounds).map(Found::Cut);
-            };
-            // 点在空白背景上时没有边缘可画。
-            if selector.is_backdrop() {
-                return None;
+        let size = (f.width() as usize, f.height() as usize);
+        let view = View::new(&f.bgra, size.0, size.1).map(|v| v.stoppable(&self.stop));
+        let local =
+            |pt: PhysicalPoint| ((pt.x - f.bounds.x) as usize, (pt.y - f.bounds.y) as usize);
+        let done = match (self.task, view) {
+            (Task::Find(pt), view) => {
+                let (x, y) = local(pt);
+                let selector = view.and_then(|v| Selector::click(v, x, y));
+                Done::Found(
+                    selector
+                        .zip(view)
+                        .map(|(s, v)| object::finding(s, v, f.bounds)),
+                )
             }
-            let mut mask = selector.cutout(view, false);
-            clip_to(&mut mask, f.bounds, clip);
-            let rings = to_rings(&mask, f.bounds, scale);
-            (!rings.is_empty()).then_some(Found::Outline(Outline {
-                rings,
-                mask,
-                origin: PhysicalPoint::new(f.bounds.x, f.bounds.y),
-            }))
-        });
+            (Task::Widen(id, mut s), view) => {
+                let rects = view.map(|v| object::widen(&mut s, v, f.bounds));
+                Done::Widened(id, s, rects.unwrap_or_default())
+            }
+            (Task::Cut(id, mut s, rect, selection), view) => {
+                let cut = view.and_then(|v| {
+                    // 上次停在哪一层不一定，先往里找，再往外找。
+                    let there = |s: &Selector| object::rect_of(s, v, f.bounds) == rect;
+                    while !there(&s) && s.shrink(v) {}
+                    while !there(&s) && s.grow(v) {}
+                    to_frame(&s.cutout(v, true), f.bounds)
+                });
+                Done::Cut(id, s, selection, cut)
+            }
+            (Task::Trace(mut selector, limit), view) => {
+                let again = selector.is_some();
+                let outline = view.and_then(|v| {
+                    if let Some(s) = selector.as_mut() {
+                        s.grow(v).then_some(())?;
+                    } else {
+                        let (x, y) = local(limit.start);
+                        selector = Selector::click(v, x, y);
+                    }
+                    trace::outline(selector.as_mut()?, v, f.bounds, limit)
+                });
+                Done::Traced(selector, outline, again)
+            }
+        };
         SmartResult {
             epoch: self.epoch,
-            found,
-            selector: self.selector,
-            outline: self.outline.is_some(),
-            again: matches!(self.step, Step::Grow),
+            stopped: self.stop.load(Ordering::Relaxed),
+            frame: self.frame,
+            done,
         }
     }
 }
@@ -146,56 +148,7 @@ fn to_frame(c: &Cutout, screen: PhysicalRect) -> Option<CapturedFrame> {
     whole.crop_global(tight.intersect(&screen)?)
 }
 
-impl Outline {
-    fn contains(&self, pt: PhysicalPoint) -> bool {
-        let m = &self.mask;
-        let (x, y) = (pt.x - self.origin.x - m.x, pt.y - self.origin.y - m.y);
-        let inside = x >= 0 && y >= 0 && x < m.width as i32 && y < m.height as i32;
-        inside && m.alpha[y as usize * m.width + x as usize] >= 128
-    }
-}
-
-/// 选区以外的部分不画。
-fn clip_to(c: &mut Cutout, screen: PhysicalRect, clip: PhysicalRect) {
-    for (i, a) in c.alpha.iter_mut().enumerate() {
-        let pt = PhysicalPoint::new(
-            screen.x + c.x + (i % c.width) as i32,
-            screen.y + c.y + (i / c.width) as i32,
-        );
-        if !clip.contains(pt) {
-            *a = 0;
-        }
-    }
-}
-
-/// `scale` 是屏幕缩放：高分屏上控点画得大，顶点也要相应稀一些。
-fn to_rings(c: &Cutout, screen: PhysicalRect, scale: f32) -> Rings {
-    let to_px = |v: f32, from: i32, len: u32| from + (v.round() as i32).clamp(0, len as i32 - 1);
-    let to_pt = |p: din_segment::Pt| {
-        PhysicalPoint::new(
-            to_px(p.0, screen.x, screen.width),
-            to_px(p.1, screen.y, screen.height),
-        )
-    };
-    let mut rings: Rings = Vec::new();
-    for ring in c.curves(2.5 * scale) {
-        let (mut points, controls): (Vec<_>, Vec<_>) = ring
-            .into_iter()
-            .map(|(p, ctrl)| (to_pt(p), ctrl.map(to_pt)))
-            .unzip();
-        if points.len() > 1 {
-            points.extend(points.first().copied());
-            rings.push((points, controls));
-        }
-    }
-    rings
-}
-
 impl CaptureSession {
-    pub fn smart_on(&self) -> bool {
-        self.smart.on
-    }
-
     pub(super) fn smart_busy(&self) -> bool {
         self.smart.busy
     }
@@ -215,11 +168,12 @@ impl CaptureSession {
     pub fn set_cut(&mut self, cut: CapturedFrame) {
         self.selection = Some(cut.bounds);
         self.hovered_snap = None;
+        self.smart.plain = None;
         self.smart.cut = Some(cut);
         self.smart.revision += 1;
     }
 
-    /// 完成时该用的画面：选中了物体就给抠好的图，否则为空。识别文字、长截图和录屏仍用整块矩形。
+    /// 完成时该用的画面：去掉了背景就给抠好的图，否则为空。识别文字、长截图和录屏仍用整块矩形。
     pub fn take_cut_for(&mut self, outcome: &CaptureOutcome) -> Option<CapturedFrame> {
         let (CaptureOutcome::CopyImage(rect)
         | CaptureOutcome::SaveImage(rect)
@@ -230,255 +184,148 @@ impl CaptureSession {
         self.smart.cut.take_if(|cut| cut.bounds == *rect)
     }
 
-    /// 丢掉正在算的和已经选中的物体，选区不变。
+    /// 丢掉正在算的和已经抠好的图，选区不变。
     pub(super) fn drop_smart(&mut self) {
         let s = &mut self.smart;
         s.epoch += 1;
         s.busy = false;
         s.job = None;
-        s.selector = None;
         s.cut = None;
+        s.hover.cut_next = false;
     }
 
-    /// Q 键：开关智能选区。已选中物体时关闭，选区留作普通矩形。
-    pub(super) fn toggle_smart(&mut self) -> bool {
-        if self.pin_image_bounds.is_some() {
-            return false;
-        }
-        self.smart.on = !self.smart.on;
-        self.drop_smart();
-        self.hover_snap(self.cursor);
-        if self.selection.is_some() {
-            self.hovered_snap = None;
-        }
-        true
-    }
-
-    /// `pt` 所在显示器的画面，截一次反复用。
-    fn screen_frame(&mut self, pt: PhysicalPoint) -> Option<Arc<CapturedFrame>> {
-        let screen = self.monitor_for(pt)?.bounds;
-        let kept = self.smart.frame.take().filter(|f| f.bounds == screen);
-        self.smart.frame = kept.or_else(|| self.snapshot.crop_global(screen).map(Arc::new));
+    /// 截出 `area` 的画面，同一块反复用。
+    pub(super) fn smart_frame(&mut self, area: PhysicalRect) -> Option<Arc<CapturedFrame>> {
+        let area = area.intersect(&self.desktop_bounds())?;
+        let kept = self.smart.frame.take().filter(|f| f.bounds == area);
+        self.smart.frame = kept.or_else(|| self.snapshot.crop_global(area).map(Arc::new));
         self.smart.frame.clone()
     }
 
-    fn screen_scale(&self) -> f32 {
+    pub(super) fn screen_scale(&self) -> f32 {
         let m = self.monitor_for(self.cursor);
         m.map_or(1.0, |m| m.scale_factor().clamp(1.0, 3.0))
     }
 
-    /// 点击是否由智能选区处理。正在用标注工具时照常画标注。
-    pub(super) fn smart_click(&mut self, pt: PhysicalPoint) -> bool {
-        if !self.smart.on || self.canvas.active_tool.is_some() {
-            return false;
-        }
-        // 再点一次已选中的物体不重来，免得把滚轮换好的层丢了，双击复制也靠它。
-        let hit = |cut: &CapturedFrame| {
-            let p = cut.pixel_at_global(pt);
-            p.is_some_and(|p| p.a >= 128)
-        };
-        if self.cut().is_some_and(hit) {
-            return true;
-        }
-        let Some(frame) = self.screen_frame(pt) else {
-            return true;
-        };
+    /// 排上一次用户要的计算，还没算完的上一次作废。
+    pub(super) fn ask_smart(&mut self, frame: Arc<CapturedFrame>, task: Task) {
+        self.smart.hover.stop();
         self.smart.epoch += 1;
+        self.smart.busy = true;
         self.smart.job = Some(SmartJob {
             epoch: self.smart.epoch,
             frame,
-            selector: None,
-            step: Step::Click(pt),
-            outline: None,
+            stop: Arc::default(),
+            task,
         });
-        self.smart.busy = true;
-        true
     }
 
-    /// 滚轮换到更大或更小的一层。上一次还没算完时忽略。
-    pub(super) fn smart_wheel(&mut self, delta: i32) -> bool {
-        if self.cut().is_none() || self.canvas.active_tool.is_some() {
+    /// Q 键：选中的是画面里的物体时，去掉它周围的背景；再按一次还原成矩形。
+    pub(super) fn toggle_cut(&mut self) -> bool {
+        if self.pin_image_bounds.is_some() || self.smart.busy {
             return false;
         }
-        let frame = self.smart.frame.clone();
-        if let (false, Some(frame)) = (self.smart.busy, frame) {
-            if let Some(selector) = self.smart.selector.take() {
-                self.smart.job = Some(SmartJob {
-                    epoch: self.smart.epoch,
-                    frame,
-                    selector: Some(selector),
-                    step: if delta > 0 { Step::Grow } else { Step::Shrink },
-                    outline: None,
-                });
-                self.smart.busy = true;
+        if self.cut().is_some() {
+            let Some(plain) = self.smart.plain.take() else {
+                return false;
+            };
+            self.smart.cut = None;
+            self.selection = Some(plain);
+            return true;
+        }
+        let Some(rect) = self.selection else {
+            return false;
+        };
+        let Some((object, level)) = self.object_like(rect) else {
+            return false;
+        };
+        let id = object.id;
+        match object.source.take() {
+            Some((frame, selector)) => {
+                self.ask_smart(frame, Task::Cut(id, selector, level, rect));
+            }
+            // 后台还在用它找外面几层，叫停后还回来再抠。
+            None => {
+                self.smart.hover.stop();
+                self.smart.hover.cut_next = true;
             }
         }
         true
     }
 
-    /// 取出等着在后台做的计算。
-    pub fn take_smart_job(&mut self) -> Option<SmartJob> {
-        self.smart.job.take()
+    fn cut_if_waiting(&mut self) {
+        if std::mem::take(&mut self.smart.hover.cut_next) {
+            self.toggle_cut();
+        }
     }
 
-    /// 上一次描的还原样留在标注最后，没有撤销、拖动过。
-    fn trace_untouched(&self) -> bool {
-        self.smart.trace.as_ref().is_some_and(|t| {
-            let items = self.canvas.items.get(t.first..).unwrap_or_default();
-            items.len() == t.outline.rings.len()
-                && items.iter().zip(&t.outline.rings).all(|(item, ring)| {
-                    matches!(item, Annotation::Polyline { points, controls, .. }
-                        if *points == ring.0 && *controls == ring.1)
-                })
+    /// 取出要在后台做的计算；没有按键或点击要的，就看看光标下有没有物体要找。
+    pub fn take_smart_job(&mut self) -> Option<SmartJob> {
+        if let Some(job) = self.smart.job.take() {
+            return Some(job);
+        }
+        let (frame, task) = self.next_hover_task()?;
+        Some(SmartJob {
+            epoch: self.smart.epoch,
+            frame,
+            stop: self.smart.hover.start(self.cursor),
+            task,
         })
     }
 
     /// 合入后台结果，返回选区是否变了。
     pub fn finish_smart_job(&mut self, result: SmartResult) -> bool {
-        if result.epoch != self.smart.epoch {
-            return false;
-        }
-        self.smart.busy = false;
-        if result.outline {
-            self.finish_trace(result);
-            return false;
-        }
-        if result.selector.is_some() {
-            self.smart.selector = result.selector;
-        }
-        let Some(Found::Cut(cut)) = result.found else {
-            return false;
-        };
-        self.set_cut(cut);
-        self.hovered_action = self.hit_toolbar(self.cursor);
-        true
-    }
-
-    fn finish_trace(&mut self, result: SmartResult) {
-        let current = self.canvas.active_tool == Some(ToolKind::Trace);
-        if !current || (result.again && !self.trace_untouched()) {
-            return;
-        }
-        let Some(Found::Outline(outline)) = result.found else {
-            self.smart.missed = true;
-            if let Some(trace) = self.smart.trace.as_mut().filter(|_| result.again) {
-                trace.selector = result.selector;
+        let current = result.epoch == self.smart.epoch;
+        match result.done {
+            Done::Found(finding) => self.finish_find(finding, result.frame, result.stopped),
+            Done::Widened(id, selector, rects) => {
+                self.finish_widen(id, (result.frame, selector), rects, result.stopped);
+                self.cut_if_waiting();
             }
-            return;
-        };
-        if let Some(old) = self.smart.trace.take_if(|_| result.again) {
-            self.canvas.items.truncate(old.first);
-        }
-        self.pad_cut();
-        let first = self.canvas.items.len();
-        self.canvas.push_rings(outline.rings.clone());
-        self.smart.trace = Some(Trace {
-            selector: result.selector,
-            outline,
-            first,
-        });
-    }
-
-    /// 选区紧贴着抠出来的物体，四周加一圈透明，边缘线才不会被裁掉一半。
-    fn pad_cut(&mut self) {
-        let pad = (self.canvas.thickness / 2.0).ceil() as i32 + 1;
-        let desktop = self.desktop_bounds();
-        let Some(cut) = self.cut() else {
-            return;
-        };
-        let b = cut.bounds;
-        let edge = (0..b.width as i32)
-            .flat_map(|x| [(x, 0), (x, b.height as i32 - 1)])
-            .chain((0..b.height as i32).flat_map(|y| [(0, y), (b.width as i32 - 1, y)]))
-            .any(|(x, y)| {
-                let p = cut.pixel_at_global(PhysicalPoint::new(b.x + x, b.y + y));
-                p.is_some_and(|p| p.a > 0)
-            });
-        let around =
-            PhysicalRect::from_ltrb(b.x - pad, b.y - pad, b.right() + pad, b.bottom() + pad);
-        let (Some(around), true) = (around.intersect(&desktop), edge) else {
-            return;
-        };
-        let stride = around.width as usize * 4;
-        let mut bgra = [255, 255, 255, 0].repeat((around.width * around.height) as usize);
-        for (y, row) in cut.bgra.chunks_exact(b.width as usize * 4).enumerate() {
-            let at = ((b.y - around.y) as usize + y) * stride + (b.x - around.x) as usize * 4;
-            bgra[at..at + row.len()].copy_from_slice(row);
-        }
-        self.set_cut(CapturedFrame {
-            bounds: around,
-            bgra,
-            transparent: true,
-        });
-    }
-
-    /// 描边工具点了一下：描出点中的物体；点在刚描好的物体里，就换成外面更大的一层。
-    pub(super) fn trace_click(&mut self, pt: PhysicalPoint) {
-        let (Some(clip), Some(frame)) = (self.selection, self.screen_frame(pt)) else {
-            return;
-        };
-        let mut selector = None;
-        if self.trace_untouched() {
-            let trace = self.smart.trace.as_mut();
-            if let Some(trace) = trace.filter(|t| t.outline.contains(pt)) {
-                selector = trace.selector.take();
-                // 正在换层时又点一下，等这次算完。
-                if selector.is_none() && self.smart.busy {
-                    return;
+            Done::Cut(id, selector, rect, cut) => {
+                self.smart.hover.give_back(id, (result.frame, selector));
+                if !current {
+                    self.cut_if_waiting();
+                    return false;
+                }
+                self.smart.busy = false;
+                if let Some(cut) = cut.filter(|_| self.selection == Some(rect)) {
+                    self.set_cut(cut);
+                    self.smart.plain = Some(rect);
+                    self.hovered_action = self.hit_toolbar(self.cursor);
+                    return true;
                 }
             }
+            Done::Traced(selector, outline, again) if current => {
+                self.smart.busy = false;
+                self.finish_trace(selector, outline, again);
+            }
+            Done::Traced(..) => {}
         }
-        let step = match selector {
-            Some(_) => Step::Grow,
-            None => Step::Click(pt),
-        };
-        self.smart.missed = false;
-        self.smart.epoch += 1;
-        self.smart.busy = true;
-        self.smart.job = Some(SmartJob {
-            epoch: self.smart.epoch,
-            frame,
-            selector,
-            step,
-            outline: Some((clip, self.screen_scale())),
-        });
+        false
     }
 
-    /// 智能选区期间写在选区标签里的操作提示。
+    /// 写在选区标签里的操作提示。
     pub(super) fn smart_hint(&self) -> Option<String> {
         if self.smart.busy {
             return Some(tr!("正在识别…", "Finding the object…").into());
         }
-        if self.canvas.active_tool == Some(ToolKind::Trace) && self.pin_image_bounds.is_none() {
-            let hint = match (self.smart.missed, self.trace_untouched()) {
-                (true, true) => tr!("外面没有更大的物体了", "Nothing larger around it"),
-                (true, false) => tr!(
-                    "这里没有找到物体，换个地方点",
-                    "No object here, try another spot"
-                ),
-                (false, true) => tr!(
-                    "再点一下，换到外面一层",
-                    "Click again for the next larger one"
-                ),
-                (false, false) => tr!(
-                    "点一下物体，画出它的边缘",
-                    "Click an object to draw its edge"
-                ),
-            };
-            return Some(hint.into());
+        if self.pin_image_bounds.is_some() {
+            return None;
         }
-        let choosing = self.smart.on && self.canvas.active_tool.is_none();
-        if let Some(cut) = self.cut().filter(|_| choosing) {
-            let hint = tr!("滚轮换层  ·  Q 退出", "Wheel: larger/smaller  ·  Q: exit");
-            return Some(format!("{} × {}  ·  {hint}", cut.width(), cut.height()));
+        if self.canvas.active_tool == Some(ToolKind::Trace) {
+            return Some(self.trace_hint().into());
         }
-        let picking = self.smart.on && self.selection.is_none();
-        picking.then(|| {
-            tr!(
-                "点一下选中物体  ·  Q 退出",
-                "Click an object to select it  ·  Q: exit"
-            )
-            .into()
-        })
+        let rect = self
+            .selection
+            .filter(|_| self.canvas.active_tool.is_none())?;
+        let hint = if self.cut().is_some() {
+            self.smart.plain?;
+            tr!("Q 还原背景", "Q: restore background")
+        } else {
+            self.object_level(rect)?;
+            tr!("Q 去掉背景", "Q: remove background")
+        };
+        Some(format!("{} × {}  ·  {hint}", rect.width, rect.height))
     }
 }

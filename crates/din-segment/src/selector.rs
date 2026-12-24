@@ -3,7 +3,7 @@
 use crate::field::{Field, Smooth};
 use crate::matte::{matte, Cutout};
 use crate::picker::Picker;
-use crate::view::{Bounds, View};
+use crate::view::{Bounds, Region, View};
 
 /// 选取结果。不借用画面，可以直接存进界面状态；后续调用要传入同一幅画面。
 pub struct Selector {
@@ -163,6 +163,21 @@ impl Selector {
     /// 当前这一层是整片背景，不是物体。
     pub fn is_backdrop(&self) -> bool {
         self.picker.is_backdrop(self.level)
+    }
+
+    /// 边界够明确，像一个完整的物体。按实图定的：弱对比单层薄片约 0.5 到 0.6，
+    /// 照片里的阴影、衣褶大多在 0.45 以下。
+    pub fn is_clear(&self) -> bool {
+        self.picker.levels[self.level].score >= 0.5
+    }
+
+    /// 当前这一层的外框。
+    pub fn bounds(&self, view: View) -> Bounds {
+        self.picker.bounds(view.width, self.level)
+    }
+
+    pub fn region(&self, view: View) -> Region {
+        self.picker.region(view.width, self.level)
     }
 
     /// 取当前这一层的选区。`image` 为真时连抠好的图一起给出。

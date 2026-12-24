@@ -7,7 +7,7 @@
 
 use crate::field::Field;
 use crate::mask::{Mask, PAD};
-use crate::view::{around, diff, Bounds, Px};
+use crate::view::{around, diff, Bounds, Px, Region};
 
 /// 点在文字或细线上时，改从周围占比最大的颜色出发，等于点了它的底色。
 fn anchor(f: &Field, x: usize, y: usize) -> (usize, usize) {
@@ -157,6 +157,9 @@ impl Picker {
             }
             let mut next = Vec::new();
             while !self.front.is_empty() {
+                if f.view.stopped() {
+                    return false;
+                }
                 self.spread(f, &mut next);
                 std::mem::swap(&mut self.front, &mut next);
                 next.clear();
@@ -267,6 +270,15 @@ impl Picker {
     /// 某一层的外框。
     pub fn bounds(&self, w: usize, level: usize) -> Bounds {
         self.reach(w, self.levels[level].cost)
+    }
+
+    pub fn region(&self, w: usize, level: usize) -> Region {
+        let (b, t) = (self.bounds(w, level), self.levels[level].cost);
+        let row = |y: usize| &self.cost[y * w + b.x0..y * w + b.x1];
+        Region {
+            bounds: b,
+            inside: (b.y0..b.y1).flat_map(row).map(|&c| c <= t).collect(),
+        }
     }
 
     fn reach(&self, w: usize, t: u8) -> Bounds {

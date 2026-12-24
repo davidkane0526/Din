@@ -22,20 +22,20 @@ pub struct SnapPick {
     anchor: PhysicalPoint,
 }
 
-fn area(r: &PhysicalRect) -> u64 {
+pub(super) fn area(r: &PhysicalRect) -> u64 {
     r.width as u64 * r.height as u64
 }
 
 /// 四边差值均不超过 `tol` 才算同一层。不比较面积占比：标题栏通常只占整窗 3% 左右，
 /// 按占比折叠会让用户选不到「不含标题栏的内容区」。
-fn nearly_same(a: &PhysicalRect, b: &PhysicalRect, tol: i32) -> bool {
+pub(super) fn nearly_same(a: &PhysicalRect, b: &PhysicalRect, tol: i32) -> bool {
     (a.x - b.x).abs() <= tol
         && (a.y - b.y).abs() <= tol
         && (a.right() - b.right()).abs() <= tol
         && (a.bottom() - b.bottom()).abs() <= tol
 }
 
-fn encloses(outer: &PhysicalRect, inner: &PhysicalRect, tol: i32) -> bool {
+pub(super) fn encloses(outer: &PhysicalRect, inner: &PhysicalRect, tol: i32) -> bool {
     inner.x >= outer.x - tol
         && inner.y >= outer.y - tol
         && inner.right() <= outer.right() + tol
@@ -93,20 +93,26 @@ fn collapse(
 }
 
 impl CaptureSession {
-    fn snap_window_at(&self, pt: PhysicalPoint) -> Option<&SnapWindow> {
+    pub(super) fn snap_window_at(&self, pt: PhysicalPoint) -> Option<&SnapWindow> {
         self.snap_windows.iter().find(|w| w.bounds.contains(pt))
     }
 
     /// 需要后台点查询的窗口；已有选区、正在拖拽或仅检测窗口时无需查询。
     pub fn snap_query_target(&self) -> Option<(isize, PhysicalRect)> {
-        let off = self.snap_window_only || self.smart_on();
-        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || off {
+        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || self.snap_window_only
+        {
             return None;
         }
         self.snap_window_at(self.cursor).map(|w| (w.hwnd, w.bounds))
     }
 
-    /// 光标下由内到外的候选区域，最后一项恒为顶层窗口。
+    /// 光标下由内到外的候选区域（界面元素加画面里的物体），和默认选中的那一层。
+    fn snap_levels(&self, pt: PhysicalPoint) -> (Vec<PhysicalRect>, Option<usize>) {
+        let tol = (3.0 * self.screen_scale()).round() as i32;
+        self.with_objects(self.snap_candidates(pt), pt, tol)
+    }
+
+    /// 光标下由内到外的界面元素，最后一项恒为顶层窗口。
     pub(super) fn snap_candidates(&self, pt: PhysicalPoint) -> Vec<PhysicalRect> {
         let Some(win) = self.snap_window_at(pt) else {
             return Vec::new();
@@ -140,14 +146,11 @@ impl CaptureSession {
     }
 
     pub(super) fn find_snap_rect(&self, pt: PhysicalPoint) -> Option<PhysicalRect> {
-        // 智能选区不认窗口和元素，整块屏幕亮着等人点。
-        if self.smart_on() {
-            return self.monitor_for(pt).map(|m| m.bounds);
-        }
         if let Some(pick) = self.snap_pick {
             return Some(pick.rect);
         }
-        self.snap_candidates(pt).first().copied()
+        let (levels, default) = self.snap_levels(pt);
+        default.map(|i| levels[i])
     }
 
     /// 光标移动后刷新悬停吸附区域；微小抖动保留滚轮选定的层级。
@@ -184,11 +187,11 @@ impl CaptureSession {
 
     /// 滚轮切换当前光标下的上层（更大）或下层（更小）UI 元素吸附区域。
     pub fn cycle_snap_level(&mut self, delta: i32) -> bool {
-        let off = self.snap_window_only || self.smart_on();
-        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || off {
+        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || self.snap_window_only
+        {
             return false;
         }
-        let candidates = self.snap_candidates(self.cursor);
+        let (candidates, _) = self.snap_levels(self.cursor);
         let Some(max_idx) = candidates.len().checked_sub(1) else {
             return false;
         };

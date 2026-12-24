@@ -78,7 +78,7 @@ enum Step {
     CaptureTool(ToolKind, StylePopover),
     CaptureMenu(ToolbarMenu),
     CapturePicker,
-    /// 智能选区和描边工具：贴图、截图、按 Q、点选、滚轮换层、选描边工具、点物体。
+    /// 认出画面里的物体，和描边工具：贴图、截图、移上去、滚轮换层、点选、去背景、描边。
     CaptureSmart(u8),
     RecordBar,
     RecordPopup(usize),
@@ -159,7 +159,7 @@ fn steps() -> Vec<Step> {
         v.push(Step::Escape);
         v.push(Step::CloseAll);
         if theme == "light" {
-            v.extend((0..9).map(Step::CaptureSmart));
+            v.extend((0..10).map(Step::CaptureSmart));
             v.extend([Step::Escape; 4]);
             v.push(Step::CloseAll);
             v.push(Step::RecordBar);
@@ -324,21 +324,28 @@ fn lparam_xy(x: i32, y: i32) -> LPARAM {
 
 /// 核对上一步的结果：蓝色块应是 259 × 129，边上允许差一两个像素。
 fn check_smart(s: &CaptureSession, n: u8) {
-    let cut = s.cut().map(|c| (c.width() as i32, c.height() as i32));
-    let block = cut.is_some_and(|(w, h)| (w - 259).abs() <= 2 && (h - 129).abs() <= 2);
+    let size = |r: PhysicalRect| (r.width as i32, r.height as i32);
+    let hovered = s.hovered_snap.map(size);
+    let selected = s.selection.map(size);
+    let is_block = |r: Option<(i32, i32)>| {
+        r.is_some_and(|(w, h)| (w - 259).abs() <= 2 && (h - 129).abs() <= 2)
+    };
     let ring = s
         .canvas
         .active_polyline()
         .is_some_and(crate::canvas::is_ring);
+    let plain = s.cut().is_none() && s.canvas.items.is_empty();
     let (what, ok) = match n {
-        4 => ("点选", block),
-        5 => ("往外换层", cut.is_some_and(|(w, _)| w > 261)),
-        6 => ("往里换层", block),
-        7 => ("只选中不描边", s.canvas.items.is_empty()),
-        _ => ("描边工具", cut.is_some() && ring),
+        3 => ("移上去就认出", is_block(hovered) && selected.is_none()),
+        4 => ("往外换层", hovered.is_some_and(|(w, _)| w > 261)),
+        5 => ("往里换层", is_block(hovered)),
+        6 => ("点一下选中，不描边", is_block(selected) && plain),
+        7 => ("去掉背景", is_block(selected) && s.cut().is_some()),
+        _ => ("描边工具", s.cut().is_some() && ring),
     };
     let verdict = if ok { "ok" } else { "fail" };
-    crate::ui_snapshot::record_smart(&format!("{verdict}\t{what}\t{cut:?}"));
+    let line = format!("{verdict}\t{what}\t{hovered:?}\t{selected:?}");
+    crate::ui_snapshot::record_smart(&line);
 }
 
 /// 走真实的窗口消息，连同后台识别和回传一起核对。点的是假截图右下角的蓝色块。
@@ -358,12 +365,11 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
     let post = |msg, w: usize, l| unsafe {
         let _ = PostMessageW(ov, msg, WPARAM(w), l);
     };
-    if n > 3 {
+    if (3..=7).contains(&n) || n == 9 {
         with_session(controller, |s| check_smart(s, n));
     }
     match n {
-        2 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
-        3 | 7 => {
+        2 | 5 | 8 => {
             let mut rc = Default::default();
             let pin = find_window("Din.PinWindow").unwrap_or_default();
             let _ = unsafe { GetWindowRect(pin, &mut rc) };
@@ -371,12 +377,15 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
             let (x, y) = ((rc.left + rc.right) / 2 + 60, (rc.top + rc.bottom) / 2 + 40);
             let _ = unsafe { SetCursorPos(x, y) };
             post(WM_MOUSEMOVE, 0, lparam_xy(x, y));
-            post(WM_LBUTTONDOWN, 1, lparam_xy(x, y));
-            post(WM_LBUTTONUP, 0, lparam_xy(x, y));
+            if n > 2 {
+                post(WM_LBUTTONDOWN, 1, lparam_xy(x, y));
+                post(WM_LBUTTONUP, 0, lparam_xy(x, y));
+            }
         }
-        4 => post(WM_MOUSEWHEEL, 120 << 16, LPARAM(0)),
-        5 => post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0)),
-        6 => with_session(controller, |s| {
+        3 => post(WM_MOUSEWHEEL, 120 << 16, LPARAM(0)),
+        4 => post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0)),
+        6 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
+        7 => with_session(controller, |s| {
             s.select_arrow_group_tool(ToolKind::Trace);
         }),
         _ => {}
@@ -636,7 +645,10 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             });
         }
         Step::CaptureSmart(n) => {
-            let name = ["", "", "hint", "picked", "grown", "", "trace", "traced", ""][n as usize];
+            let names = [
+                "", "", "hover", "outer", "", "picked", "cut", "trace", "traced", "",
+            ];
+            let name = names[n as usize];
             set_scene(&if name.is_empty() {
                 String::new()
             } else {

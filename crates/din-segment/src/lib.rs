@@ -16,7 +16,7 @@ pub use edges::trace;
 pub use matte::Cutout;
 pub use outline::Pt;
 pub use selector::Selector;
-pub use view::{Bounds, View};
+pub use view::{Bounds, Region, View};
 
 #[cfg(test)]
 mod tests;

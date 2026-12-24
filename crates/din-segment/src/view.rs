@@ -1,11 +1,14 @@
 //! 待分析的画面与基本几何。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// 待分析的一块 BGRA 画面，不看 Alpha。
 #[derive(Clone, Copy)]
 pub struct View<'a> {
     pub(crate) bgra: &'a [u8],
     pub(crate) width: usize,
     pub(crate) height: usize,
+    stop: Option<&'a AtomicBool>,
 }
 
 impl<'a> View<'a> {
@@ -17,7 +20,18 @@ impl<'a> View<'a> {
                 bgra,
                 width,
                 height,
+                stop: None,
             })
+    }
+
+    /// 中途可以叫停：`stop` 变成真以后尽快返回，结果作废。鼠标已经移走时用。
+    pub fn stoppable(mut self, stop: &'a AtomicBool) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.stop.is_some_and(|s| s.load(Ordering::Relaxed))
     }
 }
 
@@ -28,6 +42,20 @@ pub struct Bounds {
     pub y0: usize,
     pub x1: usize,
     pub y1: usize,
+}
+
+/// 与点选处颜色连成一片的像素，不含里面的字和图标。点在同一片上，结果都一样。
+pub struct Region {
+    pub(crate) bounds: Bounds,
+    pub(crate) inside: Vec<bool>,
+}
+
+impl Region {
+    pub fn contains(&self, x: usize, y: usize) -> bool {
+        let b = self.bounds;
+        let hit = x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1;
+        hit && self.inside[(y - b.y0) * (b.x1 - b.x0) + x - b.x0]
+    }
 }
 
 /// 三个颜色通道；平滑过的画面放大了 4 倍。

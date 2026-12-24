@@ -87,7 +87,7 @@ pub fn compute_shortcut_guide_layout(
             ),
         ),
         ("Tab", tab_desc),
-        ("Q", tr!("智能选区，点选物体", "Click to select an object")),
+        ("Q", tr!("去掉物体周围的背景", "Remove the background")),
         (", / .", tr!("查看截图历史记录", "View screenshot history")),
         (
             "R / Shift+R",

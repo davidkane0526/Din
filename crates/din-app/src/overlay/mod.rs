@@ -151,7 +151,7 @@ impl SharedState {
 }
 
 impl SharedState {
-    /// 智能选区有新的计算时放到后台，结果经 `WM_SMART_READY` 回传。
+    /// 看画面找物体、去背景、描边有新的计算时放到后台，结果经 `WM_SMART_READY` 回传。
     fn run_smart_job(&mut self) {
         let (Some(job), Some(&hwnd)) = (self.session.take_smart_job(), self.windows.first()) else {
             return;
@@ -174,7 +174,7 @@ impl SharedState {
         });
     }
 
-    /// 智能选区算完了：合入选区，直拷模式下直接完成。
+    /// 算完了：合入结果，直拷模式下直接完成。
     fn on_smart_ready(&mut self) {
         // 连着点两下会有两个结果，先后不一定，过时的由会话丢弃。
         let results = self
@@ -190,6 +190,8 @@ impl SharedState {
                 self.schedule_qr_scan();
             }
         }
+        // 接着算下一件：鼠标已经到了别处，或者还要找外面几层。
+        self.run_smart_job();
         self.invalidate_all();
     }
 
@@ -401,6 +403,8 @@ impl ActiveOverlay {
             }
             shared.borrow_mut().windows.push(hwnd);
         }
+        // 不等鼠标动，先看看光标下有没有物体。
+        shared.borrow_mut().run_smart_job();
 
         // 立即把已渲染好的首帧画上屏。WM_PAINT 要等本函数返回、消息循环空闲后才会派发，
         // 若留到那时，下面抢前台和挂载材质浮窗（建窗口、建合成层）的耗时都会算进首帧。
