@@ -24,8 +24,10 @@ fn writer_process() {
     let Some(path) = std::env::var_os(CHILD_PATH).map(PathBuf::from) else {
         return;
     };
-    for n in 0.. {
+    let mut n = 0;
+    loop {
         config(n).save_to(&path).unwrap();
+        n += 1;
     }
 }
 

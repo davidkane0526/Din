@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use din_core::{CapturedFrame, PhysicalPoint};
+use din_core::{insert_by_key, CapturedFrame, PhysicalPoint};
 
 use crate::config::AppConfig;
 use crate::safe_file::write_atomic;
@@ -147,17 +147,17 @@ impl HistoryStore {
             };
             // 写到一半的图片打不开，不放进列表。
             if let Some((width, height)) = png_size(&path) {
-                self.entries.push(HistoryEntry {
+                let entry = HistoryEntry {
                     id,
                     timestamp: id / 1000,
                     width,
                     height,
                     kind: "截图".into(),
                     path,
-                });
+                };
+                insert_by_key(&mut self.entries, entry, |e| std::cmp::Reverse(e.id));
             }
         }
-        self.entries.sort_by_key(|e| std::cmp::Reverse(e.id));
         self.entries.len() > known
     }
 

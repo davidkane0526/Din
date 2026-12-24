@@ -9,14 +9,13 @@ use crate::safe_file::{with_suffix, write_atomic};
 /// 写在文件最后一行，读到它就说明内容完整。
 pub const END_MARK: &str = "# 配置结束\n";
 /// 加入结束标记之前的版本，最后一行都是这一项。
-const OLD_LAST_KEY: &str = "\nanno_text_group_watermark = ";
+const OLD_LAST_KEY: &str = "anno_text_group_watermark = ";
 
 /// 内容是否完整。被截断、清空或变成全零的文件都没有结尾。
 fn is_complete(text: &str) -> bool {
-    text.contains(END_MARK)
-        || text
-            .split_once(OLD_LAST_KEY)
-            .is_some_and(|(_, rest)| rest.contains('\n'))
+    // 最后一行没有换行，说明没写完，不算数。
+    text.split_inclusive('\n')
+        .any(|l| l == END_MARK || (l.starts_with(OLD_LAST_KEY) && l.ends_with('\n')))
 }
 
 fn key_line(text: &str) -> Option<&str> {
