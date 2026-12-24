@@ -9,8 +9,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  # main / release/** 与发版 Tag 不取消以保障发版门禁；dev 与 PR 连续推送时立即取消过期运行
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.ref, 'refs/tags/v') }}
+  # 只有 PR 连续推送时取消过期运行；main 发正式版、dev 发测试版，都不能中途打断
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -76,14 +76,28 @@ jobs:
           $tag = ""
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $tag = $env:GITHUB_REF_NAME
-          } elseif ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF -eq "refs/heads/main") {
+          } elseif ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF -in "refs/heads/main", "refs/heads/dev") {
+            # main 只发正式版（X.Y.Z），dev 只发测试版（X.Y.Z-beta.N）。
+            $onMain = $env:GITHUB_REF -eq "refs/heads/main"
             $m = Select-String -LiteralPath Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
             if ($m) {
               $candidate = "v" + $m.Matches[0].Groups[1].Value
+              $isStable = $candidate -match '^v\d+\.\d+\.\d+$'
+              $isBeta = $candidate -match '^v\d+\.\d+\.\d+-beta\.\d+$'
+              if (-not $isStable -and -not $isBeta) {
+                Write-Error "版本号 $candidate 应写成 X.Y.Z 或 X.Y.Z-beta.N"
+                exit 1
+              }
+              if ($onMain -and $isBeta) {
+                Write-Error "main 只发布正式版，请先去掉 $candidate 的 -beta 后缀"
+                exit 1
+              }
               $exists = git ls-remote --tags origin "refs/tags/$candidate"
-              if ([string]::IsNullOrWhiteSpace($exists)) {
+              if (-not $onMain -and -not $isBeta) {
+                Write-Host "dev 上是正式版本号 $candidate，不发测试版。"
+              } elseif ([string]::IsNullOrWhiteSpace($exists)) {
                 $tag = $candidate
-                Write-Host "main 上的版本 $candidate 还没有发布，本次运行将自动发版。" -ForegroundColor Cyan
+                Write-Host "版本 $candidate 还没有发布，本次运行将自动发版。" -ForegroundColor Cyan
               } else {
                 Write-Host "版本 $candidate 已有 Tag，跳过自动发版。"
               }
@@ -175,7 +189,9 @@ jobs:
           $notesPath = "dist/RELEASE_NOTES.md"
           if (Test-Path "CHANGELOG.md") {
             $lines = Get-Content -LiteralPath "CHANGELOG.md" -Encoding utf8
-            $escaped = [regex]::Escape($tag)
+            # 测试版没有自己的条目，用「未发布」里累积的内容。
+            $section = if ($tag -match '-beta\.') { "未发布" } else { $tag }
+            $escaped = [regex]::Escape($section)
             $start = -1
             $end = $lines.Count
             for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -192,6 +208,9 @@ jobs:
               ($lines[$start..($end - 1)] -join "`n").Trim() | Set-Content -LiteralPath $notesPath -Encoding utf8
             }
           }
+          if (-not (Test-Path $notesPath)) {
+            "Din $tag" | Set-Content -LiteralPath $notesPath -Encoding utf8
+          }
 
       - name: Publish GitHub Release
         if: env.RELEASE_TAG != ''
@@ -200,6 +219,9 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
+          # 测试版标成 Pre-release：稳定版通道查的 releases/latest 不会返回它。
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
+          make_latest: ${{ !contains(env.RELEASE_TAG, '-') }}
           body_path: dist/RELEASE_NOTES.md
           generate_release_notes: true
           files: |

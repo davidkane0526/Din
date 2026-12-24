@@ -244,6 +244,16 @@ cargo build --release
    git push origin dev
    ```
 
+### 测试版发布（`dev`）
+
+应用的「设置 → 关于 → 更新通道」可选稳定版或测试版。测试版直接从 `dev` 发布，不经过 `release/*` 和 `main`：
+
+1. 把根 `Cargo.toml` 的版本号改成下一个正式版加 `-beta.N`（如 `0.7.0-beta.1`，同一版本再发时递增 `N`），运行 `cargo update -w --offline` 同步 `Cargo.lock`。`README.md` 和 `installer/din.iss` 保持正式版版本号。
+2. 改动写在 `CHANGELOG.md` 顶部的 `## [未发布]` 下，它会作为测试版的更新说明；发正式版时改成 `## [vX.Y.Z]`。
+3. 提交 `chore(release): 发布 Din v0.7.0-beta.1` 并推送 `dev`。CI 通过后自动打标签，发布为 GitHub Pre-release。
+
+只有选了测试版通道的用户会收到测试版；正式版发布后，他们也会自动收到。`main` 上的版本号不能带 `-beta` 后缀，否则 CI 失败。
+
 ---
 
 再次感谢你为 Din 做出的每一次反馈、建议与代码提交！
