@@ -41,6 +41,7 @@ pub fn kind_label(kind: &str) -> &str {
         "复制" => tr!("复制", "Copy"),
         "保存" => tr!("保存", "Save"),
         "贴图" => tr!("贴图", "Pin"),
+        "截图" => tr!("截图", "Capture"),
         other => other,
     }
 }

@@ -278,3 +278,23 @@ fn legacy_material_config_copies_light_set_to_dark() {
     assert_eq!(split.material_set(true).kind, "aero");
     assert_eq!(split.material_set(false).kind, "mica");
 }
+
+#[test]
+fn exported_config_leaves_out_the_api_key_unless_asked() {
+    let current = AppConfig {
+        ai_ocr_api_key: "sk-secret".into(),
+        ai_ocr_endpoint: "https://api.example.com/v1".into(),
+        file_prefix: "Mine".into(),
+        ..Default::default()
+    };
+    let shared = current.export_toml(false);
+    assert!(!shared.contains("sk-secret"));
+    assert!(shared.contains("api.example.com"));
+    assert!(current.export_toml(true).contains("sk-secret"));
+
+    // 导入自己默认导出的文件，本机的 Key 还在。
+    assert_eq!(current.import_toml(&shared), current);
+    // 别人的配置指向另一个服务时，不能带着自己的 Key 过去。
+    let other = shared.replace("api.example.com", "api.other.test");
+    assert_eq!(current.import_toml(&other).ai_ocr_api_key, "");
+}

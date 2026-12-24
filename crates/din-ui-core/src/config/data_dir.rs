@@ -2,6 +2,7 @@
 
 use super::AppConfig;
 use crate::host::host;
+use crate::safe_file::with_suffix;
 use din_core::{tr, trf};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -100,6 +101,10 @@ pub fn migrate_data_dir_files(old_dir: &Path, new_dir: &Path) -> std::io::Result
     }
 
     let _ = fs::remove_file(&old_cfg);
+    // 备份里也有 AI Key，不能留在旧目录。
+    for suffix in [".bak", ".bad", ".tmp"] {
+        let _ = fs::remove_file(with_suffix(&old_cfg, suffix));
+    }
     let _ = fs::remove_file(&old_log);
     let _ = fs::remove_dir(old_dir);
 

@@ -255,8 +255,12 @@ pub unsafe fn on_left_down(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 Some((ControlId::ExportConfig, _)) => {
                     st.ui.open_dropdown = None;
                     modal_action = Some(ModalDialogAction::ExportConfig {
-                        toml: st.ui.config.to_toml_string(),
+                        toml: st.ui.config.export_toml(st.ui.export_api_key),
                     });
+                }
+                Some((ControlId::CheckExportApiKey, _)) => {
+                    st.ui.open_dropdown = None;
+                    st.ui.export_api_key = !st.ui.export_api_key;
                 }
                 Some((ControlId::ImportConfig, _)) => {
                     st.ui.open_dropdown = None;

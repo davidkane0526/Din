@@ -15,7 +15,7 @@ pub fn render_config_migration_tab(
     let s = ctx.scale();
     ctx.draw_section_title(cy, tr!("备份", "Backup"));
     cy += (48.0 * s).round() as i32;
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 2;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 3;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -33,6 +33,19 @@ pub fn render_config_migration_tab(
         ButtonVariant::Primary,
         false,
         ControlId::ExportConfig,
+        true,
+    );
+    ry += pt.row_h;
+
+    ctx.checkbox_row(
+        ry,
+        tr!("导出时包含 AI Key", "Include the AI key when exporting"),
+        Some(tr!(
+            "Key 会以明文写进文件，不要分享给别人",
+            "The key is saved as plain text. Don't share the file."
+        )),
+        view.export_api_key,
+        ControlId::CheckExportApiKey,
         true,
     );
     ry += pt.row_h;

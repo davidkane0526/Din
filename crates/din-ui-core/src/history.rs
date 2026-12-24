@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use din_core::{CapturedFrame, PhysicalPoint};
 
 use crate::config::AppConfig;
+use crate::safe_file::write_atomic;
 
 /// 单条截图历史记录元数据。
 #[derive(Debug, Clone)]
@@ -17,6 +19,23 @@ pub struct HistoryEntry {
     pub kind: String,
     pub path: PathBuf,
 }
+
+/// 只读首尾就能知道 PNG 的宽高，以及文件有没有写完。
+fn png_size(path: &Path) -> Option<(u32, u32)> {
+    const TAIL: &[u8] = b"IEND\xAE\x42\x60\x82";
+    let mut file = fs::File::open(path).ok()?;
+    let mut head = [0u8; 24];
+    file.read_exact(&mut head).ok()?;
+    let mut tail = [0u8; 8];
+    file.seek(SeekFrom::End(-(TAIL.len() as i64))).ok()?;
+    file.read_exact(&mut tail).ok()?;
+    let side = |at: usize| u32::from_be_bytes(head[at..at + 4].try_into().unwrap());
+    (head.starts_with(b"\x89PNG\r\n\x1a\n") && tail == TAIL).then(|| (side(16), side(20)))
+}
+
+/// 索引的最后一行。没有它说明索引丢了、写坏了，或来自更早的版本，都要核对一遍文件夹；
+/// 更早的版本读到这一行会跳过。
+const INDEX_END: &str = "end";
 
 /// 后台归档和历史窗口各开各的仓库，改索引时必须先拿到它，再读最新内容、改、写回。
 static INDEX: Mutex<()> = Mutex::new(());
@@ -68,9 +87,8 @@ impl HistoryStore {
 
     fn read_index(&mut self) {
         self.entries.clear();
-        let Ok(content) = fs::read_to_string(self.index_path()) else {
-            return;
-        };
+        let content = fs::read_to_string(self.index_path()).unwrap_or_default();
+        let complete = content.lines().any(|line| line == INDEX_END);
         let mut any_remapped = false;
         for line in content.lines() {
             let parts: Vec<&str> = line.split('\t').collect();
@@ -108,13 +126,42 @@ impl HistoryStore {
                 });
             }
         }
-        if any_remapped {
+        // 索引丢了或写坏了，图片还在：从文件夹里找回来。
+        let recovered = !complete && self.recover_from_folder();
+        if any_remapped || recovered {
             self.save_index();
         }
     }
 
+    /// 把文件夹里没登记的截图补进列表，返回是否找到。类型没有记在图片里，统一算“截图”。
+    fn recover_from_folder(&mut self) -> bool {
+        let known = self.entries.len();
+        for file in fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let path = file.path();
+            let name = file.file_name();
+            let id = name
+                .to_str()
+                .and_then(|n| n.strip_prefix("shot_")?.strip_suffix(".png")?.parse().ok());
+            let Some(id) = id.filter(|id| self.entries.iter().all(|e| e.id != *id)) else {
+                continue;
+            };
+            // 写到一半的图片打不开，不放进列表。
+            if let Some((width, height)) = png_size(&path) {
+                self.entries.push(HistoryEntry {
+                    id,
+                    timestamp: id / 1000,
+                    width,
+                    height,
+                    kind: "截图".into(),
+                    path,
+                });
+            }
+        }
+        self.entries.sort_by_key(|e| std::cmp::Reverse(e.id));
+        self.entries.len() > known
+    }
+
     fn save_index(&self) {
-        let _ = fs::create_dir_all(&self.root);
         let mut out = String::new();
         for e in &self.entries {
             out.push_str(&format!(
@@ -127,7 +174,9 @@ impl HistoryStore {
                 e.path.display()
             ));
         }
-        let _ = fs::write(self.index_path(), out);
+        out.push_str(INDEX_END);
+        out.push('\n');
+        let _ = write_atomic(&self.index_path(), out.as_bytes());
     }
 
     /// 归档一条新的截图记录并按 `limit` 裁剪过期记录。
@@ -240,6 +289,51 @@ mod tests {
 
         store.clear();
         assert!(store.entries().is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lost_or_broken_index_is_rebuilt_from_the_images() {
+        let dir = std::env::temp_dir().join(format!("din_hist_rebuild_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut store = HistoryStore::open(dir.clone());
+        let bounds = PhysicalRect::new(0, 0, 8, 6);
+        let frame = CapturedFrame::new(bounds, vec![9; 8 * 6 * 4]).unwrap();
+        for _ in 0..7 {
+            store.record_frame(&frame, "复制", 50).unwrap();
+        }
+        let ids = |s: &HistoryStore| s.entries().iter().map(|e| e.id).collect::<Vec<_>>();
+        let before = ids(&store);
+        // 写到一半的图片和别的文件都不算。
+        let half = fs::read(&store.entries()[0].path).unwrap();
+        fs::write(dir.join("shot_1.png"), &half[..half.len() / 2]).unwrap();
+        fs::write(dir.join("notes.png"), &half).unwrap();
+
+        let index = dir.join("index.tsv");
+        let good = fs::read_to_string(&index).unwrap();
+        fs::remove_file(&index).unwrap();
+        let rebuilt = HistoryStore::open(dir.clone());
+        assert_eq!(ids(&rebuilt), before);
+        let first = &rebuilt.entries()[0];
+        assert_eq!(
+            (first.width, first.height, first.kind.as_str()),
+            (8, 6, "截图")
+        );
+
+        // 清空、截断一半、变成全零。
+        for broken in ["", &good[..good.len() / 2], &"\0".repeat(good.len())] {
+            fs::write(&index, broken).unwrap();
+            assert_eq!(ids(&HistoryStore::open(dir.clone())), before);
+        }
+        // 重建后的索引已经写回，来源还在的记录保持原样。
+        assert!(fs::read_to_string(&index).unwrap().ends_with("end\n"));
+
+        // 正常删除、清空后不会又冒出来。
+        let mut store = HistoryStore::open(dir.clone());
+        store.delete(before[0]);
+        assert_eq!(ids(&HistoryStore::open(dir.clone())), before[1..]);
+        store.clear();
+        assert!(HistoryStore::open(dir.clone()).entries().is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -4,6 +4,7 @@ use super::keys::{
     arrow_style_key, format_hex_rgb, line_style_key, mosaic_effect_key, shape_kind_key,
     step_format_key, stroke_mode_key,
 };
+use super::store::END_MARK;
 use super::AppConfig;
 
 pub fn escape_toml(s: &str) -> String {
@@ -16,6 +17,15 @@ impl AppConfig {
         let mut copy = self.clone();
         copy.ai_ocr_api_key.clear();
         copy.to_toml_string()
+    }
+
+    /// 供用户导出的配置，默认不带 AI Key。
+    pub fn export_toml(&self, with_api_key: bool) -> String {
+        if with_api_key {
+            self.to_toml_string()
+        } else {
+            self.to_toml_string_redacted()
+        }
     }
 
     pub fn to_toml_string(&self) -> String {
@@ -386,6 +396,7 @@ impl AppConfig {
             "anno_text_group_watermark = {}\n",
             a.text_group_watermark
         ));
+        out.push_str(END_MARK);
         out
     }
 }

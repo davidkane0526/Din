@@ -32,6 +32,7 @@ pub mod popover;
 pub mod popup_menu;
 pub mod record;
 pub mod render;
+pub mod safe_file;
 pub mod screen_draw;
 pub mod session;
 pub mod settings;

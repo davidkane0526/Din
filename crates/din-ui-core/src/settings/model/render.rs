@@ -59,6 +59,7 @@ impl SettingsModel {
                     active_hotkeys: &self.active_hotkeys,
                     recording_hotkey: self.recording_hotkey,
                     show_ai_api_key: self.show_ai_api_key,
+                    export_api_key: self.export_api_key,
                     ai_testing: self.ai_testing,
                     ai_test_status: self.ai_test_status.as_ref(),
                     update_checking: self.update_checking,

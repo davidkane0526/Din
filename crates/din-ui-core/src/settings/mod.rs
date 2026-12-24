@@ -219,6 +219,7 @@ pub enum ControlId {
     ResetPalette,
     ResetAnnotationPrefs,
     ExportConfig,
+    CheckExportApiKey,
     ImportConfig,
     ExportLog,
     OpenConfigDir,
