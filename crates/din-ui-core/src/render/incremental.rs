@@ -79,6 +79,8 @@ pub fn render_monitor_incremental_with_external_panels(
         None
     };
 
+    let curr_cut = session.cut_revision();
+
     let mut curr_keys: [LayerKey; LAYER_COUNT] = std::array::from_fn(|_| LayerKey::None);
     let mut curr_rects: [Vec<PhysicalRect>; LAYER_COUNT] = std::array::from_fn(|_| Vec::new());
 
@@ -102,22 +104,24 @@ pub fn render_monitor_incremental_with_external_panels(
     if let Some((rect, with_handles)) = region_target {
         let show_pill = session.size_editor.is_none();
         let badge_highlighted = with_handles && session.hovered_size_badge && show_pill;
-        curr_keys[LAYER_REGION] = LayerKey::Region {
-            rect,
-            with_handles,
-            badge_highlighted,
-            show_pill,
-        };
+        let label = session.region_label(rect);
         collect_region_frame_bounds(
             rect,
             mb,
             scale,
             with_handles,
             show_pill,
-            &session.region_label(rect),
+            &label,
             mon_local,
             &mut curr_rects[LAYER_REGION],
         );
+        curr_keys[LAYER_REGION] = LayerKey::Region {
+            rect,
+            with_handles,
+            badge_highlighted,
+            show_pill,
+            label,
+        };
     }
 
     // 2: 活动图形缩放与圆角控点层 / 折线顶点控点层
@@ -439,6 +443,7 @@ pub fn render_monitor_incremental_with_external_panels(
         let texts = render_monitor_inner(session, monitor, cache, dst_bgra, external_dkm_panels);
         state.initialized = true;
         state.prev_highlight = curr_highlight;
+        state.prev_cut = curr_cut;
         state.prev_keys = curr_keys;
         state.prev_rects = curr_rects;
         return RenderOutput {
@@ -455,8 +460,17 @@ pub fn render_monitor_incremental_with_external_panels(
     let mut to_raw = [PhysicalRect::default(); 4];
     let mut to_raw_len = 0usize;
 
-    if state.prev_highlight != curr_highlight {
+    let cut_changed = state.prev_cut != curr_cut;
+    if state.prev_highlight != curr_highlight || cut_changed {
         match (state.prev_highlight, curr_highlight) {
+            // 抠图换了，选区里每个像素是亮是暗都可能不同，整块重来。
+            (prev, Some(curr)) if cut_changed => {
+                if let Some(prev) = prev {
+                    to_veil_len = rect_subtract_stack(prev, curr, &mut to_veil);
+                }
+                to_raw[0] = curr;
+                to_raw_len = 1;
+            }
             (Some(prev), Some(curr)) => {
                 to_veil_len = rect_subtract_stack(prev, curr, &mut to_veil);
                 to_raw_len = rect_subtract_stack(curr, prev, &mut to_raw);
@@ -520,12 +534,12 @@ pub fn render_monitor_incremental_with_external_panels(
         copy_rect_from_slice(dst_bgra, &cache.veiled_bgra, w, r);
     }
     for &r in &to_raw[..to_raw_len] {
-        copy_rect_from_snapshot(dst_bgra, &session.snapshot, cache, w, r);
+        copy_rect_from_snapshot(dst_bgra, session, cache, w, r);
     }
     for i in 0..LAYER_COUNT {
         if redraw[i] {
             for &r in &state.prev_rects[i] {
-                restore_base_rect(dst_bgra, &session.snapshot, cache, w, curr_highlight, r);
+                restore_base_rect(dst_bgra, session, cache, w, curr_highlight, r);
             }
         }
     }
@@ -618,6 +632,7 @@ pub fn render_monitor_incremental_with_external_panels(
     }
 
     state.prev_highlight = curr_highlight;
+    state.prev_cut = curr_cut;
     state.prev_keys = curr_keys;
     state.prev_rects = curr_rects;
 

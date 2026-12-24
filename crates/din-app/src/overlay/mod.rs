@@ -9,7 +9,7 @@ use crate::overlay_panels::OverlayPanels;
 use crate::render::{
     render_monitor_incremental_with_external_panels, MonitorCache, MonitorRenderState,
 };
-use crate::session::{CaptureOutcome, CaptureSession};
+use crate::session::{CaptureOutcome, CaptureSession, SmartResult};
 use crate::text::FontSet;
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect};
 use din_platform::SnapTracker;
@@ -35,11 +35,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub const WM_CAPTURE_DONE: u32 = WM_USER + 201;
 const WM_SNAP_READY: u32 = WM_USER + 202;
 const WM_QR_READY: u32 = WM_USER + 207;
+const WM_SMART_READY: u32 = WM_USER + 208;
 const HOTKEY_ESC_OVERLAY: i32 = 0x5100;
 const OVERLAY_CLASS: PCWSTR = w!("Din.OverlayWindow");
 static REGISTER_CLASS: Once = Once::new();
 
 type PendingQrResult = Arc<Mutex<Option<(u64, Vec<din_core::QrDetection>)>>>;
+type PendingSmartResult = Arc<Mutex<Vec<SmartResult>>>;
 
 struct SharedState {
     controller: HWND,
@@ -57,6 +59,7 @@ struct SharedState {
     snap_tracker: SnapTracker,
     qr_epoch: u64,
     pending_qr: PendingQrResult,
+    pending_smart: PendingSmartResult,
 }
 
 impl SharedState {
@@ -148,6 +151,48 @@ impl SharedState {
 }
 
 impl SharedState {
+    /// 智能选区有新的计算时放到后台，结果经 `WM_SMART_READY` 回传。
+    fn run_smart_job(&mut self) {
+        let (Some(job), Some(&hwnd)) = (self.session.take_smart_job(), self.windows.first()) else {
+            return;
+        };
+        let pending = Arc::clone(&self.pending_smart);
+        let notify_raw = hwnd.0 as isize;
+        din_core::background(move || {
+            let result = job.run();
+            if let Ok(mut guard) = pending.lock() {
+                guard.push(result);
+            }
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(notify_raw as *mut _),
+                    WM_SMART_READY,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        });
+    }
+
+    /// 智能选区算完了：合入选区，直拷模式下直接完成。
+    fn on_smart_ready(&mut self) {
+        // 连着点两下会有两个结果，先后不一定，过时的由会话丢弃。
+        let results = self
+            .pending_smart
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g));
+        for result in results.unwrap_or_default() {
+            if self.session.finish_smart_job(result) {
+                if let Some(outcome) = self.session.finish_quick_copy_if_ready() {
+                    self.finish(outcome);
+                    return;
+                }
+                self.schedule_qr_scan();
+            }
+        }
+        self.invalidate_all();
+    }
+
     /// 请求后台查询光标下的元素，结果经 `WM_SNAP_READY` 回传。
     fn query_snap(&self) {
         if let Some((hwnd, bounds)) = self.session.snap_query_target() {
@@ -203,6 +248,8 @@ pub struct OverlayOptions {
     pub quick_copy_mode: bool,
     pub last_selection: Option<PhysicalRect>,
     pub initial_selection: Option<PhysicalRect>,
+    /// 给抠出来的贴图补标注时，把它的透明形状带进来。
+    pub initial_cut: Option<CapturedFrame>,
     pub annotation_prefs: AnnotationPrefs,
     pub pin_viewport: Option<PinViewport>,
 }
@@ -261,6 +308,9 @@ impl ActiveOverlay {
             session.selection = Some(sel);
             session.hovered_snap = None;
         }
+        if let Some(cut) = options.initial_cut {
+            session.set_cut(cut);
+        }
         if let Some(viewport) = &options.pin_viewport {
             session.pin_image_bounds = Some(viewport.frame.bounds);
             session.selection = Some(viewport.screen_rect);
@@ -282,6 +332,7 @@ impl ActiveOverlay {
             snap_tracker,
             qr_epoch: 0,
             pending_qr: Arc::new(Mutex::new(None)),
+            pending_smart: Arc::default(),
         }));
 
         let mut ctx_vec = Vec::with_capacity(monitors.len());
@@ -443,9 +494,12 @@ impl ActiveOverlay {
             .unwrap_or_else(|_| unreachable!("all overlay windows are destroyed"))
             .into_inner();
         let prefs = state.session.export_annotation_prefs();
-        let mut snapshot = state
-            .pin_viewport
-            .map_or(state.session.snapshot, |view| view.frame);
+        let cut = (state.outcome.as_ref()).and_then(|o| state.session.take_cut_for(o));
+        let mut snapshot = match (cut, state.pin_viewport) {
+            (Some(cut), _) => cut,
+            (None, Some(view)) => view.frame,
+            (None, None) => state.session.snapshot,
+        };
         if !matches!(state.outcome, None | Some(CaptureOutcome::Cancelled)) {
             state.session.canvas.composite_onto_frame(&mut snapshot);
         }

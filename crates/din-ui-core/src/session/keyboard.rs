@@ -27,9 +27,11 @@ const PERIOD: u16 = 0xBE;
 const A: u16 = b'A' as u16;
 const C: u16 = b'C' as u16;
 const D: u16 = b'D' as u16;
+const E: u16 = b'E' as u16;
 const G: u16 = b'G' as u16;
 const L: u16 = b'L' as u16;
 const M: u16 = b'M' as u16;
+const Q: u16 = b'Q' as u16;
 const R: u16 = b'R' as u16;
 const S: u16 = b'S' as u16;
 const T: u16 = b'T' as u16;
@@ -261,6 +263,8 @@ impl CaptureSession {
                     KeyAction::None
                 }
             }
+            Q if !ctrl && self.toggle_smart() => KeyAction::QuerySnap,
+            E if !ctrl && self.outline_cut() => KeyAction::SelectionChanged,
             Z if ctrl => redraw_if(self.canvas.undo()),
             Y if ctrl => redraw_if(self.canvas.redo()),
             SHIFT => {

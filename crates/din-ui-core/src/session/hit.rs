@@ -11,7 +11,7 @@ impl CaptureSession {
             return HitTarget::Outside;
         };
 
-        if self.pin_image_bounds.is_none() {
+        if self.pin_image_bounds.is_none() && self.cut().is_none() {
             for handle in ResizeHandle::ALL {
                 let hp = handle.position_on(sel);
                 if (pt.x - hp.x).abs() <= HANDLE_HIT_RADIUS
@@ -126,9 +126,10 @@ impl CaptureSession {
                 return Some(PolylineHit::Vertex(i));
             }
         }
-        for (seg_idx, w) in pts.windows(2).enumerate() {
-            let ctrl = controls.get(seg_idx).copied().flatten();
-            let mid = crate::canvas::quad_bezier_midpoint(w[0], ctrl, w[1]);
+        for seg_idx in 0..pts.len() - 1 {
+            let Some(mid) = crate::canvas::bend_handle(pts, controls, seg_idx) else {
+                continue;
+            };
             let dx = pt.x - mid.x;
             let dy = pt.y - mid.y;
             if dx * dx + dy * dy <= 10 * 10 {

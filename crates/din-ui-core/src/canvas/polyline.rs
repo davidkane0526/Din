@@ -1,9 +1,32 @@
 //! 折线的绘制与编辑。
 
-use super::draw::{dist_to_quad_bezier, snap_45_degrees};
+use super::draw::{dist_to_quad_bezier, quad_bezier_midpoint, snap_45_degrees};
 use super::types::{Annotation, PolylineDraft, ToolKind};
 use super::AnnotationCanvas;
 use din_core::{PhysicalPoint, PhysicalRect};
+
+/// 一圈首尾相接的顶点，和每段的弯曲控制点。
+pub type Ring = (Vec<PhysicalPoint>, Vec<Option<PhysicalPoint>>);
+
+/// 首尾是同一点，是一圈闭合的轮廓。
+pub fn is_ring(points: &[PhysicalPoint]) -> bool {
+    points.len() > 2 && points.first() == points.last()
+}
+
+/// 第 `seg` 段中点的拉弯控点。轮廓的拐角处有很多短段，那里不放控点，免得叠成一团。
+pub fn bend_handle(
+    points: &[PhysicalPoint],
+    controls: &[Option<PhysicalPoint>],
+    seg: usize,
+) -> Option<PhysicalPoint> {
+    let (a, b) = (points[seg], points[seg + 1]);
+    let ctrl = controls.get(seg).copied().flatten();
+    let short = (a.x - b.x).abs().max((a.y - b.y).abs()) < 32;
+    if short && is_ring(points) {
+        return None;
+    }
+    Some(quad_bezier_midpoint(a, ctrl, b))
+}
 
 impl AnnotationCanvas {
     pub fn is_drawing_polyline(&self) -> bool {
@@ -64,7 +87,16 @@ impl AnnotationCanvas {
         true
     }
 
-    pub fn update_active_polyline_vertex(&mut self, index: usize, pt: PhysicalPoint) {
+    /// 移动一个顶点。`closed` 表示首尾本来就是同一点，要一起动。
+    pub fn move_active_polyline_vertex(&mut self, index: usize, pt: PhysicalPoint, closed: bool) {
+        self.update_active_polyline_vertex(index, pt);
+        let last = self.active_polyline().map_or(0, |p| p.len() - 1);
+        if closed && (index == 0 || index == last) {
+            self.update_active_polyline_vertex(last - index, pt);
+        }
+    }
+
+    fn update_active_polyline_vertex(&mut self, index: usize, pt: PhysicalPoint) {
         if let Some(Annotation::Polyline {
             points, controls, ..
         }) = self.last_drawn_index.and_then(|i| self.items.get_mut(i))
@@ -247,6 +279,25 @@ impl AnnotationCanvas {
             true
         } else {
             false
+        }
+    }
+
+    /// 加入几圈首尾相接的轮廓，选中其中最大的一圈供继续编辑。
+    pub fn push_rings(&mut self, rings: Vec<Ring>) {
+        self.redo_stack.clear();
+        let mut most = 0;
+        for (points, controls) in rings {
+            if points.len() > most {
+                most = points.len();
+                self.last_drawn_index = Some(self.items.len());
+            }
+            self.items.push(Annotation::Polyline {
+                points,
+                controls,
+                color: self.color,
+                thickness: self.thickness,
+                line_style: self.line_style,
+            });
         }
     }
 

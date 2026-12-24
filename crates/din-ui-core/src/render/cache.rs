@@ -105,6 +105,7 @@ pub enum LayerKey {
         with_handles: bool,
         badge_highlighted: bool,
         show_pill: bool,
+        label: String,
     },
     ShapeHandles {
         kind: ShapeKind,
@@ -224,6 +225,8 @@ pub enum LayerKey {
 pub struct MonitorRenderState {
     pub initialized: bool,
     pub prev_highlight: Option<PhysicalRect>,
+    /// 上一帧抠图的版本，见 [`crate::session::CaptureSession::cut_revision`]。
+    pub prev_cut: u32,
     pub prev_keys: [LayerKey; LAYER_COUNT],
     pub prev_rects: [Vec<PhysicalRect>; LAYER_COUNT],
 }
@@ -233,6 +236,7 @@ impl Default for MonitorRenderState {
         Self {
             initialized: false,
             prev_highlight: None,
+            prev_cut: 0,
             prev_keys: std::array::from_fn(|_| LayerKey::None),
             prev_rects: std::array::from_fn(|_| Vec::new()),
         }

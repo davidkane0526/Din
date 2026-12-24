@@ -150,6 +150,7 @@ pub unsafe fn on_left_down(ctx: &WindowCtx, hwnd: HWND, lparam: LPARAM) -> LRESU
     SetCapture(hwnd);
     let _ = SetFocus(hwnd);
     shared.session.on_left_down(pt);
+    shared.run_smart_job();
     shared.invalidate_all();
     LRESULT(0)
 }
@@ -227,6 +228,7 @@ pub unsafe fn on_wheel(ctx: &WindowCtx, msg: u32, wparam: WPARAM) -> LRESULT {
             shared.scroll_pin_view(0, -pixels);
         }
     } else if msg == WM_MOUSEWHEEL && shared.session.handle_wheel(step) {
+        shared.run_smart_job();
         shared.invalidate_all();
     }
     LRESULT(0)

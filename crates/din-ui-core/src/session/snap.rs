@@ -99,8 +99,8 @@ impl CaptureSession {
 
     /// 需要后台点查询的窗口；已有选区、正在拖拽或仅检测窗口时无需查询。
     pub fn snap_query_target(&self) -> Option<(isize, PhysicalRect)> {
-        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || self.snap_window_only
-        {
+        let off = self.snap_window_only || self.smart_on();
+        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || off {
             return None;
         }
         self.snap_window_at(self.cursor).map(|w| (w.hwnd, w.bounds))
@@ -140,6 +140,10 @@ impl CaptureSession {
     }
 
     pub(super) fn find_snap_rect(&self, pt: PhysicalPoint) -> Option<PhysicalRect> {
+        // 智能选区不认窗口和元素，整块屏幕亮着等人点。
+        if self.smart_on() {
+            return self.monitor_for(pt).map(|m| m.bounds);
+        }
         if let Some(pick) = self.snap_pick {
             return Some(pick.rect);
         }
@@ -180,8 +184,8 @@ impl CaptureSession {
 
     /// 滚轮切换当前光标下的上层（更大）或下层（更小）UI 元素吸附区域。
     pub fn cycle_snap_level(&mut self, delta: i32) -> bool {
-        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || self.snap_window_only
-        {
+        let off = self.snap_window_only || self.smart_on();
+        if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || off {
             return false;
         }
         let candidates = self.snap_candidates(self.cursor);

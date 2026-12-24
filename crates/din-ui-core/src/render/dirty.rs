@@ -2,6 +2,7 @@
 
 use super::cache::MonitorCache;
 use crate::session::CaptureSession;
+use crate::theme::ACCENT;
 use din_core::{CapturedFrame, PhysicalRect};
 
 #[inline]
@@ -67,9 +68,10 @@ pub fn rect_subtract_stack(a: PhysicalRect, b: PhysicalRect, out: &mut [Physical
 }
 
 #[inline]
+/// 把选区里的原图拷上来；选中物体时，物体以外仍是压暗的，边上描一圈细线。
 pub fn copy_rect_from_snapshot(
     dst: &mut [u8],
-    snapshot: &CapturedFrame,
+    session: &CaptureSession,
     cache: &MonitorCache,
     dst_width_px: usize,
     r: PhysicalRect,
@@ -77,6 +79,7 @@ pub fn copy_rect_from_snapshot(
     if r.width == 0 || r.height == 0 {
         return;
     }
+    let snapshot = &session.snapshot;
     let dst_stride = dst_width_px * 4;
     let src_stride = snapshot.width() as usize * 4;
     let dst_x0 = r.x as usize * 4;
@@ -88,11 +91,79 @@ pub fn copy_rect_from_snapshot(
         dst[dst_off..dst_off + row_bytes]
             .copy_from_slice(&snapshot.bgra[src_off..src_off + row_bytes]);
     }
+    if let Some(cut) = session.cut() {
+        let line = if session.scale_for_rect(cut.bounds) < 1.5 {
+            1
+        } else {
+            2
+        };
+        // 画布原点在桌面上的位置。
+        let ox = snapshot.bounds.x + cache.src_x0 as i32;
+        let oy = snapshot.bounds.y + cache.src_y0 as i32;
+        veil_outside_cut(
+            dst,
+            cache,
+            dst_width_px,
+            cut,
+            r.translated(ox, oy),
+            (ox, oy),
+            line,
+        );
+    }
+}
+
+/// `r` 是桌面坐标，`origin` 是画布左上角在桌面上的位置，`line` 是描边宽度。
+fn veil_outside_cut(
+    dst: &mut [u8],
+    cache: &MonitorCache,
+    dst_width_px: usize,
+    cut: &CapturedFrame,
+    r: PhysicalRect,
+    origin: (i32, i32),
+    line: i32,
+) {
+    let Some(r) = r.intersect(&cut.bounds) else {
+        return;
+    };
+    let (w, h) = (cut.width() as i32, cut.height() as i32);
+    let alpha = |x: i32, y: i32| {
+        let inside = x >= 0 && y >= 0 && x < w && y < h;
+        if inside {
+            cut.bgra[(y * w + x) as usize * 4 + 3]
+        } else {
+            0
+        }
+    };
+    for y in r.y..r.bottom() {
+        for x in r.x..r.right() {
+            let (cx, cy) = (x - cut.bounds.x, y - cut.bounds.y);
+            let a = alpha(cx, cy) as u32;
+            if a == 255 {
+                continue;
+            }
+            let i = ((y - origin.1) as usize * dst_width_px + (x - origin.0) as usize) * 4;
+            let edge = a < 128
+                && (1..=line).any(|d| {
+                    alpha(cx - d, cy) >= 128
+                        || alpha(cx + d, cy) >= 128
+                        || alpha(cx, cy - d) >= 128
+                        || alpha(cx, cy + d) >= 128
+                });
+            if edge {
+                dst[i..i + 3].copy_from_slice(&[ACCENT.b, ACCENT.g, ACCENT.r]);
+                continue;
+            }
+            for c in i..i + 3 {
+                let (raw, veil) = (dst[c] as u32, cache.veiled_bgra[c] as u32);
+                dst[c] = ((raw * a + veil * (255 - a)) / 255) as u8;
+            }
+        }
+    }
 }
 
 pub fn restore_base_rect(
     dst: &mut [u8],
-    snapshot: &CapturedFrame,
+    session: &CaptureSession,
     cache: &MonitorCache,
     width_px: usize,
     curr_highlight: Option<PhysicalRect>,
@@ -100,7 +171,7 @@ pub fn restore_base_rect(
 ) {
     if let Some(hl) = curr_highlight {
         if let Some(inter) = r.intersect(&hl) {
-            copy_rect_from_snapshot(dst, snapshot, cache, width_px, inter);
+            copy_rect_from_snapshot(dst, session, cache, width_px, inter);
         }
         let mut strips = [PhysicalRect::default(); 4];
         let n = rect_subtract_stack(r, hl, &mut strips);
@@ -189,5 +260,5 @@ pub fn blit_cached_background(
     };
 
     let local = PhysicalRect::new(sel.x - mb.x, sel.y - mb.y, sel.width, sel.height);
-    copy_rect_from_snapshot(dst_bgra, &session.snapshot, cache, mb.width as usize, local);
+    copy_rect_from_snapshot(dst_bgra, session, cache, mb.width as usize, local);
 }

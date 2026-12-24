@@ -221,7 +221,7 @@ impl CaptureSession {
                     self.canvas.update_active_arrow(start, end, next_ctrl);
                 }
             }
-            DragMode::MovingPolylineVertex { index } => {
+            DragMode::MovingPolylineVertex { index, closed } => {
                 let clamp = self.selection.unwrap_or(bounds);
                 let mut target = PhysicalPoint::new(
                     pt.x.clamp(clamp.x, clamp.right() - 1),
@@ -243,7 +243,8 @@ impl CaptureSession {
                         }
                     }
                 }
-                self.canvas.update_active_polyline_vertex(index, target);
+                self.canvas
+                    .move_active_polyline_vertex(index, target, closed);
             }
             DragMode::BendingPolylineSegment { seg_index } => {
                 if let Some(pts) = self.canvas.active_polyline() {

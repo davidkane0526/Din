@@ -153,7 +153,7 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 - `crates/din-capture`：DXGI / GDI 抓屏与 DWM / UIA 智能吸附。
 - `crates/din-ocr`：多引擎 OCR（本地 MMMojo / Windows 原生 / PP-OCR / AI 三协议）与翻译；Windows 专用部分按平台编译，其他平台可直接使用 AI 与网页翻译。
 - `crates/din-stitch`：双向滚动长截图拼接算法。
-- `crates/din-segment`：图像分割与描边算法（点选 / 框选物体、边缘透明度、矢量轮廓），零依赖，还没接到界面。
+- `crates/din-segment`：图像分割与描边算法（点选 / 框选物体、边缘透明度、矢量轮廓），零依赖。界面目前只用到点选（智能选区）。
 - `crates/din-recorder`：录屏流程、原生 Media Foundation MP4 与零依赖 GIF89a 编码；没有 MP4 编码器的平台自动改录 GIF。
 - `crates/din-app`：主事件循环、各窗口的 Win32 宿主与在线更新。
 - `crates/din-demo`：无窗口的示例宿主，用假桌面在非 Windows 平台走通截图、设置页与录屏，可作为移植参考。

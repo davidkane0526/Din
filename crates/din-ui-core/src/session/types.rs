@@ -139,6 +139,8 @@ pub enum DragMode {
     BendingArrow,
     MovingPolylineVertex {
         index: usize,
+        /// 按下时折线是否首尾相接；相接的话两端一起动。
+        closed: bool,
     },
     BendingPolylineSegment {
         seg_index: usize,

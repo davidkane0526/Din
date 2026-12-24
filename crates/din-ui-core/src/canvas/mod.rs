@@ -28,6 +28,7 @@ use din_core::{PhysicalRect, Rgba};
 pub use draw::{
     dist_to_quad_bezier, quad_bezier_midpoint, quad_control_from_midpoint, snap_45_degrees,
 };
+pub use polyline::{bend_handle, is_ring, Ring};
 pub use prefs::AnnotationPrefs;
 
 const DEFAULT_COLOR: Rgba = Rgba::new(0xD9, 0x4B, 0x38, 0xFF);

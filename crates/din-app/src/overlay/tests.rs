@@ -56,6 +56,7 @@ fn annotates_the_last_pixels_of_a_scrolled_pin_without_cropping() {
         snap_tracker: SnapTracker::start(&[], PhysicalPoint::default()),
         qr_epoch: 0,
         pending_qr: Arc::new(Mutex::new(None)),
+        pending_smart: Default::default(),
         panels: None,
         external_dkm_panels: false,
     };

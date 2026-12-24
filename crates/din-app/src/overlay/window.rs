@@ -3,7 +3,9 @@
 use super::input::{
     handle_key_down, on_char, on_double_click, on_ime_start, on_left_down, on_left_up, on_wheel,
 };
-use super::{SharedState, WindowCtx, HOTKEY_ESC_OVERLAY, WM_QR_READY, WM_SNAP_READY};
+use super::{
+    SharedState, WindowCtx, HOTKEY_ESC_OVERLAY, WM_QR_READY, WM_SMART_READY, WM_SNAP_READY,
+};
 use crate::canvas::ToolKind;
 use crate::color_picker::PickerHit;
 use crate::render::{render_monitor_incremental_with_external_panels, MonitorRenderState};
@@ -72,6 +74,10 @@ pub unsafe extern "system" fn overlay_wnd_proc(
                     state.invalidate_all();
                 }
             }
+            LRESULT(0)
+        }
+        WM_SMART_READY => {
+            ctx.shared.borrow_mut().on_smart_ready();
             LRESULT(0)
         }
         WM_PAINT => on_paint(ctx, hwnd),
@@ -296,6 +302,8 @@ pub unsafe fn on_set_cursor(ctx: &WindowCtx) -> LRESULT {
     } else if shared.session.canvas.active_tool.is_some()
         && shared.session.hit_test(gp) == HitTarget::Inside
     {
+        IDC_CROSS
+    } else if shared.session.smart_on() {
         IDC_CROSS
     } else {
         cursor_for_hit(shared.session.hit_test(gp))
