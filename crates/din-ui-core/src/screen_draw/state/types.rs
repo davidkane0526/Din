@@ -104,6 +104,8 @@ pub enum BoardMode {
 }
 
 impl BoardMode {
+    pub const ALL: [Self; 3] = [Self::Transparent, Self::Whiteboard, Self::Blackboard];
+
     pub const fn cycle(self) -> Self {
         match self {
             Self::Transparent => Self::Whiteboard,

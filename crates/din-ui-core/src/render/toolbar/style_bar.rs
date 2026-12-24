@@ -624,6 +624,23 @@ pub fn draw_style_bar_only(
             StyleWidget::InlineMosaicSlider => {
                 draw_slider_track(surface, local, scale, 4, 48, session.canvas.mosaic_strength);
             }
+            StyleWidget::Keep(keep) => {
+                let active = session.keep() == keep;
+                if active || is_hovered {
+                    let fill = if active { ov().active } else { ov().hover };
+                    surface.fill_rounded_rect(local, 6.0 * scale, fill);
+                }
+                texts.push(TextRun {
+                    x: local.x,
+                    y: local.y,
+                    width: local.width as i32,
+                    height: local.height as i32,
+                    text: keep.label().into(),
+                    style: TextStyle::UiCaption,
+                    align: TextAlign::Center,
+                    color: if active { ACCENT } else { ov().icon },
+                });
+            }
             StyleWidget::ClearAllBtn => {
                 if is_hovered {
                     surface.fill_rounded_rect(local, 6.0 * scale, ov().hover);

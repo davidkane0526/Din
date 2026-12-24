@@ -218,6 +218,7 @@ impl PanelView {
             canvas.mosaic_brush_size,
             canvas.eraser_mode,
             canvas.eraser_size,
+            session.keep(),
         ));
         let scale = session.scale_for_rect(rect);
         Some(Self::new(PanelKind::StyleBar, rect, scale, 10.0, hash))

@@ -77,7 +77,8 @@ impl CaptureSession {
         ) {
             return None;
         }
-        let sel = self.selection?;
+        // 只留物体时选区缩小了，工具栏还在原处，免得按一下就跑开。
+        let sel = self.kept_area().or(self.selection)?;
         let anchor = PhysicalPoint::new(sel.right() - 1, sel.bottom() - 1);
         let monitor = self.monitor_for(anchor)?;
         let mb = monitor.bounds;

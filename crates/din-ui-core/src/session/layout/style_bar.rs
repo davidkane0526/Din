@@ -1,7 +1,7 @@
 //! 样式条的布局与命中。
 
 use super::super::{
-    CaptureSession, PopupLayout, SliderTarget, StyleAction, StyleBarLayout, StyleItem,
+    CaptureSession, Keep, PopupLayout, SliderTarget, StyleAction, StyleBarLayout, StyleItem,
     StylePopover, StyleWidget,
 };
 use crate::canvas::{MosaicEffect, ShapeKind, ToolKind};
@@ -83,6 +83,16 @@ impl CaptureSession {
                 )));
                 specs.push(None);
                 push_colors(&mut specs);
+                if tool == ToolKind::Trace && self.pin_image_bounds.is_none() {
+                    specs.push(None);
+                    for keep in Keep::ALL {
+                        let base = if keep == Keep::All { 40.0 } else { 62.0 };
+                        let base = (base * scale).round() as i32;
+                        let label = [keep.label()];
+                        let width = fit_width(base, &label, TextStyle::UiCaption, 14.0, scale);
+                        specs.push(Some((StyleWidget::Keep(keep), width)));
+                    }
+                }
             }
             ToolKind::Arrow => {
                 specs.push(Some((

@@ -6,6 +6,13 @@ use crate::surface::Surface;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{ToolbarTheme, UiPalette};
 
+/// 滚轮在一组选项里挪一格：往上滚选上一个，往下滚选下一个，到头就停。
+pub fn step_option<T: Copy + PartialEq>(all: &[T], current: T, delta: i32) -> T {
+    let at = all.iter().position(|&v| v == current).unwrap_or(0) as i32;
+    let next = (at - delta.signum()).clamp(0, all.len() as i32 - 1);
+    all[next as usize]
+}
+
 /// 使用 DirectWrite 精确测量白底圆角按键提示气泡的物理像素尺寸。
 pub fn measure_tooltip(label: &str, keys: &[&str], scale: f32) -> (i32, i32, i32, [i32; 3]) {
     let t = ToolbarTheme::for_scale(scale);

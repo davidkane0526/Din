@@ -13,6 +13,7 @@ use std::sync::Arc;
 use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect};
 use din_segment::{objects, Cutout, Object, View};
 
+use super::keep::KeepState;
 use super::snap::{encloses, nearly_same};
 use super::trace::{self, Outline, Trace};
 use super::{CaptureOutcome, CaptureSession, DragMode};
@@ -67,6 +68,7 @@ pub struct SmartState {
     /// 每换一张抠图加一，渲染据此判断要不要重画。
     revision: u32,
     pub(super) trace: Option<Trace>,
+    pub(super) keep: KeepState,
     /// 刚才的地方没有物体可找。
     pub(super) missed: bool,
 }
@@ -148,7 +150,7 @@ impl CaptureSession {
     }
 
     /// 高亮或选中的正好是找到的物体时，给出抠好的图。选区被移动、改大小或重选后自动失效。
-    fn object(&self) -> Option<&CapturedFrame> {
+    pub(super) fn object(&self) -> Option<&CapturedFrame> {
         let object = self.smart.found.get(self.smart.level?)?;
         (self.active_highlight() == Some(object.bounds)).then_some(object)
     }
@@ -171,6 +173,22 @@ impl CaptureSession {
         self.smart.level = Some(0);
         self.smart.given = true;
         self.smart.revision += 1;
+    }
+
+    /// 换上另一组抠图，返回原来的。
+    pub(super) fn put_cut(
+        &mut self,
+        found: Vec<CapturedFrame>,
+        level: Option<usize>,
+        plain: bool,
+    ) -> (Vec<CapturedFrame>, Option<usize>, bool) {
+        let s = &mut self.smart;
+        s.revision += 1;
+        (
+            std::mem::replace(&mut s.found, found),
+            std::mem::replace(&mut s.level, level),
+            std::mem::replace(&mut s.plain, plain),
+        )
     }
 
     /// 物体四周加了边，换成新的图，选区跟着变。
@@ -214,6 +232,7 @@ impl CaptureSession {
         }
         s.plain = false;
         s.missed = false;
+        self.forget_keep();
     }
 
     /// 截出 `area` 的画面，同一块反复用。
@@ -269,6 +288,7 @@ impl CaptureSession {
                 self.smart.missed = hit.is_none() && result.from == self.cursor;
                 // 算的时候鼠标已经离开了，就不再跳过去。
                 if hit.is_some_and(|r| r.contains(self.cursor)) {
+                    self.forget_keep();
                     self.smart.found = found;
                     self.smart.plain = false;
                     self.smart.given = false;

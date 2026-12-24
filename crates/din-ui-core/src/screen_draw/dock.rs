@@ -10,6 +10,7 @@ use super::toolbar::{
 use crate::popup_menu::{PopupEntry, PopupIcon};
 use crate::text::TextRun;
 use crate::theme::UiPalette;
+use crate::widgets::step_option;
 
 /// 工具坞与屏幕边缘的最小间距。
 const EDGE: i32 = 8;
@@ -399,9 +400,27 @@ impl DockModel {
             self.state.adjust_spotlight_radius(if up { 1 } else { -1 });
             false
         } else {
-            self.state.cycle_size();
+            self.state.step_size(up);
             true
         }
+    }
+
+    /// 滚轮停在工具坞的按钮上：图形和画板按钮换选项，粗细按钮换粗细。返回是否有变化。
+    pub fn wheel_button(&mut self, up: bool) -> bool {
+        let delta = if up { 1 } else { -1 };
+        let s = &mut self.state;
+        let before = (s.shape_kind, s.tool, s.board, s.size_idx, s.click_through);
+        match self.hovered {
+            Some(ToolbarBtn::Tool(DrawTool::Shape)) => {
+                s.select_shape_kind(step_option(&DrawShapeKind::ALL, s.shape_kind, delta));
+            }
+            Some(ToolbarBtn::BoardCycle) => {
+                s.set_board(step_option(&BoardMode::ALL, s.board, delta));
+            }
+            Some(ToolbarBtn::Size(_)) => s.step_size(up),
+            _ => return false,
+        }
+        before != (s.shape_kind, s.tool, s.board, s.size_idx, s.click_through)
     }
 
     /// 画布上的按键（Windows 虚拟键码）。返回 `None` 表示不处理。
@@ -580,6 +599,29 @@ mod tests {
             Some(DockCommand::Press(ToolbarBtn::Redo))
         );
         assert_eq!(m.key(0x5A, false, false), None);
+    }
+
+    #[test]
+    fn wheel_over_a_button_steps_its_options() {
+        let mut m = dock(DockOrientation::Vertical);
+        m.expand(rect_at(&m, m.initial_pos()));
+        m.hovered = Some(ToolbarBtn::Tool(DrawTool::Shape));
+        assert!(m.wheel_button(false));
+        assert_eq!(m.state.tool, DrawTool::Shape);
+        assert_eq!(m.state.shape_kind, DrawShapeKind::Arrow);
+        assert!(m.wheel_button(true) && !m.wheel_button(true), "到头就停");
+        m.hovered = Some(ToolbarBtn::BoardCycle);
+        assert!(m.wheel_button(false) && m.wheel_button(false) && !m.wheel_button(false));
+        assert_eq!(m.state.board, BoardMode::Blackboard);
+        // 粗细按方向变，不再两个方向都往上循环。
+        m.hovered = Some(ToolbarBtn::Size(0));
+        m.state.select_size(0);
+        assert!(!m.wheel_button(false) && m.wheel_button(true));
+        assert_eq!(m.state.size_idx, 1);
+        m.wheel(false);
+        assert_eq!(m.state.size_idx, 0);
+        m.hovered = Some(ToolbarBtn::Clear);
+        assert!(!m.wheel_button(true));
     }
 
     #[test]

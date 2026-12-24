@@ -15,7 +15,8 @@ mod watermark;
 
 use self::arrow::draw_arrow;
 pub use self::geometry::{
-    dist_to_quad_bezier, quad_bezier_midpoint, quad_control_from_midpoint, snap_45_degrees,
+    dist_to_quad_bezier, quad_bezier_midpoint, quad_control_from_midpoint, sample_quad_bezier,
+    snap_45_degrees,
 };
 pub(super) use self::geometry::{dist_to_segment, quad_bezier_bounds};
 pub(super) use self::mosaic::draw_mosaic_annotation;

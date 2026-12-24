@@ -1,5 +1,6 @@
 //! 会话里的命中目标、拖动状态与工具栏条目。
 
+use super::Keep;
 use crate::canvas::{ArrowStyle, LineStyle, MosaicEffect, ShapeKind, StepFormat, ToolKind};
 use din_core::{tr, PhysicalPoint, PhysicalRect};
 
@@ -311,6 +312,8 @@ pub enum StyleWidget {
     MosaicEffectPill,
     InlineMosaicSlider,
     ClearAllBtn,
+    /// 描边之后留整张、只留物体还是只留边线。
+    Keep(Keep),
     ActiveSwatch,
     ColorSwatch(usize),
 }

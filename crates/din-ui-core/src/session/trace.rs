@@ -112,6 +112,7 @@ impl CaptureSession {
         if self.smart.missed {
             return;
         }
+        self.restore_area();
         self.pad_cut();
         self.smart.trace = Some(Trace {
             outlines,
@@ -119,6 +120,7 @@ impl CaptureSession {
             first: self.canvas.items.len(),
         });
         self.draw_trace();
+        self.sync_keep();
     }
 
     fn draw_trace(&mut self) {
@@ -164,7 +166,8 @@ impl CaptureSession {
     /// 描边工具点了一下：描出点中的物体；点在刚描好的物体里，就换成外面更大的一层。
     pub(super) fn trace_click(&mut self, pt: PhysicalPoint) {
         let screen = self.monitor_for(pt).map(|m| m.bounds);
-        let (Some(clip), Some(screen)) = (self.selection, screen) else {
+        let clip = self.kept_area().or(self.selection);
+        let (Some(clip), Some(screen)) = (clip, screen) else {
             return;
         };
         if self.trace_untouched() {

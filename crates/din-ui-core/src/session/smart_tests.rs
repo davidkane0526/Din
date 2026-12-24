@@ -1,9 +1,9 @@
-use super::{CaptureOutcome, CaptureSession, SnapWindow};
+use super::{CaptureOutcome, CaptureSession, Keep, SnapWindow};
 use crate::canvas::{is_ring, Annotation, ToolKind};
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, SnapElement};
 
-const CARD: PhysicalRect = PhysicalRect::new(60, 50, 200, 120);
-const DISC: (i32, i32, i32) = (130, 110, 30);
+pub(super) const CARD: PhysicalRect = PhysicalRect::new(60, 50, 200, 120);
+pub(super) const DISC: (i32, i32, i32) = (130, 110, 30);
 
 /// 灰底上一张白卡片，卡片里一个红圆。
 fn session() -> CaptureSession {
@@ -36,14 +36,14 @@ fn key(s: &mut CaptureSession, c: char) {
     s.key_down(c as u16, false, false, false);
 }
 
-fn click(s: &mut CaptureSession, x: i32, y: i32) {
+pub(super) fn click(s: &mut CaptureSession, x: i32, y: i32) {
     let pt = PhysicalPoint::new(x, y);
     s.on_mouse_move(pt);
     s.on_left_down(pt);
     s.on_left_up(pt);
 }
 
-fn finish(s: &mut CaptureSession) {
+pub(super) fn finish(s: &mut CaptureSession) {
     let job = s.take_smart_job().expect("应有后台计算");
     s.finish_smart_job(job.run());
 }
@@ -89,7 +89,7 @@ fn window(hwnd: isize, bounds: PhysicalRect, elements: &[PhysicalRect]) -> SnapW
     }
 }
 
-fn near(a: PhysicalRect, b: PhysicalRect) -> bool {
+pub(super) fn near(a: PhysicalRect, b: PhysicalRect) -> bool {
     let d = [
         a.x - b.x,
         a.y - b.y,
@@ -99,7 +99,7 @@ fn near(a: PhysicalRect, b: PhysicalRect) -> bool {
     d.iter().all(|v| v.abs() <= 1)
 }
 
-const DISC_RECT: PhysicalRect = PhysicalRect::new(100, 80, 61, 61);
+pub(super) const DISC_RECT: PhysicalRect = PhysicalRect::new(100, 80, 61, 61);
 const SCREEN: PhysicalRect = PhysicalRect::new(0, 0, 400, 300);
 
 #[test]
@@ -316,7 +316,7 @@ fn changing_the_selection_falls_back_to_a_rectangle() {
     assert!(s.cut().is_some());
 }
 
-fn rings(s: &CaptureSession) -> Vec<Vec<PhysicalPoint>> {
+pub(super) fn rings(s: &CaptureSession) -> Vec<Vec<PhysicalPoint>> {
     let points = |a: &Annotation| match a {
         Annotation::Polyline { points, .. } => Some(points.clone()),
         _ => None,
@@ -335,7 +335,7 @@ fn around(points: &[PhysicalPoint]) -> PhysicalRect {
 }
 
 /// 先拉一个普通选区，再选描边工具。
-fn tracing(selection: PhysicalRect) -> CaptureSession {
+pub(super) fn tracing(selection: PhysicalRect) -> CaptureSession {
     let mut s = session();
     s.selection = Some(selection);
     s.canvas.select_tool(ToolKind::Trace);
@@ -369,7 +369,7 @@ fn trace_tool_draws_the_edge_of_the_clicked_object() {
 }
 
 #[test]
-fn clicking_the_traced_object_again_moves_outward() {
+pub(super) fn clicking_the_traced_object_again_moves_outward() {
     let mut s = tracing(PhysicalRect::new(20, 20, 350, 250));
     click(&mut s, DISC.0, DISC.1);
     finish(&mut s);
@@ -436,7 +436,7 @@ fn trace_stays_inside_the_selection_and_skips_the_background() {
 }
 
 #[test]
-fn tracing_a_cut_object_leaves_room_for_the_line() {
+pub(super) fn tracing_a_cut_object_leaves_room_for_the_line() {
     let mut s = picked_disc();
     let tight = s.selection.unwrap();
     s.canvas.select_tool(ToolKind::Trace);
@@ -516,6 +516,10 @@ fn incremental_render_matches_full_render() {
     check(&s, "描出边缘");
     click(&mut s, DISC.0, DISC.1);
     check(&s, "换到外层");
-    assert!(s.canvas.undo());
+    for keep in [Keep::Object, Keep::Edge, Keep::All, Keep::Edge] {
+        s.set_keep(keep);
+        check(&s, keep.label());
+    }
+    s.key_down(b'Z' as u16, true, false, false);
     check(&s, "撤销");
 }

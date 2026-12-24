@@ -268,8 +268,15 @@ impl CaptureSession {
                 }
             }
             Q if !ctrl && self.toggle_cut() => KeyAction::SelectionChanged,
-            Z if ctrl => redraw_if(self.canvas.undo()),
-            Y if ctrl => redraw_if(self.canvas.redo()),
+            Z | Y if ctrl => {
+                let changed = if vk == Z {
+                    self.canvas.undo()
+                } else {
+                    self.canvas.redo()
+                };
+                self.sync_keep();
+                redraw_if(changed)
+            }
             SHIFT => {
                 self.toggle_color_format();
                 KeyAction::Redraw

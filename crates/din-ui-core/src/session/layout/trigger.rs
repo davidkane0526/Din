@@ -126,6 +126,7 @@ impl CaptureSession {
                     self.canvas.clear_annotations();
                     self.style_popover = StylePopover::None;
                 }
+                StyleWidget::Keep(keep) => self.set_keep(keep),
                 StyleWidget::ActiveSwatch => {
                     let cur = self.canvas.active_display_color();
                     let matched = self.canvas.palette.iter().position(|&c| c == cur);

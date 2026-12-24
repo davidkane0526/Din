@@ -10,6 +10,7 @@ mod color_picker;
 mod confirm;
 mod drag;
 mod hit;
+mod keep;
 mod keyboard;
 mod layout;
 mod prefs;
@@ -20,6 +21,7 @@ mod smart;
 mod snap;
 mod trace;
 mod types;
+mod wheel;
 
 pub use self::types::{
     ArrowHit, CaptureOutcome, ColorFormat, DragMode, HitTarget, PolylineHit, PopupLayout,
@@ -32,6 +34,7 @@ use crate::color_picker::ColorPickerState;
 use crate::size_editor::SizeEditorState;
 use din_core::SnapWindow;
 use din_core::{trf, CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect};
+pub use keep::Keep;
 pub use keyboard::KeyAction;
 pub use layout::compute_region_pill_local_rect;
 pub use smart::{SmartJob, SmartResult};
@@ -243,6 +246,8 @@ impl CaptureSession {
     }
 }
 
+#[cfg(test)]
+mod keep_tests;
 #[cfg(test)]
 mod smart_tests;
 #[cfg(test)]

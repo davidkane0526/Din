@@ -1,65 +1,14 @@
-//! 按下、双击、右键与滚轮。
+//! 按下、双击与右键。
 
 use super::types::{
-    ArrowHit, CaptureOutcome, DragMode, HitTarget, PolylineHit, ShapeHit, SliderTarget,
-    StyleAction, StylePopover, StyleWidget, ToolbarAction, ToolbarMenu,
+    ArrowHit, CaptureOutcome, DragMode, HitTarget, PolylineHit, ShapeHit, StyleAction,
+    StylePopover, StyleWidget, ToolbarAction, ToolbarMenu,
 };
 use super::CaptureSession;
 use crate::canvas::{is_ring, StrokeMode, ToolKind};
-use crate::size_editor::SizeEditorHit;
 use din_core::PhysicalPoint;
 
 impl CaptureSession {
-    /// 统一处理滚轮交互：未框选时切换吸附层级；悬停圆角滑块时调圆角；其余情况调画笔/边框粗细。
-    pub fn handle_wheel(&mut self, delta: i32) -> bool {
-        if self.color_picker.is_some() {
-            return self.color_picker_wheel(delta);
-        }
-        if let Some(ed) = self.size_editor.as_mut() {
-            let target_field = match ed.hovered {
-                Some(SizeEditorHit::Field(field)) => Some(field),
-                _ => Some(ed.focus),
-            };
-            if let Some(field) = target_field {
-                ed.focus = field;
-                if ed.step_focused(delta) {
-                    self.sync_size_editor_preview();
-                    return true;
-                }
-            }
-            return false;
-        }
-        if self.selection.is_none() {
-            return self.cycle_snap_level(delta);
-        }
-        if self.style_popover == StylePopover::Slider(SliderTarget::CornerRadius)
-            || self.hovered_style == Some(StyleWidget::CornerRadiusBtn)
-        {
-            return self.canvas.adjust_corner_radius(delta);
-        }
-        if self.style_popover == StylePopover::Slider(SliderTarget::WatermarkOpacity)
-            || self.hovered_style == Some(StyleWidget::WatermarkOpacityBtn)
-        {
-            let next = (self.canvas.watermark_opacity as i32 + delta * 5).clamp(5, 100) as u32;
-            let changed = next as u8 != self.canvas.watermark_opacity;
-            if changed {
-                self.canvas.set_watermark_opacity(next);
-            }
-            return changed;
-        }
-        if self.style_popover == StylePopover::Slider(SliderTarget::WatermarkSpacing)
-            || self.hovered_style == Some(StyleWidget::WatermarkSpacingBtn)
-        {
-            let next = (self.canvas.watermark_spacing as i32 + delta * 12).clamp(36, 240) as u32;
-            let changed = next != self.canvas.watermark_spacing;
-            if changed {
-                self.canvas.set_watermark_spacing(next);
-            }
-            return changed;
-        }
-        self.canvas.adjust_thickness(delta)
-    }
-
     pub fn on_left_down(&mut self, pt: PhysicalPoint) {
         self.cursor = pt;
         self.toolbar_menu = ToolbarMenu::None;
@@ -248,6 +197,7 @@ impl CaptureSession {
                 };
                 self.clear_qr();
                 self.stop_smart();
+                self.forget_keep();
                 self.selection = None;
                 self.hovered_snap = snap_candidate;
                 self.drag = DragMode::Creating {

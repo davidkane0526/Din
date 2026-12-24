@@ -1,7 +1,8 @@
 //! 录屏控制条的消息与点击。
 
 use super::popup::{
-    render_active_popup, set_active_popup, toggle_popup, update_active_popup_placement,
+    on_option_wheel, render_active_popup, set_active_popup, toggle_popup,
+    update_active_popup_placement,
 };
 use super::{
     begin_recording_now, close_active_record, record_rect_center, save_record_prefs, ACTIVE_RECORD,
@@ -20,7 +21,7 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, KillTimer, SetTimer, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
 };
 
 pub unsafe extern "system" fn bar_wnd_proc(
@@ -141,6 +142,10 @@ pub unsafe extern "system" fn bar_wnd_proc(
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
+        WM_MOUSEWHEEL => {
+            on_option_wheel(wparam);
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             handle_bar_click(hwnd, mouse_point(lparam));
             LRESULT(0)
@@ -174,10 +179,10 @@ pub fn handle_bar_click(hwnd: HWND, pt: din_core::PhysicalPoint) {
             });
             begin_window_drag(hwnd);
         }
-        Some(Ok(RecordBtn::TimerDelay)) => toggle_popup(RecordPopupKind::Delay, true),
-        Some(Ok(RecordBtn::Format)) => toggle_popup(RecordPopupKind::Format, true),
-        Some(Ok(RecordBtn::Fps)) => toggle_popup(RecordPopupKind::Fps, true),
-        Some(Ok(RecordBtn::Audio)) => toggle_popup(RecordPopupKind::Audio, false),
+        Some(Ok(RecordBtn::TimerDelay)) => toggle_popup(RecordPopupKind::Delay),
+        Some(Ok(RecordBtn::Format)) => toggle_popup(RecordPopupKind::Format),
+        Some(Ok(RecordBtn::Fps)) => toggle_popup(RecordPopupKind::Fps),
+        Some(Ok(RecordBtn::Audio)) => toggle_popup(RecordPopupKind::Audio),
         Some(Ok(RecordBtn::KeyMouseHud)) => {
             ACTIVE_RECORD.with(|slot| {
                 if let Some(state) = slot.borrow_mut().as_mut() {

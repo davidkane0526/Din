@@ -22,7 +22,10 @@ impl CaptureSession {
             }
         }
 
-        if sel.contains(pt) {
+        let more = self
+            .kept_area()
+            .filter(|_| self.canvas.active_tool.is_some());
+        if sel.contains(pt) || more.is_some_and(|area| area.contains(pt)) {
             HitTarget::Inside
         } else {
             HitTarget::Outside
