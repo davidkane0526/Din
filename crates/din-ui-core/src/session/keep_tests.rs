@@ -113,6 +113,28 @@ fn a_corrected_line_is_what_counts() {
     assert_eq!(after.bottom(), before.bottom());
 }
 
+/// 洞不留，自己画反方向的圈也不影响，斜边半透明。
+#[test]
+fn holes_stay_open_and_slanted_edges_are_smooth() {
+    let mut s = tracing(ROOM);
+    let p = PhysicalPoint::new;
+    let outer = vec![p(60, 50), p(160, 50), p(110, 150), p(60, 50)];
+    let hole = vec![p(100, 70), p(110, 90), p(120, 70), p(100, 70)];
+    let rings = [outer, hole].map(|r| (r.clone(), vec![None; r.len() - 1]));
+    s.canvas.push_rings(rings.to_vec());
+    s.set_keep(Keep::Object);
+    let image = pinned(&mut s);
+    assert_eq!(alpha(&image, 80, 60), 255);
+    assert_eq!(alpha(&image, 110, 75), 0, "中间是洞");
+    assert_eq!(alpha(&image, 62, 120), 0);
+    assert!(
+        (120..=136).contains(&alpha(&image, 110, 50)),
+        "边线穿过像素中间"
+    );
+    let slanted = (60..90).any(|x| (1..255).contains(&alpha(&image, x, 80)));
+    assert!(slanted);
+}
+
 #[test]
 fn a_new_selection_starts_over() {
     let mut s = traced_disc();

@@ -151,8 +151,9 @@ impl CaptureSession {
         let mut frame = self.snapshot.crop_global(around?)?;
         let (b, object) = (frame.bounds, self.keep() == Keep::Object);
         let rows = frame.bgra.chunks_exact_mut(b.width as usize * 4);
-        for (y, row) in rows.enumerate() {
-            let cover = coverage(&edges, b, b.y + y as i32);
+        let lines = crossings(&edges, b);
+        for (row, lines) in rows.zip(lines.chunks(STEPS as usize)) {
+            let cover = coverage(lines, b.width);
             for (px, c) in row.as_chunks_mut::<4>().0.iter_mut().zip(cover) {
                 let alpha = (c * 255.0).round() as u8;
                 *px = match object && alpha > 0 {
@@ -166,29 +167,39 @@ impl CaptureSession {
     }
 }
 
-/// 一行像素各有多少落在线里面。里外两圈方向相反，中间的洞不算；先后描的两个物体叠在一起都算。
-fn coverage(edges: &[(PhysicalPoint, PhysicalPoint)], b: PhysicalRect, y: i32) -> Vec<f32> {
-    const STEPS: i32 = 4;
-    let mut cover = vec![0.0; b.width as usize];
-    let mut cross = Vec::new();
-    for step in 0..STEPS {
-        // 顶点在像素中心，按 1/8 行错开采样，不会正好落在顶点上。
-        let sy = y as f32 - 0.5 + (step as f32 + 0.5) / STEPS as f32;
-        cross.clear();
-        for (p, q) in edges {
-            let (py, qy) = (p.y as f32, q.y as f32);
-            if (py < sy) != (qy < sy) {
-                let t = (sy - py) / (qy - py);
-                let x = p.x as f32 + t * (q.x - p.x) as f32 + 0.5 - b.x as f32;
-                cross.push((x, if py < sy { 1 } else { -1 }));
+/// 每行像素分几条细行来采样，边缘才平滑。
+const STEPS: i32 = 4;
+
+/// 每条细行从左到右和线交在哪里，线在那里往下还是往上。
+fn crossings(edges: &[(PhysicalPoint, PhysicalPoint)], b: PhysicalRect) -> Vec<Vec<(f32, i32)>> {
+    let mut rows = vec![Vec::new(); b.height as usize * STEPS as usize];
+    for &(p, q) in edges {
+        let (top, end, dir) = if p.y < q.y { (p, q, 1) } else { (q, p, -1) };
+        // 顶点在像素中心，细行错开半格，不会正好落在顶点上。
+        let from = (top.y - b.y) * STEPS + STEPS / 2;
+        let count = (end.y - top.y) * STEPS;
+        let slope = (end.x - top.x) as f32 / count.max(1) as f32;
+        for i in 0..count {
+            let x = (top.x - b.x) as f32 + 0.5 + slope * (i as f32 + 0.5);
+            if let Some(row) = rows.get_mut((from + i) as usize) {
+                // 边插边排：一行只有几个交点，比通用排序省 4 KB 代码。
+                let at = row.partition_point(|c: &(f32, i32)| c.0 < x);
+                row.insert(at, (x, dir));
             }
         }
-        cross.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    rows
+}
+
+/// 一行像素各有多少落在线里面。里外两圈方向相反，中间的洞不算；先后描的两个物体叠在一起都算。
+fn coverage(rows: &[Vec<(f32, i32)>], width: u32) -> Vec<f32> {
+    let mut cover = vec![0.0; width as usize];
+    for row in rows {
         let mut winding = 0;
-        for w in cross.windows(2) {
+        for w in row.windows(2) {
             winding += w[0].1;
             if winding != 0 {
-                let (from, to) = (w[0].0.max(0.0), w[1].0.min(b.width as f32));
+                let (from, to) = (w[0].0.max(0.0), w[1].0.min(width as f32));
                 let first = from as usize;
                 let span = (to.ceil() as usize).saturating_sub(first);
                 for (i, c) in cover.iter_mut().skip(first).take(span).enumerate() {
