@@ -19,6 +19,7 @@ pub mod controls;
 pub mod diagnostics;
 pub mod dirs;
 pub mod history;
+pub mod history_thumbs;
 pub mod history_view;
 pub mod host;
 pub mod hotkeys;

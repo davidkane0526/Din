@@ -39,7 +39,7 @@ pub use material::{
 pub use memory::{process_memory_usage, trim_working_set};
 pub use monitor::enumerate_monitors;
 pub use save::{
-    local_datetime_stamp, pick_file_dialog, pick_folder_dialog, save_file_dialog,
+    local_datetime_stamp, local_time, pick_file_dialog, pick_folder_dialog, save_file_dialog,
     save_png_with_dialog,
 };
 pub use snap::{snap_reports, SnapTracker};

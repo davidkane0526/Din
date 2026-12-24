@@ -26,6 +26,10 @@ impl HostSystem for WindowsHost {
         din_platform::local_datetime_stamp()
     }
 
+    fn local_time(&self, unix_secs: u64) -> String {
+        din_platform::local_time(unix_secs)
+    }
+
     fn custom_data_dir(&self) -> Option<PathBuf> {
         din_platform::read_custom_data_dir()
     }

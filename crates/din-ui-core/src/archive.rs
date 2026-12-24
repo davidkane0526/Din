@@ -53,11 +53,16 @@ fn pending() -> MutexGuard<'static, usize> {
 
 /// 交给后台归档；出错时在后台线程调用 `on_error`。
 pub fn submit(job: ArchiveJob, on_error: fn(&str)) {
+    run(move || job.run(), on_error);
+}
+
+/// 在后台写盘，一件做完再做下一件；退出前的 [`wait_idle`] 会等它们全部完成。
+pub fn run(job: impl FnOnce() -> Result<(), String> + Send + 'static, on_error: fn(&str)) {
     *pending() += 1;
     std::thread::spawn(move || {
         let result = {
             let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-            job.run()
+            job()
         };
         if let Err(err) = result {
             on_error(&err);
@@ -67,7 +72,12 @@ pub fn submit(job: ArchiveJob, on_error: fn(&str)) {
     });
 }
 
-/// 等已提交的归档全部写完。退出、打开历史和迁移数据目录之前都要先等它。
+/// 已提交的归档是否都写完了。
+pub fn is_idle() -> bool {
+    *pending() == 0
+}
+
+/// 等已提交的归档全部写完。退出和迁移数据目录之前都要先等它。
 pub fn wait_idle() {
     drop(IDLE.wait_while(pending(), |n| *n > 0));
 }

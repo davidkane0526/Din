@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 
 use din_core::CapturedFrame;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HWND, RPC_E_CHANGED_MODE};
+use windows::Win32::Foundation::{FILETIME, HWND, RPC_E_CHANGED_MODE, SYSTEMTIME};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
     OFN_PATHMUSTEXIST, OPENFILENAMEW,
@@ -214,6 +215,30 @@ pub fn local_datetime_stamp() -> String {
     format!(
         "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
+}
+
+/// Unix 秒换成本地时间（`YYYY-MM-DD HH:MM`），夏令时按那一天的规则算。
+pub fn local_time(unix_secs: u64) -> String {
+    // FILETIME 从 1601 年起算，单位 100 纳秒。
+    let ticks = unix_secs
+        .saturating_add(11_644_473_600)
+        .saturating_mul(10_000_000);
+    let file_time = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let (mut utc, mut t) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    unsafe {
+        if FileTimeToSystemTime(&file_time, &mut utc).is_err()
+            || SystemTimeToTzSpecificLocalTime(None, &utc, &mut t).is_err()
+        {
+            return String::new();
+        }
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute
     )
 }
 
