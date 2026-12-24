@@ -104,6 +104,31 @@ pub fn debug_show_translation() {
     }
 }
 
+/// 界面快照脚本用：原文、译文两个文本框在屏幕上的位置，不含滚动条。
+#[cfg(feature = "ui-snapshots")]
+pub fn debug_text_areas() -> Vec<(&'static str, din_core::PhysicalRect)> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut out = Vec::new();
+    for hwnd in OPEN_TRANSLATE_HWNDS.with(|list| list.borrow().clone()) {
+        unsafe {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const TranslateWinState;
+            let Some(st) = ptr.as_ref() else {
+                continue;
+            };
+            for (name, edit) in [("source", st.source_edit), ("translation", st.trans_edit)] {
+                let mut rc = RECT::default();
+                if GetWindowRect(edit, &mut rc).is_ok() {
+                    let bar = (20.0 * st.ui.scale) as i32;
+                    let w = (rc.right - rc.left - bar).max(1) as u32;
+                    let h = (rc.bottom - rc.top).max(1) as u32;
+                    out.push((name, din_core::PhysicalRect::new(rc.left, rc.top, w, h)));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// 让系统 EDIT 的滚动条跟随深浅主题（深色用 DarkMode_Explorer）。
 fn apply_edit_theme(edit: HWND, translucent: bool) {
     let dark = active_palette(translucent).is_dark;

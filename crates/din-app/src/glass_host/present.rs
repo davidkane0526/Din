@@ -19,8 +19,8 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, ClientToScreen, CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW,
-    GetTextMetricsW, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP, BLENDFUNCTION,
-    DIB_RGB_COLORS, HDC, HFONT, SRCCOPY, TEXTMETRICW,
+    GetTextMetricsW, GetWindowDC, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAP,
+    BLENDFUNCTION, DIB_RGB_COLORS, HDC, HFONT, SRCCOPY, TEXTMETRICW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -330,23 +330,15 @@ pub fn blit_icon_scaled(surface: &mut Surface<'_>, src: &Pixels<'_>, at: (i32, i
     }
 }
 
-/// 截取一个子控件并不透明地贴进整窗位图；焦点在其上时补画光标。
-pub unsafe fn compose_child(
-    win: &mut DibCanvas,
-    win_origin: (i32, i32),
-    child: HWND,
-    clip: (i32, i32, i32, i32),
-    caret_colorref: u32,
-) {
+/// 截取一个子控件（不带 Alpha），焦点在其上时补画光标；同时返回它的屏幕矩形。
+pub unsafe fn capture_child(child: HWND, caret_colorref: u32) -> Option<(DibCanvas, RECT)> {
     let mut cr = RECT::default();
     if GetWindowRect(child, &mut cr).is_err() {
-        return;
+        return None;
     }
     let w = cr.right - cr.left;
     let h = cr.bottom - cr.top;
-    let Some(mut canvas) = DibCanvas::new(w, h) else {
-        return;
-    };
+    let mut canvas = DibCanvas::new(w, h)?;
     SendMessageW(
         child,
         WM_PRINT,
@@ -379,12 +371,25 @@ pub unsafe fn compose_child(
             }
         }
     }
+    Some((canvas, cr))
+}
 
+/// 截取一个子控件并不透明地贴进整窗位图。
+pub unsafe fn compose_child(
+    win: &mut DibCanvas,
+    win_origin: (i32, i32),
+    child: HWND,
+    clip: (i32, i32, i32, i32),
+    caret_colorref: u32,
+) {
+    let Some((mut canvas, cr)) = capture_child(child, caret_colorref) else {
+        return;
+    };
     let (ww, wh) = (win.width, win.height);
     let src = Pixels {
         data: canvas.pixels(),
-        width: w,
-        height: h,
+        width: cr.right - cr.left,
+        height: cr.bottom - cr.top,
     };
     copy_into(
         win.pixels(),
@@ -395,6 +400,25 @@ pub unsafe fn compose_child(
         clip,
         true,
     );
+}
+
+/// Mica / Aero 下客户区带 Alpha，GDI 画出来的像素 Alpha 为 0，深色文字会被背后的材质盖掉。
+/// 把子控件整个重画成不透明的再贴回去。
+pub unsafe fn paint_child_opaque(child: HWND) {
+    if !IsWindowVisible(child).as_bool() || IN_PRESENT.with(Cell::get) {
+        return;
+    }
+    IN_PRESENT.with(|f| f.set(true));
+    if let Some((mut canvas, _)) = capture_child(child, active_palette(true).edit_fg_colorref) {
+        for px in canvas.pixels().as_chunks_mut::<4>().0 {
+            px[3] = 255;
+        }
+        let (w, h) = (canvas.width, canvas.height);
+        let dc = GetWindowDC(child);
+        let _ = BitBlt(dc, 0, 0, w, h, canvas.dc, 0, 0, SRCCOPY);
+        ReleaseDC(child, dc);
+    }
+    IN_PRESENT.with(|f| f.set(false));
 }
 
 pub unsafe fn child_font_height(child: HWND) -> i32 {

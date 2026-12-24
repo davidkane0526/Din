@@ -55,6 +55,9 @@ enum Step {
     SettingsMaterialExtra,
     SettingsOcr(&'static str, i32),
     TranslatePanes,
+    /// Aero 下的识别翻译窗口：输入框由系统画，要抓真实屏幕才看得出文字清不清楚。
+    TranslateAero,
+    TranslateAeroGrab,
     CloseSettings,
     TrayMenu,
     Toast,
@@ -181,6 +184,12 @@ fn steps() -> Vec<Step> {
             v.push(Step::OpenSettings);
             v.push(Step::TitleBarGrab(kind));
             v.push(Step::CloseSettings);
+            if kind == "aero" {
+                v.push(Step::TranslateAero);
+                v.push(Step::TranslatePanes);
+                v.push(Step::TranslateAeroGrab);
+                v.push(Step::CloseAll);
+            }
         }
         v.push(Step::Material("desktop_acrylic"));
     }
@@ -377,8 +386,24 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             });
             crate::settings_ui::debug_select_tab(4, scroll);
         }
+        Step::TranslateAero => {
+            set_scene("");
+            let ocr = crate::ocr_config::ocr_config(&controller.borrow().config);
+            let _ = crate::translate_ui::spawn_translate_window(text_frame(), ocr);
+        }
+        Step::TranslateAeroGrab => {
+            set_scene("");
+            let name = format!("{t}_translate_aero");
+            crate::ui_snapshot::dump_screen(&name);
+            for (part, rect) in crate::translate_ui::debug_text_areas() {
+                crate::ui_snapshot::record_contrast(&format!("{name}_{part}"), rect);
+            }
+        }
         Step::TranslatePanes => {
-            set_scene(&format!("{t}_translate_panes"));
+            // Aero 那一遍只看真实屏幕，不能盖掉平时这一张。
+            let aero = controller.borrow().config.material_kind == "aero";
+            let scene = format!("{t}_translate_panes");
+            set_scene(if aero { "" } else { &scene });
             crate::translate_ui::debug_show_translation();
         }
         Step::SettingsUpdate(percent) => {
