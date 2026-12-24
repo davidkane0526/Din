@@ -31,7 +31,7 @@ pub use material::{BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
 pub use ocr::{OcrEngine, OcrError, OcrLine, OcrProviderKind, OcrResult, OcrWord};
 pub use order::insert_by_key;
 pub use platform::{HotkeyBackend, RegionCapture, ScreenCapture, Tray};
-pub use record::{AudioSource, RecordFormat};
+pub use record::{AudioSource, RecordEncoder, RecordFormat};
 pub use snap::{SnapElement, SnapUpdate, SnapWindow};
 pub use translate::{
     TranslateError, TranslateLine, TranslateRequest, TranslateResult, Translator, TranslatorKind,

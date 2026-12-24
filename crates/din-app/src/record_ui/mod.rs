@@ -4,7 +4,7 @@
 //! - [`layout`]：工具栏与选项弹层的几何布局、提示文案与自绘渲染；
 //! - [`hud_state`]：`WH_KEYBOARD_LL` / `WH_MOUSE_LL` 低级全局钩子与键鼠提示状态机；
 //! - [`hud_render`]：实时透明点击穿透屏幕 HUD 浮窗与视频帧统一合成渲染器；
-//! - [`worker`]：独立后台采集/编码线程（复用 GDI 缓冲、合成鼠标光标、无阻塞落盘）；
+//! - [`worker`]：录制流程（`din-recorder`）在 Windows 上的宿主，完成后通知主控制器；
 //! - `mod.rs`：会话生命周期管理、Win32 工具栏/弹层消息分发与各层协作编排。
 
 mod hud_render;
@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use din_core::{tr, PhysicalPoint, PhysicalRect};
 use din_platform::{PlatformError, SurfaceRole};
-use din_recorder::{AudioSource, RecordFormat};
+use din_recorder::{AudioSource, EncoderSettings, RecordFormat, RecordSession};
 use din_ui_core::record::hud_render::HudGlyphCache;
 use din_ui_core::record::layout::{
     RecordBarLayout, RecordBarRenderView, RecordBtn, RecordPhase, RecordPopupKind, DELAY_PRESETS,
@@ -53,7 +53,7 @@ use din_ui_core::window::FloatingWindow;
 use self::hud_render::InputHudOverlay;
 use self::hud_state::{InputHudShared, LowLevelInputHook};
 use self::present::{present_record_bar, render_record_popup};
-use self::worker::{RecorderWorker, WorkerParams};
+use self::worker::RecordingHost;
 
 pub use self::worker::{RecordFinishNotice, WM_RECORD_FINISHED};
 
@@ -95,7 +95,7 @@ struct RecordSessionState {
     _hud_hook: LowLevelInputHook,
     hud_overlay: Option<InputHudOverlay>,
     elapsed_secs: u32,
-    worker: Option<RecorderWorker>,
+    worker: Option<RecordSession>,
     hovered: Option<RecordBtn>,
     hovering_grip: bool,
     tracking_bar: bool,
@@ -444,18 +444,23 @@ fn begin_recording_now(state: &mut RecordSessionState) {
         .hud_overlay
         .as_ref()
         .is_none_or(InputHudOverlay::should_burn_into_frames);
-    let worker = RecorderWorker::spawn(WorkerParams {
-        rect: state.rect,
-        fps: FPS_PRESETS[state.fps_idx],
-        delay_secs: DELAY_PRESETS[state.delay_idx],
+    let settings = EncoderSettings {
         format: RecordFormat::ALL[state.format_idx],
+        width: state.rect.width,
+        height: state.rect.height,
+        fps: FPS_PRESETS[state.fps_idx],
         audio: AudioSource::ALL[state.audio_idx],
+    };
+    let host = RecordingHost {
+        rect: state.rect,
         scale: state.layout.m.scale,
         burn_hud,
         hud: Arc::clone(&state.hud_shared),
         glyphs: Arc::clone(&state.hud_glyphs),
         controller_hwnd: CONTROLLER_HWND.load(Ordering::Relaxed),
-    });
+        thumbnail: None,
+    };
+    let worker = RecordSession::spawn(state.rect, settings, host);
 
     state.worker = Some(worker);
     state.phase = RecordPhase::Recording;
@@ -730,7 +735,7 @@ fn handle_bar_click(hwnd: HWND, pt: din_core::PhysicalPoint) {
             });
         }
         Some(Ok(RecordBtn::RecordToggle)) => {
-            let mut stopping_worker: Option<RecorderWorker> = None;
+            let mut stopping_worker: Option<RecordSession> = None;
             let mut pending_countdown: Option<(u32, PhysicalPoint)> = None;
             ACTIVE_RECORD.with(|slot| {
                 if let Some(state) = slot.borrow_mut().as_mut() {
