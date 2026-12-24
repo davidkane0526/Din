@@ -1,7 +1,7 @@
 //! 标注文字的排版、测量与遮罩。
 
 use super::super::{fallback_estimate_width, TextAlign, TextStyle};
-use super::engine::with_dwrite;
+use super::engine::{end_draw, with_dwrite};
 use super::rgba_to_d2d;
 use crate::theme::FONT_UI_FAMILY;
 use din_core::{PhysicalRect, Rgba};
@@ -219,7 +219,7 @@ pub fn rasterize_text_mask(
                     &eng.brush,
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
-                let _ = eng.dc_rt.EndDraw(None, None);
+                end_draw(&eng.dc_rt);
                 eng.apply_ui_text_mode();
             }
 
@@ -389,6 +389,6 @@ pub fn draw_multiline_text(
             D2D1_DRAW_TEXT_OPTIONS_CLIP,
             DWRITE_MEASURING_MODE_NATURAL,
         );
-        let _ = eng.dc_rt.EndDraw(None, None);
+        end_draw(&eng.dc_rt);
     });
 }

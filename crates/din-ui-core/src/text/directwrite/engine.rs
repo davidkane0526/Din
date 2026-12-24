@@ -1,9 +1,10 @@
 //! DirectWrite 与 Direct2D 对象，每个线程各一份。
 
 use super::super::{fallback_estimate_width, TextAlign, TextStyle};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::D2DERR_RECREATE_TARGET;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
@@ -324,10 +325,23 @@ impl DwriteEngine {
 
 thread_local! {
     pub static DWRITE_ENGINE: RefCell<Option<Option<DwriteEngine>>> = const { RefCell::new(None) };
+    /// 显卡设备已丢失（驱动更新、显卡重置），下次使用前要重建引擎。
+    pub(super) static DEVICE_LOST: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 在应用进入托盘空闲状态时释放线程级 Direct2D / DirectWrite 渲染目标与字宽缓存，
-/// 下次打开任意 UI 时自动按需重建。
+/// 结束一次绘制；设备丢失时返回 `false`，并让下次 [`with_dwrite`] 重建引擎。
+pub unsafe fn end_draw(rt: &ID2D1DCRenderTarget) -> bool {
+    let lost = rt
+        .EndDraw(None, None)
+        .is_err_and(|err| err.code() == D2DERR_RECREATE_TARGET);
+    if lost {
+        DEVICE_LOST.set(true);
+    }
+    !lost
+}
+
+/// 释放线程级 Direct2D / DirectWrite 渲染目标与字宽缓存，下次使用时自动重建。
+/// 重建要重新初始化显卡设备（约 50~80 毫秒），只在退出时调用，空闲时不要释放。
 pub fn release_dwrite_cache() {
     DWRITE_ENGINE.with(|cell| {
         *cell.borrow_mut() = None;
@@ -337,6 +351,9 @@ pub fn release_dwrite_cache() {
 pub fn with_dwrite<R>(f: impl FnOnce(&mut DwriteEngine) -> R) -> Option<R> {
     DWRITE_ENGINE.with(|cell| {
         let mut slot = cell.borrow_mut();
+        if DEVICE_LOST.take() {
+            *slot = None;
+        }
         if slot.is_none() {
             *slot = Some(DwriteEngine::create());
         }

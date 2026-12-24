@@ -2,7 +2,7 @@
 //!
 //! 统一在截屏、贴图、录屏、长截图、设置与历史等瞬态界面关闭，或进入托盘空闲巡检时：
 //! 1. 关闭超时闲置的本地 OCR（MMMojo）后台子进程会话；
-//! 2. 在完全无活跃浮窗与贴图时释放线程级 Direct2D / DirectWrite 渲染目标与缓存；
+//! 2. 在完全无活跃浮窗与贴图时释放标注画布的离屏缓冲（文字绘图引擎保留，重建会拖慢下次截图）；
 //! 3. 紧缩进程默认堆并修剪工作集，使静默托盘常驻内存及时回落至低位。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -62,7 +62,7 @@ pub fn reclaim_after_transient_close() {
 pub fn reclaim_with_overlay_state(has_active_overlay: bool) {
     let _ = din_ocr::mmmojo_ocr::shutdown_idle_session(OCR_IDLE_TTL);
     if is_fully_idle(has_active_overlay) {
-        din_ui_core::release_caches();
+        din_ui_core::release_idle_caches();
     }
     din_platform::trim_working_set();
     log_private_bytes_if_changed();
@@ -72,7 +72,7 @@ pub fn reclaim_with_overlay_state(has_active_overlay: bool) {
 pub fn periodic_idle_maintenance(has_active_overlay: bool) {
     let ocr_closed = din_ocr::mmmojo_ocr::shutdown_idle_session(OCR_IDLE_TTL);
     if is_fully_idle(has_active_overlay) {
-        din_ui_core::release_caches();
+        din_ui_core::release_idle_caches();
         din_platform::trim_working_set();
         log_private_bytes_if_changed();
     } else if ocr_closed {

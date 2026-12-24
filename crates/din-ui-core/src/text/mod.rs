@@ -34,7 +34,9 @@ pub use backend::{
     FontSet,
 };
 #[cfg(windows)]
-pub(crate) use directwrite::{create_canvas_text_layout, release_dwrite_cache, with_canvas_d2d};
+pub(crate) use directwrite::{
+    create_canvas_text_layout, end_draw, release_dwrite_cache, with_canvas_d2d,
+};
 #[cfg(windows)]
 pub use directwrite::{draw_multiline_text, set_text_audit};
 #[cfg(not(windows))]
