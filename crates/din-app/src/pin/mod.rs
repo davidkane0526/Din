@@ -8,10 +8,12 @@
 //!   以及与设置中心联动的「外观风格 / 双击行为 / 默认置顶」偏好配置。
 
 mod actions;
+mod persist;
 mod render;
 mod window;
 
 use self::actions::resize_centered;
+pub use self::persist::{restore_pins, save_open_pins, set_restore_enabled};
 use self::render::{present_layered_pin, render_color_card, render_text_card};
 use self::window::register_pin_class;
 use din_core::{CapturedFrame, PhysicalPoint};
@@ -118,6 +120,7 @@ pub fn replace_pin_frame(hwnd: HWND, new_frame: CapturedFrame) -> Result<(), Cap
         }
         let state = &mut *ptr;
         state.frame = new_frame;
+        state.image_id = 0;
         if !state.collapsed {
             resize_centered(hwnd, state);
         } else {
@@ -146,8 +149,28 @@ pub fn active_pin_count() -> usize {
     ACTIVE_PINS.with(|v| v.borrow().len())
 }
 
+/// 当前打开的全部贴图与各自的状态。调用方不能同时持有另一份状态引用。
+unsafe fn pin_states() -> impl Iterator<Item = (HWND, &'static mut PinState)> {
+    let hwnds: Vec<HWND> = ACTIVE_PINS.with(|v| v.borrow().clone());
+    hwnds.into_iter().filter_map(|hwnd| {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut PinState;
+        ptr.as_mut().map(|state| (hwnd, state))
+    })
+}
+
 /// 创建独立悬浮贴图窗口（默认采用柔和阴影与浅珠光卡片底座，清晰区分原画面）。
 pub fn spawn_pin_window(frame: CapturedFrame) -> Result<(), windows::core::Error> {
+    let look = PinLook {
+        image_id: 0,
+        scale: 1.0,
+        opacity: 255,
+        collapsed: false,
+        topmost: PIN_PREFS.with(|slot| slot.borrow().default_topmost),
+    };
+    spawn_pin(frame, look).map(|_| ())
+}
+
+fn spawn_pin(frame: CapturedFrame, look: PinLook) -> Result<HWND, windows::core::Error> {
     register_pin_class();
 
     let prefs = PIN_PREFS.with(|slot| *slot.borrow());
@@ -156,15 +179,17 @@ pub fn spawn_pin_window(frame: CapturedFrame) -> Result<(), windows::core::Error
     let b = frame.bounds;
     let init_x = b.x - metrics.img_offset_x();
     let init_y = b.y - metrics.img_offset_y();
-    let init_w = metrics.total_w(b.width as i32);
-    let init_h = metrics.total_h(b.height as i32);
+    let (img_w, img_h) = image_size(&frame, look.scale, look.collapsed);
+    let init_w = metrics.total_w(img_w);
+    let init_h = metrics.total_h(img_h);
 
     let state = Box::new(PinState {
         frame,
-        scale: 1.0,
-        opacity: 255,
-        collapsed: false,
-        topmost: prefs.default_topmost,
+        image_id: look.image_id,
+        scale: look.scale,
+        opacity: look.opacity,
+        collapsed: look.collapsed,
+        topmost: look.topmost,
         elevated_card: prefs.elevated_card,
         glow_thickness: prefs.glow_thickness,
         hovered: false,
@@ -172,7 +197,7 @@ pub fn spawn_pin_window(frame: CapturedFrame) -> Result<(), windows::core::Error
     });
     let state_ptr = Box::into_raw(state);
 
-    let ex_style = if prefs.default_topmost {
+    let ex_style = if look.topmost {
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED
     } else {
         WS_EX_TOOLWINDOW | WS_EX_LAYERED
@@ -215,7 +240,7 @@ pub fn spawn_pin_window(frame: CapturedFrame) -> Result<(), windows::core::Error
     }
     ACTIVE_PINS.with(|v| v.borrow_mut().push(hwnd));
 
-    Ok(())
+    Ok(hwnd)
 }
 
 /// 将剪贴板中的图片、纯文本或 HEX 颜色值一键贴图到当前鼠标位置。

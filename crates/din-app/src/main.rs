@@ -171,7 +171,7 @@ fn main() {
     if let Err(err) = run_app() {
         error!("fatal error: {err}");
     }
-    // 复制后马上退出时，历史和自动保存可能还在后台写。
+    // 贴图存档、刚复制的历史和自动保存可能还在后台写。
     din_ui_core::archive::wait_idle();
     // 主线程的线程局部变量要到进程关闭阶段才析构，此时再释放材质会话或 Direct2D 工厂
     // 会让进程崩溃（0xc0000005 / 0x87a），所以必须在这里提前释放。
@@ -248,6 +248,7 @@ fn run_app() -> Result<(), PlatformError> {
         &config.pin_double_click,
         config.pin_default_topmost,
     );
+    pin::set_restore_enabled(config.restore_pins && !ui_snapshot::enabled());
     let mut hotkeys = Hotkeys::new(WindowHotkeys(hwnd));
     hotkeys.rebind(&config);
     let tray = TrayIcon::create(hwnd, &hotkeys.tray_tooltip(None))?;
@@ -300,6 +301,7 @@ fn run_app() -> Result<(), PlatformError> {
     ) {
         warn!("failed to send Din startup notification");
     }
+    pin::restore_pins();
     screen_draw::set_dock_orientation_str(&floating_dock_layout);
     if show_floating_dock {
         screen_draw::show_floating_dock();
@@ -314,6 +316,7 @@ fn run_app() -> Result<(), PlatformError> {
             DispatchMessageW(&msg);
         }
 
+        pin::save_open_pins();
         let _ = KillTimer(hwnd, TIMER_IDLE_MAINTENANCE);
         let _ = KillTimer(hwnd, TIMER_BG_UPDATE_CHECK);
         let _ = KillTimer(hwnd, TIMER_MATERIAL_PREWARM);

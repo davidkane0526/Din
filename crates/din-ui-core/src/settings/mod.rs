@@ -192,6 +192,7 @@ pub enum ControlId {
     CheckAutoSave,
     CheckShowGuide,
     CheckPinTopmost,
+    CheckRestorePins,
     CheckTextOutline,
     CheckOcrFallback,
     CheckAutoCheckUpdate,

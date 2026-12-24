@@ -32,7 +32,7 @@ pub fn resolve_initial_data_dir() -> PathBuf {
     AppConfig::default_app_data_dir()
 }
 
-/// 将 `old_dir` 下的 `config.toml`、`history/` 与 `error.log` 迁移到 `new_dir`。
+/// 将 `old_dir` 下的 `config.toml`、`history/`、`pins/` 与 `error.log` 迁移到 `new_dir`。
 ///
 /// 返回 `Ok(true)` 表示目标目录已存在 `config.toml`（直接切换而不覆盖原有备份）；
 /// 返回 `Ok(false)` 表示已完成迁移并清理旧目录文件。
@@ -98,6 +98,18 @@ pub fn migrate_data_dir_files(old_dir: &Path, new_dir: &Path) -> std::io::Result
             }
         }
         let _ = fs::remove_dir_all(&old_hist);
+    }
+
+    let old_pins = old_dir.join("pins");
+    if old_pins.is_dir() {
+        let new_pins = new_dir.join("pins");
+        fs::create_dir_all(&new_pins)?;
+        for entry in fs::read_dir(&old_pins)?.flatten() {
+            if entry.path().is_file() {
+                fs::copy(entry.path(), new_pins.join(entry.file_name()))?;
+            }
+        }
+        let _ = fs::remove_dir_all(&old_pins);
     }
 
     let _ = fs::remove_file(&old_cfg);

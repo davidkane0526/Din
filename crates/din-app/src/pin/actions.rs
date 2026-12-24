@@ -167,6 +167,7 @@ pub unsafe fn toggle_collapse(hwnd: HWND, state: &mut PinState) {
 pub unsafe fn rotate_pin_cw(hwnd: HWND, state: &mut PinState) {
     if let Some(new_frame) = rotate_frame_cw(&state.frame) {
         state.frame = new_frame;
+        state.image_id = 0;
         if !state.collapsed {
             resize_centered(hwnd, state);
         } else {
@@ -178,6 +179,7 @@ pub unsafe fn rotate_pin_cw(hwnd: HWND, state: &mut PinState) {
 pub unsafe fn rotate_pin_ccw(hwnd: HWND, state: &mut PinState) {
     if let Some(new_frame) = rotate_frame_ccw(&state.frame) {
         state.frame = new_frame;
+        state.image_id = 0;
         if !state.collapsed {
             resize_centered(hwnd, state);
         } else {
@@ -188,11 +190,13 @@ pub unsafe fn rotate_pin_ccw(hwnd: HWND, state: &mut PinState) {
 
 pub unsafe fn flip_pin_horizontal(hwnd: HWND, state: &mut PinState) {
     flip_frame_horizontal(&mut state.frame);
+    state.image_id = 0;
     present_layered_pin(hwnd, state, None);
 }
 
 pub unsafe fn flip_pin_vertical(hwnd: HWND, state: &mut PinState) {
     flip_frame_vertical(&mut state.frame);
+    state.image_id = 0;
     present_layered_pin(hwnd, state, None);
 }
 

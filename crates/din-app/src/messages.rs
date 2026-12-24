@@ -108,8 +108,9 @@ pub unsafe extern "system" fn controller_wnd_proc(
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_ENDSESSION => {
-            // 关机或注销：返回后进程随时会被结束，先把截图写完。
+            // 关机或注销：返回后进程随时会被结束，先把截图和贴图写完。
             if wparam.0 != 0 {
+                pin::save_open_pins();
                 archive::wait_idle();
             }
             LRESULT(0)
@@ -169,6 +170,7 @@ pub unsafe extern "system" fn controller_wnd_proc(
         WM_TIMER if wparam.0 == TIMER_IDLE_MAINTENANCE => {
             let has_overlay = controller.borrow().overlay.is_some();
             memory::periodic_idle_maintenance(has_overlay);
+            pin::save_open_pins();
             LRESULT(0)
         }
         screen_draw::WM_DOCK_LAYOUT_CHANGED => {

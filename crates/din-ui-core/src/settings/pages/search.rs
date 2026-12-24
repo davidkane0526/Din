@@ -222,6 +222,11 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
         desc: Tr("贴图置顶", "Pin on top"),
     },
     SearchEntry {
+        tab: SettingsTab::Capture,
+        title: Tr("重启后恢复贴图", "Restore pins after a restart"),
+        desc: Tr("退出 更新 重新打开", "Exit, update, reopen"),
+    },
+    SearchEntry {
         tab: SettingsTab::Annotation,
         title: Tr("自定义快捷色板", "Quick colors"),
         desc: Tr("标注颜色 色板", "Annotation colors, palette"),

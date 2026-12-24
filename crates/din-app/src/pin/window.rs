@@ -7,8 +7,8 @@ use super::actions::{
 };
 use super::render::present_layered_pin;
 use super::{
-    restore_last_pin, toggle_all_pins_visibility, ArchivedPin, ACTIVE_PINS, CLICK_THROUGH_HWNDS,
-    CLOSED_HISTORY, MAX_HISTORY, PIN_CLASS, PIN_PREFS, REGISTER_PIN_CLASS,
+    restore_last_pin, save_open_pins, toggle_all_pins_visibility, ArchivedPin, ACTIVE_PINS,
+    CLICK_THROUGH_HWNDS, CLOSED_HISTORY, MAX_HISTORY, PIN_CLASS, PIN_PREFS, REGISTER_PIN_CLASS,
 };
 use crate::floating_ui::{track_mouse_leave, WM_MOUSELEAVE};
 use din_core::PhysicalPoint;
@@ -194,6 +194,8 @@ pub unsafe extern "system" fn pin_wnd_proc(
 
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             drop(Box::from_raw(ptr));
+            // 关掉的不能在下次启动时又冒出来。
+            save_open_pins();
             crate::memory::reclaim_after_transient_close();
             LRESULT(0)
         }

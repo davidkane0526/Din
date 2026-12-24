@@ -127,8 +127,20 @@ impl PinChromeMetrics {
     }
 }
 
+/// 新贴图或恢复出来的贴图一开始的样子。
+#[derive(Debug, Clone, Copy)]
+pub struct PinLook {
+    pub image_id: u64,
+    pub scale: f32,
+    pub opacity: u8,
+    pub collapsed: bool,
+    pub topmost: bool,
+}
+
 pub struct PinState {
     pub frame: CapturedFrame,
+    /// 图片存档的编号；0 表示还没存过，或存过之后又改了。
+    pub image_id: u64,
     pub scale: f32,
     pub opacity: u8,
     pub collapsed: bool,
@@ -235,25 +247,25 @@ impl PinState {
     }
 
     pub fn display_image_size(&self) -> (i32, i32) {
-        if self.collapsed {
-            let fw = self.frame.width() as f32;
-            let fh = self.frame.height() as f32;
-            let ratio = (THUMBNAIL_MAX_PX as f32 / fw.max(fh)).min(1.0);
-            (
-                ((fw * ratio).round() as i32).max(24),
-                ((fh * ratio).round() as i32).max(24),
-            )
-        } else {
-            (
-                ((self.frame.width() as f32 * self.scale).round() as i32).max(24),
-                ((self.frame.height() as f32 * self.scale).round() as i32).max(24),
-            )
-        }
+        image_size(&self.frame, self.scale, self.collapsed)
     }
 
     pub fn metrics(&self) -> PinChromeMetrics {
         PinChromeMetrics::for_style(self.elevated_card, self.glow_thickness)
     }
+}
+
+/// 图片在屏幕上的大小（物理像素），不含外框光晕。
+pub fn image_size(frame: &CapturedFrame, scale: f32, collapsed: bool) -> (i32, i32) {
+    let fw = frame.width() as f32;
+    let fh = frame.height() as f32;
+    let ratio = if collapsed {
+        (THUMBNAIL_MAX_PX as f32 / fw.max(fh)).min(1.0)
+    } else {
+        scale
+    };
+    let side = |v: f32| ((v * ratio).round() as i32).max(24);
+    (side(fw), side(fh))
 }
 
 pub fn rotate_frame_cw(frame: &CapturedFrame) -> Option<CapturedFrame> {

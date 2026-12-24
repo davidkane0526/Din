@@ -39,6 +39,8 @@ pub struct AppConfig {
     pub pin_glow_display: String,
     pub pin_double_click: String,
     pub pin_default_topmost: bool,
+    /// 退出时记下还开着的贴图，下次启动摆回原处。
+    pub restore_pins: bool,
     pub ocr_engine: String,
     pub ocr_fallback_windows: bool,
     pub local_ocr_bridge: String,
@@ -152,6 +154,7 @@ impl Default for AppConfig {
             pin_glow_display: "always".into(),
             pin_double_click: "close".into(),
             pin_default_topmost: true,
+            restore_pins: true,
             record_format: "mp4".into(),
             record_fps: 30,
             material_kind: "desktop_acrylic".into(),

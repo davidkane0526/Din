@@ -154,6 +154,11 @@ pub unsafe fn on_left_down(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                     st.ui.config.pin_default_topmost = !st.ui.config.pin_default_topmost;
                     persist_config(st, tr!("贴图默认置顶设置已保存", "Default for new pins saved"), false);
                 }
+                Some((ControlId::CheckRestorePins, _)) => {
+                    st.ui.open_dropdown = None;
+                    st.ui.config.restore_pins = !st.ui.config.restore_pins;
+                    persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
+                }
                 Some((ControlId::CheckTextOutline, _)) => {
                     st.ui.open_dropdown = None;
                     st.ui.config.annotation.text_outline = !st.ui.config.annotation.text_outline;

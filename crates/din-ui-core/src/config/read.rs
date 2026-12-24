@@ -377,6 +377,11 @@ impl AppConfig {
                         cfg.pin_default_topmost = b;
                     }
                 }
+                "restore_pins" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.restore_pins = b;
+                    }
+                }
                 "ocr_engine" => {
                     let s = unescape_toml(val);
                     if matches!(s.as_str(), "local" | "windows" | "pp_ocr" | "ai") {

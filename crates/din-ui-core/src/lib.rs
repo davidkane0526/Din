@@ -27,6 +27,7 @@ pub mod icons;
 pub mod image_editor;
 pub mod paint;
 pub mod pin;
+pub mod pin_store;
 pub mod pin_viewport;
 pub mod placement;
 pub mod popover;

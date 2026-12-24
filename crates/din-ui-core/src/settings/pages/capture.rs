@@ -54,7 +54,7 @@ pub fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy:
     ctx.draw_section_title(cy, tr!("贴图边框与光晕", "Pin border and glow"));
     cy += (48.0 * s).round() as i32;
 
-    let card2_h = pt.card_pad_y * 2 + pt.row_h * 7;
+    let card2_h = pt.card_pad_y * 2 + pt.row_h * 8;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card2_h as u32),
@@ -163,6 +163,19 @@ pub fn render_capture_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy:
         None,
         cfg.pin_default_topmost,
         ControlId::CheckPinTopmost,
+        true,
+    );
+    ry2 += pt.row_h;
+
+    ctx.checkbox_row(
+        ry2,
+        tr!("重启后恢复贴图", "Restore pins after a restart"),
+        Some(tr!(
+            "退出时还开着的贴图，下次启动时摆回原处",
+            "Pins still open when Din exits come back where they were"
+        )),
+        cfg.restore_pins,
+        ControlId::CheckRestorePins,
         false,
     );
     cy + card2_h

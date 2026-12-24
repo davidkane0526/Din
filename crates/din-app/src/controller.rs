@@ -107,6 +107,12 @@ impl AppController {
             &next.pin_double_click,
             next.pin_default_topmost,
         );
+        let restore_changed = self.config.restore_pins != next.restore_pins;
+        if restore_changed {
+            // 关掉时连已经存下的图片一起删掉。
+            pin::set_restore_enabled(next.restore_pins);
+            pin::save_open_pins();
+        }
         self.config = next;
         if material_changed {
             material_host::set_active_config(self.config.material_config());
