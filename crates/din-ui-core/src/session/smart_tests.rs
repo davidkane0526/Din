@@ -8,14 +8,14 @@ const DISC: (i32, i32, i32) = (130, 110, 30);
 /// 灰底上一张白卡片，卡片里一个红圆。
 fn session() -> CaptureSession {
     let bounds = PhysicalRect::new(0, 0, 400, 300);
-    let mut bgra = vec![0x80; 400 * 300 * 4];
+    let mut bgra = [0x80, 0x80, 0x80, 255].repeat(400 * 300);
     for (i, px) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let pt = PhysicalPoint::new(i as i32 % 400, i as i32 / 400);
         let (dx, dy) = (pt.x - DISC.0, pt.y - DISC.1);
         if dx * dx + dy * dy <= DISC.2 * DISC.2 {
-            *px = [30, 30, 220, 0];
+            *px = [30, 30, 220, 255];
         } else if CARD.contains(pt) {
-            *px = [250, 250, 250, 0];
+            *px = [250, 250, 250, 255];
         }
     }
     let monitor = MonitorInfo {

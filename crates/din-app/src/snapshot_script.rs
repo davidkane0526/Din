@@ -14,9 +14,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EndMenu, EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, KillTimer,
-    PostMessageW, PostQuitMessage, SetCursorPos, SetTimer, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP,
+    EndMenu, EnumWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+    KillTimer, PostMessageW, PostQuitMessage, SetCursorPos, SetTimer, WM_CLOSE, WM_COMMAND,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
 };
 
 use crate::canvas::ToolKind;
@@ -78,6 +78,8 @@ enum Step {
     CaptureTool(ToolKind, StylePopover),
     CaptureMenu(ToolbarMenu),
     CapturePicker,
+    /// 智能选区：贴图、截图、按 Q、点选、滚轮换层、按 E，一步一张。
+    CaptureSmart(u8),
     RecordBar,
     RecordPopup(usize),
     StitchBar,
@@ -157,6 +159,9 @@ fn steps() -> Vec<Step> {
         v.push(Step::Escape);
         v.push(Step::CloseAll);
         if theme == "light" {
+            v.extend((0..7).map(Step::CaptureSmart));
+            v.extend([Step::Escape; 3]);
+            v.push(Step::CloseAll);
             v.push(Step::RecordBar);
             v.extend((0..4).map(Step::RecordPopup));
             v.push(Step::CloseAll);
@@ -315,6 +320,44 @@ fn with_session(controller: &RefCell<AppController>, f: impl FnOnce(&mut Capture
 
 fn lparam_xy(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
+}
+
+/// 走真实的窗口消息，连同后台识别和回传一起核对。点的是假截图右下角的蓝色块。
+fn smart_step(controller: &RefCell<AppController>, n: u8) {
+    if n == 0 {
+        let _ = crate::pin::spawn_pin_window(fake_frame(420, 280));
+        return;
+    }
+    if n == 1 {
+        controller.borrow_mut().start_capture();
+        return;
+    }
+    let Some(ov) = find_window("Din.OverlayWindow") else {
+        return;
+    };
+    let post = |msg, w: usize, l| unsafe {
+        let _ = PostMessageW(ov, msg, WPARAM(w), l);
+    };
+    match n {
+        2 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
+        3 => {
+            let mut rc = Default::default();
+            let pin = find_window("Din.PinWindow").unwrap_or_default();
+            let _ = unsafe { GetWindowRect(pin, &mut rc) };
+            // 贴图四周有阴影，按中心换算到蓝色块上。
+            let (x, y) = (
+                (rc.left + rc.right) / 2 + 100,
+                (rc.top + rc.bottom) / 2 + 40,
+            );
+            let _ = unsafe { SetCursorPos(x, y) };
+            post(WM_MOUSEMOVE, 0, lparam_xy(x, y));
+            post(WM_LBUTTONDOWN, 1, lparam_xy(x, y));
+            post(WM_LBUTTONUP, 0, lparam_xy(x, y));
+        }
+        4 => post(WM_MOUSEWHEEL, 120 << 16, LPARAM(0)),
+        5 => post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0)),
+        _ => post(WM_KEYDOWN, b'E' as usize, LPARAM(1)),
+    }
 }
 
 /// 主控窗口的定时器回调。
@@ -569,6 +612,15 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
                 s.open_color_picker(None, PhysicalRect::new(420, 420, 24, 24));
             });
         }
+        Step::CaptureSmart(n) => {
+            let name = ["", "", "hint", "picked", "grown", "", "outline"][n as usize];
+            set_scene(&if name.is_empty() {
+                String::new()
+            } else {
+                format!("{t}_capture_smart_{name}")
+            });
+            smart_step(controller, n);
+        }
         Step::RecordBar => {
             set_scene(&format!("{t}_record_bar"));
             let _ = crate::record_ui::spawn_record_session(PhysicalRect::new(200, 160, 560, 320));
@@ -683,7 +735,7 @@ fn show_demo_tray(hwnd: HWND) {
 fn log_settings_window_state(name: &str) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, GWL_EXSTYLE,
+        GetForegroundWindow, GetWindowLongPtrW, IsIconic, GWL_EXSTYLE,
     };
     let all = din_windows();
     for (h, class) in &all {

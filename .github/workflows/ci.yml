@@ -310,7 +310,7 @@ jobs:
           Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English), exit code $($p.ExitCode)%0A" + ($lines -join '%0A'))
           # 少拍一张、中途退出，或 Aero 下的翻译文字看不清，都算失败。
           $problems = @()
-          $expected = 200
+          $expected = 208
           if ($shots -lt $expected) { $problems += "只有 $shots 张截图，应有 $expected 张" }
           if (-not (Test-Path $done)) { $problems += '截图脚本没有走完' }
           if ($p.ExitCode -ne 0) { $problems += "退出码 $($p.ExitCode)" }
