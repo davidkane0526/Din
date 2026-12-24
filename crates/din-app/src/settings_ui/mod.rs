@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 
-use din_core::{format_hotkey, tr, trf, PhysicalRect, MAX_EXTRA_CAPTURE_HOTKEYS};
+use din_core::{tr, trf, PhysicalRect, MAX_EXTRA_CAPTURE_HOTKEYS};
 use din_ocr::{create_engine, detect_local_ocr_paths, AiVisionOcrEngine};
 use din_platform::{
     pick_file_dialog, pick_folder_dialog, save_file_dialog, PlatformError, SurfaceRole,
@@ -78,13 +78,6 @@ const TIMER_NOTICE_HIDE: usize = 101;
 const TIMER_RESET_CONFIRM: usize = 102;
 const NOTICE_DURATION_MS: u32 = 3500;
 const RESET_CONFIRM_DURATION_MS: u32 = 3500;
-
-enum UpdateEvent {
-    Checked(UpdateCheckResult),
-    AutoInstalling { latest: String, url: String },
-    Progress(DownloadProgress),
-    Installed(Result<(), String>),
-}
 
 enum ModalDialogAction {
     BrowseFolder {
@@ -1733,54 +1726,34 @@ unsafe extern "system" fn settings_wnd_proc(
 }
 
 fn handle_settings_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool, shift: bool) -> bool {
-    let mut handled = false;
     SETTINGS_WIN.with(|slot| {
-        if let Some(st) = slot.borrow_mut().as_mut() {
-            if let Some(target) = st.ui.recording_hotkey {
-                handled = true;
-                if vk == VK_ESCAPE.0 {
-                    st.ui.recording_hotkey = None;
-                    st.ui.saved_notice = None;
-                } else if let Some(formatted) = format_hotkey(ctrl, alt, shift, vk) {
-                    if is_hotkey_taken(&st.ui.config, &formatted, target) {
-                        set_notice(
-                            st,
-                            NoticeKind::Warning,
-                            trf!("{formatted} 已被其他全局快捷键使用，请换一个组合", "{formatted} is already used by another global shortcut. Try a different one."),
-                            true,
-                        );
-                    } else {
-                        st.ui.assign_hotkey(target, formatted);
-                        st.ui.recording_hotkey = None;
-                        persist_config(st, tr!("全局快捷键已生效", "Global shortcut is active"), false);
-                    }
-                } else if !matches!(vk as u32, 0x10 | 0x11 | 0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) {
-                    set_notice(
-                        st,
-                        NoticeKind::Warning,
-                        tr!("字母/数字键需搭配 Ctrl / Alt / Shift 组合使用（单键支持 ~ / F1~F24 / PrintScreen / 小键盘）", "Letters and digits need Ctrl, Alt or Shift (~, F1–F24, PrintScreen and numpad keys work alone)"),
-                        false,
-                    );
+        let mut guard = slot.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return false;
+        };
+        if st.ui.recording_hotkey.is_some() {
+            match st.ui.record_hotkey(vk, ctrl, alt, shift) {
+                HotkeyInput::Assigned => persist_config(
+                    st,
+                    tr!("全局快捷键已生效", "Global shortcut is active"),
+                    false,
+                ),
+                HotkeyInput::Rejected { notice, auto_hide } => {
+                    set_notice(st, NoticeKind::Warning, notice, auto_hide)
                 }
-                unsafe {
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
-            } else if vk == VK_ESCAPE.0 {
-                handled = true;
-                st.ui.open_dropdown = None;
-                if st.ui.search_focused || !st.ui.search_query.is_empty() {
-                    st.ui.search_query.clear();
-                    st.ui.search_focused = false;
-                    st.ui.scroll_y = 0;
-                }
-                clear_reset_confirm(st);
-                unsafe {
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
+                HotkeyInput::Cancelled | HotkeyInput::Pending => {}
             }
+        } else if vk == VK_ESCAPE.0 {
+            st.ui.dismiss();
+            clear_reset_confirm(st);
+        } else {
+            return false;
         }
-    });
-    handled
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+        true
+    })
 }
 
 unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
@@ -1791,73 +1764,14 @@ unsafe fn poll_update_events(hwnd: HWND) -> LRESULT {
             let mut finished = false;
             if let Some(rx) = &st.update_events {
                 for event in rx.try_iter() {
-                    match event {
-                        UpdateEvent::Checked(res) => {
-                            finished = true;
-                            state_changed = true;
-                            st.ui.update_checking = false;
-                            st.ui.update_available = None;
-                            st.ui.update_status = Some(match res {
-                                UpdateCheckResult::UpToDate { current } => (
-                                    true,
-                                    trf!(
-                                        "✓ 当前已是最新版本 (v{current})",
-                                        "✓ You have the latest version (v{current})"
-                                    ),
-                                    None,
-                                ),
-                                UpdateCheckResult::UpdateAvailable {
-                                    current,
-                                    latest,
-                                    url,
-                                } => {
-                                    st.ui.update_available = Some(latest.clone());
-                                    (
-                                        true,
-                                        trf!(
-                                            "发现新版本 {latest}（当前 v{current}）",
-                                            "{latest} is available (you have v{current})"
-                                        ),
-                                        Some(url),
-                                    )
-                                }
-                                UpdateCheckResult::NoReleasePublished { current } => (
-                                    true,
-                                    trf!(
-                                        "暂未发布线上 Release（当前 v{current}）",
-                                        "No release has been published yet (you have v{current})"
-                                    ),
-                                    None,
-                                ),
-                                UpdateCheckResult::Failed(err) => (false, format!("✗ {err}"), None),
-                            });
-                        }
-                        UpdateEvent::AutoInstalling { latest, url } => {
-                            state_changed = true;
-                            st.ui.update_checking = false;
-                            st.ui.update_installing = true;
-                            st.ui.download_progress = None;
-                            st.ui.update_status = Some((
-                                true,
-                                trf!("正在更新至 {latest}", "Updating to {latest}"),
-                                Some(url),
-                            ));
-                            st.ui.update_available = Some(latest);
-                        }
-                        UpdateEvent::Progress(p) => st.ui.download_progress = Some(p),
-                        UpdateEvent::Installed(Ok(())) => {
-                            installed = true;
-                            finished = true;
-                        }
-                        UpdateEvent::Installed(Err(err)) => {
-                            st.ui.update_status = Some((
-                                false,
-                                trf!("更新失败：{err}", "Update failed: {err}"),
-                                None,
-                            ));
-                            finished = true;
-                        }
-                    }
+                    installed |= matches!(event, UpdateEvent::Installed(Ok(())));
+                    finished |=
+                        matches!(event, UpdateEvent::Checked(_) | UpdateEvent::Installed(_));
+                    state_changed |= matches!(
+                        event,
+                        UpdateEvent::Checked(_) | UpdateEvent::AutoInstalling { .. }
+                    );
+                    st.ui.on_update_event(event);
                 }
             }
             st.ui

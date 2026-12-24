@@ -1,0 +1,621 @@
+//! 悬浮画笔工具坞的状态与交互：展开收起、摆放、拖动、闲置变淡、按键与菜单。
+//! 创建窗口、定时器与鼠标穿透由宿主完成。
+
+use din_core::{tr, PhysicalPoint, PhysicalRect};
+
+use super::state::{BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState};
+use super::toolbar::{
+    render_toolbar_themed, toolbar_tooltip_spec, ScreenDrawBarLayout, ToolbarBtn,
+};
+use crate::popup_menu::{PopupEntry, PopupIcon};
+use crate::text::TextRun;
+use crate::theme::UiPalette;
+
+/// 工具坞与屏幕边缘的最小间距。
+const EDGE: i32 = 8;
+const DRAG_THRESHOLD_PX: i32 = 5;
+const CARET_BLINK_MS: u64 = 530;
+const FADE_IDLE_ALPHA: f32 = 0.45;
+const FADE_STEP: f32 = 0.06;
+
+const CMD_TOGGLE_EXPAND: usize = 1;
+const CMD_TOGGLE_ORIENTATION: usize = 2;
+const CMD_HIDE_DOCK: usize = 3;
+/// 形状菜单的命令号：基数 + 形状序号。
+const CMD_SHAPE_BASE: usize = 0x5100;
+
+/// 快捷键或菜单触发、需要宿主执行的操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockCommand {
+    /// 切到光标（鼠标穿透）；已经是光标时不变。
+    EnterCursor,
+    ToggleClickThrough,
+    ToggleOrientation,
+    Hide,
+    Press(ToolbarBtn),
+    PickShape(DrawShapeKind),
+    /// 只需重绘，正在输入的文字有变化。
+    Redraw,
+}
+
+/// 在工具坞上按下左键的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockPress {
+    /// 开始拖动整条工具坞，或点击收起的图标。
+    Drag,
+    Button(ToolbarBtn),
+    None,
+}
+
+/// 在工具坞上点右键的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockRightClick {
+    ShapeMenu,
+    /// 已切换该颜色的显隐，需要重绘。
+    ColorLayer,
+    DockMenu,
+}
+
+/// 闲置计时到点后的处理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FadeStep {
+    /// 不该变淡，停掉计时；`redraw` 表示刚恢复不透明。
+    Stop { redraw: bool },
+    /// 变淡了一步。`started` 表示刚开始，宿主改用逐帧间隔；`done` 表示已淡到底。
+    Fade { started: bool, done: bool },
+}
+
+pub struct DockModel {
+    pub expanded: bool,
+    pub orientation: DockOrientation,
+    pub state: ScreenDrawState,
+    pub layout: ScreenDrawBarLayout,
+    pub hovered: Option<ToolbarBtn>,
+    /// 等待悬停延迟到点后再弹出提示的按钮。
+    pub tip_pending: Option<ToolbarBtn>,
+    pub dragging: bool,
+    pub drag_moved: bool,
+    /// 展开前图标的位置，收起时放回原处；拖动过就作废。
+    collapsed_anchor: Option<PhysicalPoint>,
+    drag_origin: PhysicalPoint,
+    drag_window: PhysicalPoint,
+    last_caret_visible: bool,
+    /// 收起图标的整体不透明度（1.0 = 正常，闲置时淡到 [`FADE_IDLE_ALPHA`]）。
+    fade: f32,
+    /// 正在逐帧变淡（而不是还在等闲置计时）。
+    fading: bool,
+}
+
+impl DockModel {
+    pub fn new(bounds: PhysicalRect, scale: f32, orientation: DockOrientation) -> Self {
+        Self {
+            expanded: false,
+            orientation,
+            state: ScreenDrawState::new(bounds, scale),
+            layout: ScreenDrawBarLayout::compute(scale, false, orientation),
+            hovered: None,
+            tip_pending: None,
+            dragging: false,
+            drag_moved: false,
+            collapsed_anchor: None,
+            drag_origin: PhysicalPoint::default(),
+            drag_window: PhysicalPoint::default(),
+            last_caret_visible: false,
+            fade: 1.0,
+            fading: false,
+        }
+    }
+
+    /// 记下所在显示器。换了显示器时原来的标注不再适用，清空并返回 `true`。
+    pub fn enter_monitor(&mut self, bounds: PhysicalRect, scale: f32) -> bool {
+        let changed = self.state.bounds != bounds;
+        if changed {
+            self.state = ScreenDrawState::new(bounds, scale);
+        }
+        self.state.scale = scale;
+        changed
+    }
+
+    /// 首次显示的位置：屏幕右侧、上三分之一处。
+    pub fn initial_pos(&self) -> (i32, i32) {
+        let b = self.state.bounds;
+        let margin = (24.0 * self.state.scale).round() as i32;
+        (
+            b.right() - self.layout.width - margin,
+            b.y + ((b.height as i32 - self.layout.height) / 3).max(margin),
+        )
+    }
+
+    fn clamp_pos(&self, x: i32, y: i32) -> (i32, i32) {
+        let b = self.state.bounds;
+        (
+            x.clamp(
+                b.x + EDGE,
+                (b.right() - self.layout.width - EDGE).max(b.x + EDGE),
+            ),
+            y.clamp(
+                b.y + EDGE,
+                (b.bottom() - self.layout.height - EDGE).max(b.y + EDGE),
+            ),
+        )
+    }
+
+    fn on_right_half(&self, dock: PhysicalRect) -> bool {
+        let b = self.state.bounds;
+        (dock.x + dock.right()) / 2 > b.x + b.width as i32 / 2
+    }
+
+    /// 展开成工具栏，返回新位置。`dock` 是图标当前的屏幕矩形。
+    pub fn expand(&mut self, dock: PhysicalRect) -> (i32, i32) {
+        self.collapsed_anchor = Some(PhysicalPoint::new(dock.x, dock.y));
+        self.expanded = true;
+        self.hovered = None;
+        self.state.click_through = false;
+        self.state.static_dirty = true;
+        self.layout = ScreenDrawBarLayout::compute(self.state.scale, true, self.orientation);
+        let right_aligned = dock.right() - self.layout.width;
+        match self.orientation {
+            DockOrientation::Vertical => self.clamp_pos(right_aligned, dock.y),
+            DockOrientation::Horizontal => {
+                let x = if self.on_right_half(dock) {
+                    right_aligned
+                } else {
+                    dock.x
+                };
+                let y = dock.y + (dock.height as i32 - self.layout.height) / 2;
+                self.clamp_pos(x, y)
+            }
+        }
+    }
+
+    /// 收起成图标，返回新位置。标注不再显示但仍保留，再次展开时恢复。
+    pub fn collapse(&mut self, dock: PhysicalRect) -> (i32, i32) {
+        self.state.commit_text();
+        self.state.draft = None;
+        self.state.laser_strokes.clear();
+        self.state.board = BoardMode::Transparent;
+        self.state.click_through = true;
+        self.state.spotlight.enabled = false;
+        self.expanded = false;
+        self.hovered = None;
+        self.layout = ScreenDrawBarLayout::compute(self.state.scale, false, self.orientation);
+        let (x, y) = match self.collapsed_anchor.take() {
+            Some(anchor) => (anchor.x, anchor.y),
+            None => match self.orientation {
+                DockOrientation::Vertical => (dock.right() - self.layout.width, dock.y),
+                DockOrientation::Horizontal => (dock.x, dock.y),
+            },
+        };
+        self.clamp_pos(x, y)
+    }
+
+    /// 换成横向或竖向，返回展开状态下的新位置（收起时位置不变，返回 `None`）。
+    pub fn set_orientation(
+        &mut self,
+        next: DockOrientation,
+        dock: PhysicalRect,
+    ) -> Option<(i32, i32)> {
+        self.orientation = next;
+        self.hovered = None;
+        self.layout = ScreenDrawBarLayout::compute(self.state.scale, self.expanded, next);
+        self.expanded.then(|| {
+            let x = if self.on_right_half(dock) {
+                dock.right() - self.layout.width
+            } else {
+                dock.x
+            };
+            self.clamp_pos(x, dock.y)
+        })
+    }
+
+    /// 画出工具栏或图标，`bgra` 会调整到当前尺寸。
+    pub fn render_toolbar(
+        &mut self,
+        palette: &UiPalette,
+        bgra: &mut Vec<u8>,
+        texts: &mut Vec<TextRun>,
+    ) {
+        bgra.resize(
+            self.layout.width as usize * self.layout.height as usize * 4,
+            0,
+        );
+        render_toolbar_themed(
+            &self.layout,
+            &self.state,
+            self.expanded,
+            self.hovered,
+            palette,
+            bgra,
+            texts,
+        );
+        if self.expanded {
+            self.fade = 1.0;
+            self.fading = false;
+        } else if self.fade < 0.999 {
+            // 预乘 Alpha：四个通道一起乘，整个图标均匀变淡。
+            let k = (self.fade.clamp(0.0, 1.0) * 256.0) as u32;
+            for b in bgra.iter_mut() {
+                *b = ((*b as u32 * k) >> 8) as u8;
+            }
+        }
+    }
+
+    pub fn tooltip(&self, btn: ToolbarBtn) -> (&'static str, &'static [&'static str]) {
+        toolbar_tooltip_spec(btn, &self.state, self.expanded, self.orientation)
+    }
+
+    /// 提示贴在按钮侧边（竖向工具坞与图标），否则弹在上下方。
+    pub fn tooltip_beside(&self) -> bool {
+        !self.expanded || self.orientation == DockOrientation::Vertical
+    }
+
+    fn caret_visible(&self, now_ms: u64) -> bool {
+        self.state.text_draft.is_some() && (now_ms / CARET_BLINK_MS).is_multiple_of(2)
+    }
+
+    /// 即将画一帧画布：返回这一帧是否画输入光标。
+    pub fn begin_frame(&mut self, now_ms: u64) -> bool {
+        self.last_caret_visible = self.caret_visible(now_ms);
+        self.last_caret_visible
+    }
+
+    /// 画布上是否有会自己变化的内容。
+    pub fn needs_animation(&self) -> bool {
+        !self.state.laser_strokes.is_empty()
+            || self.state.spotlight.enabled
+            || self.state.text_draft.is_some()
+    }
+
+    /// 推进动画，返回画布是否需要重画。
+    pub fn tick(&mut self, now_ms: u64, cursor: PhysicalPoint) -> bool {
+        let laser = self.state.tick_laser(now_ms);
+        let spotlight = self.state.update_spotlight_cursor(cursor);
+        let caret = self.state.text_draft.is_some()
+            && self.caret_visible(now_ms) != self.last_caret_visible;
+        laser || spotlight || caret
+    }
+
+    /// 重新开始等待闲置。
+    pub fn restart_idle(&mut self) {
+        self.fading = false;
+    }
+
+    /// 恢复不透明，返回是否需要重绘。
+    pub fn wake(&mut self) -> bool {
+        self.fading = false;
+        let redraw = self.fade < 0.999;
+        self.fade = 1.0;
+        redraw
+    }
+
+    pub fn fade_tick(&mut self, cursor_over: bool) -> FadeStep {
+        if self.expanded || self.dragging || cursor_over {
+            return FadeStep::Stop {
+                redraw: self.wake(),
+            };
+        }
+        let started = !self.fading;
+        self.fading = true;
+        self.fade = (self.fade - FADE_STEP).max(FADE_IDLE_ALPHA);
+        FadeStep::Fade {
+            started,
+            done: self.fade <= FADE_IDLE_ALPHA,
+        }
+    }
+
+    /// 更新悬停的按钮，返回是否有变化。
+    pub fn hover(&mut self, pt: PhysicalPoint) -> bool {
+        let next = self.layout.hit_test(pt);
+        let changed = next != self.hovered;
+        self.hovered = next;
+        changed
+    }
+
+    /// 按下左键。`pt` 为窗口内坐标，`cursor` 与 `window` 为屏幕坐标。
+    pub fn press(
+        &mut self,
+        pt: PhysicalPoint,
+        cursor: PhysicalPoint,
+        window: PhysicalPoint,
+    ) -> DockPress {
+        self.tip_pending = None;
+        if !self.expanded || self.layout.header_rect.contains(pt) {
+            self.dragging = true;
+            self.drag_moved = false;
+            self.drag_origin = cursor;
+            self.drag_window = window;
+            return DockPress::Drag;
+        }
+        self.layout
+            .hit_test(pt)
+            .map_or(DockPress::None, DockPress::Button)
+    }
+
+    /// 拖动中：超过阈值后返回窗口的新位置。
+    pub fn drag_to(&mut self, cursor: PhysicalPoint) -> Option<(i32, i32)> {
+        let (dx, dy) = (cursor.x - self.drag_origin.x, cursor.y - self.drag_origin.y);
+        if dx.abs() > DRAG_THRESHOLD_PX || dy.abs() > DRAG_THRESHOLD_PX {
+            self.drag_moved = true;
+            self.collapsed_anchor = None;
+        }
+        self.drag_moved
+            .then(|| (self.drag_window.x + dx, self.drag_window.y + dy))
+    }
+
+    /// 松开左键，返回这次是否算点击（没有拖动过）。
+    pub fn release(&mut self) -> bool {
+        let click = self.dragging && !self.drag_moved;
+        self.dragging = false;
+        self.drag_moved = false;
+        click
+    }
+
+    pub fn right_click(&mut self, pt: PhysicalPoint) -> DockRightClick {
+        if self.expanded {
+            match self.layout.hit_test(pt) {
+                Some(ToolbarBtn::Tool(DrawTool::Shape)) => return DockRightClick::ShapeMenu,
+                Some(ToolbarBtn::Color(idx)) => {
+                    self.state.toggle_color_layer(idx);
+                    return DockRightClick::ColorLayer;
+                }
+                _ => {}
+            }
+        }
+        DockRightClick::DockMenu
+    }
+
+    /// 执行只影响画笔状态的按钮；展开、收起与换方向由宿主处理。
+    pub fn apply_button(&mut self, btn: ToolbarBtn, cursor: PhysicalPoint) {
+        let state = &mut self.state;
+        match btn {
+            ToolbarBtn::ClickThrough => {
+                if !state.click_through {
+                    state.toggle_click_through();
+                }
+            }
+            ToolbarBtn::Tool(DrawTool::Shape) => state.activate_or_cycle_shape(),
+            ToolbarBtn::Tool(tool) => state.select_tool(tool),
+            ToolbarBtn::Size(idx) => state.select_size(idx),
+            ToolbarBtn::Color(idx) => state.select_or_toggle_color(idx),
+            ToolbarBtn::BoardCycle => state.cycle_board(),
+            ToolbarBtn::ToggleInkVisible => state.toggle_ink_visible(),
+            ToolbarBtn::Spotlight => state.toggle_spotlight(cursor),
+            ToolbarBtn::Undo => {
+                state.undo();
+            }
+            ToolbarBtn::Redo => {
+                state.redo();
+            }
+            ToolbarBtn::Clear => {
+                state.clear_all();
+            }
+            ToolbarBtn::ToggleExpand | ToolbarBtn::ToggleOrientation | ToolbarBtn::Collapse => {}
+        }
+    }
+
+    /// 滚轮：聚光灯开启时调半径，否则换笔粗。返回工具栏是否需要重绘。
+    pub fn wheel(&mut self, up: bool) -> bool {
+        if self.state.spotlight.enabled {
+            self.state.adjust_spotlight_radius(if up { 1 } else { -1 });
+            false
+        } else {
+            self.state.cycle_size();
+            true
+        }
+    }
+
+    /// 画布上的按键（Windows 虚拟键码）。返回 `None` 表示不处理。
+    pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool) -> Option<DockCommand> {
+        const BACK: u16 = 0x08;
+        const TAB: u16 = 0x09;
+        const ENTER: u16 = 0x0D;
+        const ESC: u16 = 0x1B;
+        if self.state.text_draft.is_some() {
+            match vk {
+                ESC => {
+                    self.state.commit_text();
+                }
+                ENTER if ctrl => {
+                    self.state.commit_text();
+                }
+                ENTER => {
+                    self.state.newline_text();
+                }
+                BACK => {
+                    self.state.backspace_text();
+                }
+                _ => return None,
+            }
+            return Some(DockCommand::Redraw);
+        }
+        // 再按一次正在用的工具的键会回到光标。
+        let tool = |t: DrawTool| {
+            if !self.state.click_through && self.state.tool == t {
+                DockCommand::EnterCursor
+            } else {
+                DockCommand::Press(ToolbarBtn::Tool(t))
+            }
+        };
+        Some(match vk {
+            // Epic Pen 式：Esc 回到光标（鼠标操作桌面），墨迹与工具栏都保留。
+            ESC => DockCommand::EnterCursor,
+            TAB => DockCommand::ToggleClickThrough,
+            0x5A if ctrl && shift => DockCommand::Press(ToolbarBtn::Redo),
+            0x5A if ctrl => DockCommand::Press(ToolbarBtn::Undo),
+            0x59 if ctrl => DockCommand::Press(ToolbarBtn::Redo),
+            0x31 => tool(DrawTool::Pen),
+            0x32 => tool(DrawTool::Highlighter),
+            0x33 => tool(DrawTool::Laser),
+            // 形状键重复按是在各形状间轮换。
+            0x34 => DockCommand::Press(ToolbarBtn::Tool(DrawTool::Shape)),
+            0x35 => tool(DrawTool::Text),
+            0x36 => tool(DrawTool::Eraser),
+            0x42 => DockCommand::Press(ToolbarBtn::BoardCycle),
+            0x48 => DockCommand::Press(ToolbarBtn::ToggleInkVisible),
+            0x53 => DockCommand::Press(ToolbarBtn::Spotlight),
+            0x43 => DockCommand::Press(ToolbarBtn::Clear),
+            _ => return None,
+        })
+    }
+
+    pub fn shape_menu(&self) -> Vec<PopupEntry> {
+        DrawShapeKind::ALL
+            .iter()
+            .enumerate()
+            .map(|(idx, &kind)| PopupEntry::Item {
+                cmd: CMD_SHAPE_BASE + idx,
+                label: kind.label().to_string(),
+                checked: kind == self.state.shape_kind,
+                icon: Some(match kind {
+                    DrawShapeKind::Line => PopupIcon::ShapeLine,
+                    DrawShapeKind::Arrow => PopupIcon::ShapeArrow,
+                    DrawShapeKind::Circle => PopupIcon::ShapeCircle,
+                    DrawShapeKind::Ellipse => PopupIcon::ShapeEllipse,
+                    DrawShapeKind::Rect => PopupIcon::ShapeRect,
+                }),
+            })
+            .collect()
+    }
+
+    pub fn dock_menu(&self) -> Vec<PopupEntry> {
+        let item = |cmd: usize, label: &str| PopupEntry::Item {
+            cmd,
+            label: label.to_string(),
+            checked: false,
+            icon: None,
+        };
+        vec![
+            item(
+                CMD_TOGGLE_EXPAND,
+                if self.expanded {
+                    tr!("收起为悬浮图标", "Collapse to floating icon")
+                } else {
+                    tr!("展开画笔面板", "Open pen panel")
+                },
+            ),
+            item(
+                CMD_TOGGLE_ORIENTATION,
+                match self.orientation {
+                    DockOrientation::Vertical => {
+                        tr!("切换为横向工具栏", "Switch to horizontal toolbar")
+                    }
+                    DockOrientation::Horizontal => {
+                        tr!("切换为竖向工具坞", "Switch to vertical dock")
+                    }
+                },
+            ),
+            PopupEntry::Separator,
+            item(CMD_HIDE_DOCK, tr!("隐藏桌面悬浮图标", "Hide floating icon")),
+        ]
+    }
+}
+
+/// 把两个右键菜单的命令号翻译成操作。
+pub fn menu_command(cmd: usize) -> Option<DockCommand> {
+    match cmd {
+        CMD_TOGGLE_EXPAND => Some(DockCommand::Press(ToolbarBtn::ToggleExpand)),
+        CMD_TOGGLE_ORIENTATION => Some(DockCommand::ToggleOrientation),
+        CMD_HIDE_DOCK => Some(DockCommand::Hide),
+        _ => DrawShapeKind::ALL
+            .get(cmd.checked_sub(CMD_SHAPE_BASE)?)
+            .map(|&kind| DockCommand::PickShape(kind)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dock(orientation: DockOrientation) -> DockModel {
+        DockModel::new(PhysicalRect::new(0, 0, 1920, 1080), 1.0, orientation)
+    }
+
+    fn rect_at(m: &DockModel, (x, y): (i32, i32)) -> PhysicalRect {
+        PhysicalRect::new(x, y, m.layout.width as u32, m.layout.height as u32)
+    }
+
+    #[test]
+    fn collapsing_returns_to_where_the_icon_was() {
+        for orientation in [DockOrientation::Vertical, DockOrientation::Horizontal] {
+            let mut m = dock(orientation);
+            let start = m.initial_pos();
+            let icon = rect_at(&m, start);
+            let pos = m.expand(icon);
+            let open = rect_at(&m, pos);
+            assert!(open.x >= EDGE && open.right() <= 1920 - EDGE);
+            assert!(open.y >= EDGE && open.bottom() <= 1080 - EDGE);
+            assert_eq!(m.collapse(open), start);
+        }
+    }
+
+    #[test]
+    fn dragging_past_the_threshold_forgets_the_old_icon_position() {
+        let mut m = dock(DockOrientation::Vertical);
+        let pos = m.expand(rect_at(&m, m.initial_pos()));
+        let header = m.layout.header_rect;
+        let at = PhysicalPoint::new(header.x + 1, header.y + 1);
+        let window = PhysicalPoint::new(pos.0, pos.1);
+        let p = |x, y| PhysicalPoint::new(x, y);
+        assert_eq!(m.press(at, p(500, 500), window), DockPress::Drag);
+        assert_eq!(m.drag_to(p(503, 500)), None);
+        assert_eq!(m.drag_to(p(400, 520)), Some((pos.0 - 100, pos.1 + 20)));
+        assert!(!m.release());
+        let moved = rect_at(&m, (pos.0 - 100, pos.1 + 20));
+        let (x, y) = m.collapse(moved);
+        assert_eq!((x + m.layout.width, y), (moved.right(), moved.y));
+    }
+
+    #[test]
+    fn pressing_the_active_tool_key_returns_to_the_cursor() {
+        let mut m = dock(DockOrientation::Vertical);
+        m.expand(rect_at(&m, m.initial_pos()));
+        m.state.select_tool(DrawTool::Laser);
+        assert_eq!(m.key(0x33, false, false), Some(DockCommand::EnterCursor));
+        assert_eq!(
+            m.key(0x31, false, false),
+            Some(DockCommand::Press(ToolbarBtn::Tool(DrawTool::Pen)))
+        );
+        assert_eq!(
+            m.key(0x5A, true, true),
+            Some(DockCommand::Press(ToolbarBtn::Redo))
+        );
+        assert_eq!(m.key(0x5A, false, false), None);
+    }
+
+    #[test]
+    fn idle_icon_fades_and_wakes() {
+        let mut m = dock(DockOrientation::Vertical);
+        assert_eq!(
+            m.fade_tick(false),
+            FadeStep::Fade {
+                started: true,
+                done: false
+            }
+        );
+        let mut steps = 1;
+        while m.fade_tick(false)
+            != (FadeStep::Fade {
+                started: false,
+                done: true,
+            })
+        {
+            steps += 1;
+            assert!(steps < 20);
+        }
+        assert_eq!(m.fade_tick(true), FadeStep::Stop { redraw: true });
+        assert_eq!(m.fade_tick(true), FadeStep::Stop { redraw: false });
+    }
+
+    #[test]
+    fn menu_commands_round_trip() {
+        let m = dock(DockOrientation::Vertical);
+        for (entry, &kind) in m.shape_menu().iter().zip(DrawShapeKind::ALL.iter()) {
+            let PopupEntry::Item { cmd, .. } = entry else {
+                panic!("shape menu has only items");
+            };
+            assert_eq!(menu_command(*cmd), Some(DockCommand::PickShape(kind)));
+        }
+        assert_eq!(menu_command(0), None);
+        assert_eq!(menu_command(CMD_SHAPE_BASE + 99), None);
+    }
+}
