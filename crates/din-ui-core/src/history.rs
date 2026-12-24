@@ -33,9 +33,34 @@ fn png_size(path: &Path) -> Option<(u32, u32)> {
     (head.starts_with(b"\x89PNG\r\n\x1a\n") && tail == TAIL).then(|| (side(16), side(20)))
 }
 
-/// 索引的最后一行。没有它说明索引丢了、写坏了，或来自更早的版本，都要核对一遍文件夹；
-/// 更早的版本读到这一行会跳过。
+/// 索引的最后一行，用来看出索引有没有写完；更早的版本读到这一行会跳过。
 const INDEX_END: &str = "end";
+
+/// 从文件夹里找回来的截图。它们不算进保留张数，也不会被自动清理，只能由用户删除。
+pub const RECOVERED: &str = "找回";
+
+/// 索引是否完整。更早的版本没有结束标记，只要每一行都完整就算数：
+/// 升级时去扫文件夹，会冒出一批早已不在列表里的旧图。
+fn is_complete(index: &str) -> bool {
+    index.lines().any(|line| line == INDEX_END)
+        || (index.ends_with('\n') && index.lines().all(|line| parse_line(line).is_some()))
+}
+
+/// 一行索引，图片路径原样返回。
+fn parse_line(line: &str) -> Option<HistoryEntry> {
+    let parts: Vec<&str> = line.split('\t').collect();
+    if parts.len() < 6 {
+        return None;
+    }
+    Some(HistoryEntry {
+        id: parts[0].parse().ok()?,
+        timestamp: parts[1].parse().ok()?,
+        width: parts[2].parse().ok()?,
+        height: parts[3].parse().ok()?,
+        kind: parts[4].to_string(),
+        path: PathBuf::from(parts[5]),
+    })
+}
 
 /// 后台归档和历史窗口各开各的仓库，改索引时必须先拿到它，再读最新内容、改、写回。
 static INDEX: Mutex<()> = Mutex::new(());
@@ -88,52 +113,29 @@ impl HistoryStore {
     fn read_index(&mut self) {
         self.entries.clear();
         let content = fs::read_to_string(self.index_path()).unwrap_or_default();
-        let complete = content.lines().any(|line| line == INDEX_END);
         let mut any_remapped = false;
-        for line in content.lines() {
-            let parts: Vec<&str> = line.split('\t').collect();
-            if parts.len() < 6 {
-                continue;
-            }
-            let (Ok(id), Ok(ts), Ok(w), Ok(h)) = (
-                parts[0].parse::<u64>(),
-                parts[1].parse::<u64>(),
-                parts[2].parse::<u32>(),
-                parts[3].parse::<u32>(),
-            ) else {
-                continue;
-            };
-            let raw_path = PathBuf::from(parts[5]);
-            let path = if raw_path.is_file() {
-                raw_path
-            } else if let Some(name) = raw_path.file_name() {
-                let relocated = self.root.join(name);
-                if relocated.is_file() {
-                    any_remapped = true;
+        for mut entry in content.lines().filter_map(parse_line) {
+            if !entry.path.is_file() {
+                // 数据目录搬过，图片在现在的文件夹里。
+                let Some(name) = entry.path.file_name() else {
+                    continue;
+                };
+                entry.path = self.root.join(name);
+                if !entry.path.is_file() {
+                    continue;
                 }
-                relocated
-            } else {
-                raw_path
-            };
-            if path.is_file() {
-                self.entries.push(HistoryEntry {
-                    id,
-                    timestamp: ts,
-                    width: w,
-                    height: h,
-                    kind: parts[4].to_string(),
-                    path,
-                });
+                any_remapped = true;
             }
+            self.entries.push(entry);
         }
         // 索引丢了或写坏了，图片还在：从文件夹里找回来。
-        let recovered = !complete && self.recover_from_folder();
+        let recovered = !is_complete(&content) && self.recover_from_folder();
         if any_remapped || recovered {
             self.save_index();
         }
     }
 
-    /// 把文件夹里没登记的截图补进列表，返回是否找到。类型没有记在图片里，统一算“截图”。
+    /// 把文件夹里没登记的截图补进列表，返回是否找到。
     fn recover_from_folder(&mut self) -> bool {
         let known = self.entries.len();
         for file in fs::read_dir(&self.root).into_iter().flatten().flatten() {
@@ -152,7 +154,7 @@ impl HistoryStore {
                     timestamp: id / 1000,
                     width,
                     height,
-                    kind: "截图".into(),
+                    kind: RECOVERED.into(),
                     path,
                 };
                 insert_by_key(&mut self.entries, entry, |e| std::cmp::Reverse(e.id));
@@ -179,7 +181,7 @@ impl HistoryStore {
         let _ = write_atomic(&self.index_path(), out.as_bytes());
     }
 
-    /// 归档一条新的截图记录并按 `limit` 裁剪过期记录。
+    /// 归档一条新的截图记录并按 `limit` 裁剪过期记录（找回的不算）。
     pub fn record_frame(
         &mut self,
         frame: &CapturedFrame,
@@ -224,11 +226,17 @@ impl HistoryStore {
         self.entries.insert(0, entry.clone());
 
         let max_keep = limit.max(5);
-        while self.entries.len() > max_keep {
-            if let Some(old) = self.entries.pop() {
-                let _ = fs::remove_file(old.path);
+        let mut kept = 0;
+        self.entries.retain(|e| {
+            if e.kind == RECOVERED {
+                return true;
             }
-        }
+            kept += 1;
+            if kept > max_keep {
+                let _ = fs::remove_file(&e.path);
+            }
+            kept <= max_keep
+        });
         self.save_index();
         Ok(entry)
     }
@@ -317,7 +325,7 @@ mod tests {
         let first = &rebuilt.entries()[0];
         assert_eq!(
             (first.width, first.height, first.kind.as_str()),
-            (8, 6, "截图")
+            (8, 6, RECOVERED)
         );
 
         // 清空、截断一半、变成全零。
@@ -334,6 +342,57 @@ mod tests {
         assert_eq!(ids(&HistoryStore::open(dir.clone())), before[1..]);
         store.clear();
         assert!(HistoryStore::open(dir.clone()).entries().is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// v0.6.35 及更早版本写的索引没有结束标记。
+    fn as_old_index(dir: &Path) -> String {
+        let index = fs::read_to_string(dir.join("index.tsv")).unwrap();
+        let old = index.replace("end\n", "");
+        fs::write(dir.join("index.tsv"), &old).unwrap();
+        old
+    }
+
+    #[test]
+    fn upgrading_keeps_unlisted_and_recovered_images() {
+        let dir = std::env::temp_dir().join(format!("din_hist_upgrade_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let bounds = PhysicalRect::new(0, 0, 8, 6);
+        let frame = CapturedFrame::new(bounds, vec![9; 8 * 6 * 4]).unwrap();
+        let mut store = HistoryStore::open(dir.clone());
+        for _ in 0..5 {
+            store.record_frame(&frame, "复制", 5).unwrap();
+        }
+        // 很久以前就不在列表里的图片。
+        let stray: Vec<PathBuf> = (1..=8).map(|i| dir.join(format!("shot_{i}.png"))).collect();
+        for path in &stray {
+            fs::copy(&store.entries()[0].path, path).unwrap();
+        }
+        let on_disk = || stray.iter().filter(|p| p.is_file()).count();
+
+        // 旧索引是完整的：列表不变，再截图也不碰列表外的图片。
+        let old = as_old_index(&dir);
+        let mut store = HistoryStore::open(dir.clone());
+        assert_eq!(store.entries().len(), 5);
+        store.record_frame(&frame, "复制", 5).unwrap();
+        assert_eq!((store.entries().len(), on_disk()), (5, 8));
+
+        // 旧索引少了一截：图片全部找回，之后再截图也不会自动删掉它们。
+        fs::write(dir.join("index.tsv"), &old[..old.len() - 9]).unwrap();
+        let mut store = HistoryStore::open(dir.clone());
+        let recovered =
+            |s: &HistoryStore| s.entries().iter().filter(|e| e.kind == RECOVERED).count();
+        let found = recovered(&store);
+        assert!(found >= 8, "{found}");
+        for _ in 0..9 {
+            store.record_frame(&frame, "复制", 5).unwrap();
+        }
+        assert_eq!((recovered(&store), on_disk()), (found, 8));
+        assert_eq!(store.entries().len(), found + 5);
+
+        // 用户自己清空时一并删掉。
+        store.clear();
+        assert_eq!(on_disk(), 0);
         let _ = fs::remove_dir_all(dir);
     }
 }
