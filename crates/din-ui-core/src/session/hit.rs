@@ -136,7 +136,7 @@ impl CaptureSession {
                 return Some(PolylineHit::CurveControl(seg_idx));
             }
         }
-        let tol = (self.canvas.thickness * 0.5 + 6.0).max(9.0);
+        let tol = self.canvas.line_grab(self.canvas.thickness, 6.0);
         for (seg_idx, w) in pts.windows(2).enumerate() {
             let ctrl = controls.get(seg_idx).copied().flatten();
             if crate::canvas::dist_to_quad_bezier(pt, w[0], ctrl, w[1]) <= tol {

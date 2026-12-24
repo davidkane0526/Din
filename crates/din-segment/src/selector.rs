@@ -160,6 +160,11 @@ impl Selector {
         more
     }
 
+    /// 当前这一层是整片背景，不是物体。
+    pub fn is_backdrop(&self) -> bool {
+        self.picker.is_backdrop(self.level)
+    }
+
     /// 取当前这一层的选区。`image` 为真时连抠好的图一起给出。
     pub fn cutout(&mut self, view: View, image: bool) -> Cutout {
         let mut m = self.picker.mask(self.area.x1 - self.area.x0, self.level);

@@ -42,7 +42,8 @@ impl AnnotationCanvas {
     pub fn active_polyline_with_controls(
         &self,
     ) -> Option<(&[PhysicalPoint], &[Option<PhysicalPoint>])> {
-        if self.active_tool != Some(ToolKind::Polyline) || self.polyline_draft.is_some() {
+        let ours = self.active_tool.is_some_and(ToolKind::makes_polyline);
+        if !ours || self.polyline_draft.is_some() {
             return None;
         }
         match self.last_drawn_index.and_then(|i| self.items.get(i)) {
@@ -50,6 +51,15 @@ impl AnnotationCanvas {
                 points, controls, ..
             }) if points.len() >= 2 => Some((points.as_slice(), controls.as_slice())),
             _ => None,
+        }
+    }
+
+    /// 离线多近算抓住了线。描边工具收得紧，小物体里面才点得到。
+    pub fn line_grab(&self, thickness: f32, slack: f32) -> f32 {
+        if self.active_tool == Some(ToolKind::Trace) {
+            thickness * 0.5 + 2.0
+        } else {
+            (thickness * 0.5 + slack).max(slack + 3.0)
         }
     }
 
@@ -62,7 +72,7 @@ impl AnnotationCanvas {
                 thickness,
                 ..
             } => {
-                let tol = (*thickness * 0.5 + 8.0).max(11.0);
+                let tol = self.line_grab(*thickness, 8.0);
                 points.windows(2).enumerate().any(|(seg_idx, w)| {
                     let ctrl = controls.get(seg_idx).copied().flatten();
                     dist_to_quad_bezier(pt, w[0], ctrl, w[1]) <= tol

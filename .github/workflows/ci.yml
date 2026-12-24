@@ -310,7 +310,7 @@ jobs:
           Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English), exit code $($p.ExitCode)%0A" + ($lines -join '%0A'))
           # 少拍一张、中途退出，或 Aero 下的翻译文字看不清，都算失败。
           $problems = @()
-          $expected = 208
+          $expected = 210
           if ($shots -lt $expected) { $problems += "只有 $shots 张截图，应有 $expected 张" }
           if (-not (Test-Path $done)) { $problems += '截图脚本没有走完' }
           if ($p.ExitCode -ne 0) { $problems += "退出码 $($p.ExitCode)" }
@@ -325,8 +325,8 @@ jobs:
           $smart = Join-Path $dir 'smart.txt'
           $picks = if (Test-Path $smart) { @(Get-Content -LiteralPath $smart -Encoding utf8) } else { @() }
           Write-Host ("::notice title=Smart select::" + ($picks -join '%0A'))
-          # 中英文各走四步：点选、往外、往里、描边。
-          if ($picks.Count -ne 8 -or @($picks | Where-Object { $_ -notlike "ok*" }).Count -gt 0) { $problems += '智能选区没有选对' }
+          # 中英文各走五步：点选、往外、往里、只选中不描边、描边工具。
+          if ($picks.Count -ne 10 -or @($picks | Where-Object { $_ -notlike "ok*" }).Count -gt 0) { $problems += '智能选区没有选对' }
           if ($problems.Count -gt 0) {
             Write-Host ("::error title=UI snapshots::" + ($problems -join '%0A'))
             exit 1

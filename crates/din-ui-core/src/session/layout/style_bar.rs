@@ -72,7 +72,7 @@ impl CaptureSession {
                 specs.push(None);
                 push_colors(&mut specs);
             }
-            ToolKind::Pen | ToolKind::Polyline => {
+            ToolKind::Pen | ToolKind::Polyline | ToolKind::Trace => {
                 specs.push(Some((
                     StyleWidget::LineStylePill,
                     (74.0 * scale).round() as i32,

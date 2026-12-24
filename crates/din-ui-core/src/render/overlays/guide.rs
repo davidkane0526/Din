@@ -87,10 +87,7 @@ pub fn compute_shortcut_guide_layout(
             ),
         ),
         ("Tab", tab_desc),
-        (
-            "Q / E",
-            tr!("点选物体 / 描出轮廓", "Select an object / outline it"),
-        ),
+        ("Q", tr!("智能选区，点选物体", "Click to select an object")),
         (", / .", tr!("查看截图历史记录", "View screenshot history")),
         (
             "R / Shift+R",

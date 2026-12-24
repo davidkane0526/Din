@@ -27,7 +27,6 @@ const PERIOD: u16 = 0xBE;
 const A: u16 = b'A' as u16;
 const C: u16 = b'C' as u16;
 const D: u16 = b'D' as u16;
-const E: u16 = b'E' as u16;
 const G: u16 = b'G' as u16;
 const L: u16 = b'L' as u16;
 const M: u16 = b'M' as u16;
@@ -235,6 +234,7 @@ impl CaptureSession {
             match vk {
                 0x32 => self.select_arrow_group_tool(ToolKind::Polyline),
                 0x33 => self.select_arrow_group_tool(ToolKind::Arrow),
+                0x34 => self.select_arrow_group_tool(ToolKind::Trace),
                 0x38 => self.select_text_group_tool(ToolKind::Text),
                 MINUS => self.select_text_group_tool(ToolKind::Watermark),
                 _ => return self.plain_shortcut(vk, ctrl, shift),
@@ -264,7 +264,6 @@ impl CaptureSession {
                 }
             }
             Q if !ctrl && self.toggle_smart() => KeyAction::QuerySnap,
-            E if !ctrl && self.outline_cut() => KeyAction::SelectionChanged,
             Z if ctrl => redraw_if(self.canvas.undo()),
             Y if ctrl => redraw_if(self.canvas.redo()),
             SHIFT => {

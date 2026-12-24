@@ -9,7 +9,7 @@ use crate::widgets::fit_width;
 use din_core::{tr, PhysicalPoint, PhysicalRect};
 
 impl CaptureSession {
-    /// 箭头/折线 或 文本/水印 组合按钮的 PixPin 风格悬浮下拉切换菜单（默认在工具栏上方弹出，空间不足时下翻）。
+    /// 箭头/折线/描边 或 文本/水印 组合按钮的 PixPin 风格悬浮下拉切换菜单（默认在工具栏上方弹出，空间不足时下翻）。
     pub fn toolbar_menu_layout(&self) -> Option<ToolbarMenuLayout> {
         if !matches!(
             self.toolbar_menu,
@@ -25,11 +25,20 @@ impl CaptureSession {
         let pad = (6.0 * scale).round() as i32;
         let row_h = (30.0 * scale).round() as i32;
         let row_gap = (2.0 * scale).round() as i32;
-        // 图标 36 + 快捷键 54 + 右边距 8 之外留给文字。
-        let labels = match self.toolbar_menu {
-            ToolbarMenu::ArrowGroup => [tr!("箭头", "Arrow"), tr!("折线", "Polyline")],
-            _ => [tr!("文本", "Text"), tr!("水印", "Watermark")],
+        let tools: &[_] = match self.toolbar_menu {
+            ToolbarMenu::ArrowGroup => &[
+                (ToolKind::Arrow, tr!("箭头", "Arrow"), "Shift+3"),
+                (ToolKind::Polyline, tr!("折线", "Polyline"), "Shift+2"),
+                (ToolKind::Trace, tr!("描边", "Outline"), "Shift+4"),
+            ],
+            _ => &[
+                (ToolKind::Text, tr!("文本", "Text"), "Shift+8"),
+                (ToolKind::Watermark, tr!("水印", "Watermark"), "Shift+-"),
+            ],
         };
+        let count = tools.len() as i32;
+        // 图标 36 + 快捷键 54 + 右边距 8 之外留给文字。
+        let labels: Vec<_> = tools.iter().map(|t| t.1).collect();
         let item_w = fit_width(
             (158.0 * scale).round() as i32,
             &labels,
@@ -38,7 +47,7 @@ impl CaptureSession {
             scale,
         );
         let menu_w = item_w + pad * 2;
-        let menu_h = pad * 2 + row_h * 2 + row_gap;
+        let menu_h = pad * 2 + row_h * count + row_gap * (count - 1);
         let gap_y = (8.0 * scale).round() as i32;
 
         let anchor_btn = match self.toolbar_menu {
@@ -54,24 +63,13 @@ impl CaptureSession {
             (bar.bar_rect.bottom() + gap_y).min((mb.bottom() - menu_h - 8).max(mb.y + 8))
         };
 
-        let r0 = PhysicalRect::new(mx + pad, my + pad, item_w as u32, row_h as u32);
-        let r1 = PhysicalRect::new(
-            mx + pad,
-            my + pad + row_h + row_gap,
-            item_w as u32,
-            row_h as u32,
-        );
-        let items = match self.toolbar_menu {
-            ToolbarMenu::ArrowGroup => [
-                (ToolKind::Arrow, tr!("箭头", "Arrow"), "Shift+3", r0),
-                (ToolKind::Polyline, tr!("折线", "Polyline"), "Shift+2", r1),
-            ],
-            ToolbarMenu::TextGroup => [
-                (ToolKind::Text, tr!("文本", "Text"), "Shift+8", r0),
-                (ToolKind::Watermark, tr!("水印", "Watermark"), "Shift+-", r1),
-            ],
-            ToolbarMenu::None | ToolbarMenu::ShapeGroup | ToolbarMenu::Qr => return None,
-        };
+        let items = (tools.iter().zip(0..))
+            .map(|(&(tool, label, shortcut), i)| {
+                let y = my + pad + i * (row_h + row_gap);
+                let row = PhysicalRect::new(mx + pad, y, item_w as u32, row_h as u32);
+                (tool, label, shortcut, row)
+            })
+            .collect();
         Some(ToolbarMenuLayout {
             kind: self.toolbar_menu,
             rect: PhysicalRect::new(mx, my, menu_w as u32, menu_h as u32),
@@ -230,9 +228,9 @@ impl CaptureSession {
             || self.qr_menu_layout().is_some_and(|m| m.rect.contains(pt))
     }
 
-    /// 切换箭头/折线工具组中的子工具并立即激活（供下拉菜单及 Shift+2 / Shift+3 快捷键调用）。
+    /// 切换箭头/折线/描边工具组中的子工具并立即激活（供下拉菜单及 Shift+2 / 3 / 4 快捷键调用）。
     pub fn select_arrow_group_tool(&mut self, tool: ToolKind) {
-        if !matches!(tool, ToolKind::Arrow | ToolKind::Polyline) {
+        if tool != ToolKind::Arrow && !tool.makes_polyline() {
             return;
         }
         self.arrow_group_tool = tool;

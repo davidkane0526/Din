@@ -220,12 +220,16 @@ impl ToolbarAction {
             Self::Tool(ToolKind::Pen) => (tr!("画笔", "Pen"), &[]),
             Self::Tool(ToolKind::Arrow) => (tr!("箭头", "Arrow"), &["Shift", "3"]),
             Self::Tool(ToolKind::Polyline) => (tr!("折线", "Polyline"), &["Shift", "2"]),
+            Self::Tool(ToolKind::Trace) => (tr!("描边", "Outline an object"), &["Shift", "4"]),
             Self::Tool(ToolKind::Text) => (tr!("文本", "Text"), &["Shift", "8"]),
             Self::Tool(ToolKind::Watermark) => (tr!("水印", "Watermark"), &["Shift", "-"]),
             Self::Tool(ToolKind::Step) => (tr!("序列号", "Step number"), &[]),
             Self::Tool(ToolKind::Mosaic) => (tr!("马赛克", "Mosaic"), &[]),
             Self::Tool(ToolKind::Eraser) => (tr!("橡皮擦", "Eraser"), &[]),
-            Self::ToggleArrowMenu => (tr!("切换箭头 / 折线", "Arrow / polyline"), &[]),
+            Self::ToggleArrowMenu => (
+                tr!("切换箭头 / 折线 / 描边", "Arrow / polyline / outline"),
+                &[],
+            ),
             Self::ToggleTextMenu => (tr!("切换文本 / 水印", "Text / watermark"), &[]),
             Self::SelectShapeKind(_)
             | Self::SelectArrowGroupTool(_)
@@ -262,7 +266,7 @@ pub struct ToolbarLayout {
 pub struct ToolbarMenuLayout {
     pub kind: ToolbarMenu,
     pub rect: PhysicalRect,
-    pub items: [(ToolKind, &'static str, &'static str, PhysicalRect); 2],
+    pub items: Vec<(ToolKind, &'static str, &'static str, PhysicalRect)>,
 }
 
 pub struct ShapeMenuLayout {

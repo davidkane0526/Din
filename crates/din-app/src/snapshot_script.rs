@@ -78,7 +78,7 @@ enum Step {
     CaptureTool(ToolKind, StylePopover),
     CaptureMenu(ToolbarMenu),
     CapturePicker,
-    /// 智能选区：贴图、截图、按 Q、点选、滚轮换层、按 E，一步一张。
+    /// 智能选区和描边工具：贴图、截图、按 Q、点选、滚轮换层、选描边工具、点物体。
     CaptureSmart(u8),
     RecordBar,
     RecordPopup(usize),
@@ -159,8 +159,8 @@ fn steps() -> Vec<Step> {
         v.push(Step::Escape);
         v.push(Step::CloseAll);
         if theme == "light" {
-            v.extend((0..8).map(Step::CaptureSmart));
-            v.extend([Step::Escape; 3]);
+            v.extend((0..9).map(Step::CaptureSmart));
+            v.extend([Step::Escape; 4]);
             v.push(Step::CloseAll);
             v.push(Step::RecordBar);
             v.extend((0..4).map(Step::RecordPopup));
@@ -334,7 +334,8 @@ fn check_smart(s: &CaptureSession, n: u8) {
         4 => ("点选", block),
         5 => ("往外换层", cut.is_some_and(|(w, _)| w > 261)),
         6 => ("往里换层", block),
-        _ => ("描边", cut.is_none() && ring),
+        7 => ("只选中不描边", s.canvas.items.is_empty()),
+        _ => ("描边工具", cut.is_some() && ring),
     };
     let verdict = if ok { "ok" } else { "fail" };
     crate::ui_snapshot::record_smart(&format!("{verdict}\t{what}\t{cut:?}"));
@@ -362,7 +363,7 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
     }
     match n {
         2 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
-        3 => {
+        3 | 7 => {
             let mut rc = Default::default();
             let pin = find_window("Din.PinWindow").unwrap_or_default();
             let _ = unsafe { GetWindowRect(pin, &mut rc) };
@@ -375,7 +376,9 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
         }
         4 => post(WM_MOUSEWHEEL, 120 << 16, LPARAM(0)),
         5 => post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0)),
-        6 => post(WM_KEYDOWN, b'E' as usize, LPARAM(1)),
+        6 => with_session(controller, |s| {
+            s.select_arrow_group_tool(ToolKind::Trace);
+        }),
         _ => {}
     }
 }
@@ -633,7 +636,7 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             });
         }
         Step::CaptureSmart(n) => {
-            let name = ["", "", "hint", "picked", "grown", "", "outline", ""][n as usize];
+            let name = ["", "", "hint", "picked", "grown", "", "trace", "traced", ""][n as usize];
             set_scene(&if name.is_empty() {
                 String::new()
             } else {

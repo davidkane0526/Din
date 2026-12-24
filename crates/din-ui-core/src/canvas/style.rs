@@ -170,7 +170,13 @@ impl AnnotationCanvas {
             Some(ToolKind::Eraser) => {
                 self.eraser_size = (value.round() as u32).clamp(6, 100);
             }
-            Some(ToolKind::Shape | ToolKind::Pen | ToolKind::Arrow | ToolKind::Polyline) => {
+            Some(
+                ToolKind::Shape
+                | ToolKind::Pen
+                | ToolKind::Arrow
+                | ToolKind::Polyline
+                | ToolKind::Trace,
+            ) => {
                 let next = value.round().clamp(1.0, 100.0);
                 self.thickness = next;
                 self.sync_last_thickness(next);
@@ -277,7 +283,13 @@ impl AnnotationCanvas {
                 self.eraser_size = next;
                 changed
             }
-            Some(ToolKind::Shape | ToolKind::Pen | ToolKind::Arrow | ToolKind::Polyline) => {
+            Some(
+                ToolKind::Shape
+                | ToolKind::Pen
+                | ToolKind::Arrow
+                | ToolKind::Polyline
+                | ToolKind::Trace,
+            ) => {
                 let step = if self.thickness < 12.0 {
                     1.0
                 } else if self.thickness < 30.0 {

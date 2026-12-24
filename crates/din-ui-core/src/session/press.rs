@@ -178,8 +178,11 @@ impl CaptureSession {
                 return;
             }
         }
-        if self.canvas.active_tool == Some(ToolKind::Polyline) && !self.canvas.is_drawing_polyline()
-        {
+        let lines = self
+            .canvas
+            .active_tool
+            .is_some_and(ToolKind::makes_polyline);
+        if lines && !self.canvas.is_drawing_polyline() {
             if let Some(hit) = self.hit_active_polyline(pt) {
                 match hit {
                     PolylineHit::Vertex(index) => {
@@ -227,6 +230,8 @@ impl CaptureSession {
                 } else if self.canvas.active_tool == Some(ToolKind::Polyline) {
                     self.canvas.click_polyline_point(pt, self.shift_down);
                     self.drag = DragMode::Drawing { anchor: pt };
+                } else if self.canvas.active_tool == Some(ToolKind::Trace) {
+                    self.trace_click(pt);
                 } else if self.canvas.active_tool.is_some() {
                     self.canvas.begin_draw(pt);
                     self.drag = DragMode::Drawing { anchor: pt };
