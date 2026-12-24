@@ -322,17 +322,17 @@ fn lparam_xy(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
 }
 
-/// 核对上一步的结果：蓝色块应是 209 × 129，边上允许差一两个像素。
+/// 核对上一步的结果：蓝色块应是 259 × 129，边上允许差一两个像素。
 fn check_smart(s: &CaptureSession, n: u8) {
     let cut = s.cut().map(|c| (c.width() as i32, c.height() as i32));
-    let block = cut.is_some_and(|(w, h)| (w - 209).abs() <= 2 && (h - 129).abs() <= 2);
+    let block = cut.is_some_and(|(w, h)| (w - 259).abs() <= 2 && (h - 129).abs() <= 2);
     let ring = s
         .canvas
         .active_polyline()
         .is_some_and(crate::canvas::is_ring);
     let (what, ok) = match n {
         4 => ("点选", block),
-        5 => ("往外换层", cut.is_some_and(|(w, _)| w > 211)),
+        5 => ("往外换层", cut.is_some_and(|(w, _)| w > 261)),
         6 => ("往里换层", block),
         _ => ("描边", cut.is_none() && ring),
     };
@@ -343,7 +343,8 @@ fn check_smart(s: &CaptureSession, n: u8) {
 /// 走真实的窗口消息，连同后台识别和回传一起核对。点的是假截图右下角的蓝色块。
 fn smart_step(controller: &RefCell<AppController>, n: u8) {
     if n == 0 {
-        let _ = crate::pin::spawn_pin_window(fake_frame(420, 280));
+        // 够宽，蓝色块才不会挨着贴图的蓝色边框，挨着就连成一块了。
+        let _ = crate::pin::spawn_pin_window(fake_frame(560, 280));
         return;
     }
     if n == 1 {
@@ -366,10 +367,7 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
             let pin = find_window("Din.PinWindow").unwrap_or_default();
             let _ = unsafe { GetWindowRect(pin, &mut rc) };
             // 贴图四周有阴影，按中心换算到蓝色块上。
-            let (x, y) = (
-                (rc.left + rc.right) / 2 + 100,
-                (rc.top + rc.bottom) / 2 + 40,
-            );
+            let (x, y) = ((rc.left + rc.right) / 2 + 60, (rc.top + rc.bottom) / 2 + 40);
             let _ = unsafe { SetCursorPos(x, y) };
             post(WM_MOUSEMOVE, 0, lparam_xy(x, y));
             post(WM_LBUTTONDOWN, 1, lparam_xy(x, y));
