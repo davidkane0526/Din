@@ -322,6 +322,11 @@ jobs:
             $name, $ratio = $area -split "`t"
             if ([double]$ratio -lt 4.5) { $problems += "$name 对比度 $ratio，低于 4.5" }
           }
+          $smart = Join-Path $dir 'smart.txt'
+          $picks = if (Test-Path $smart) { @(Get-Content -LiteralPath $smart -Encoding utf8) } else { @() }
+          Write-Host ("::notice title=Smart select::" + ($picks -join '%0A'))
+          # 中英文各走四步：点选、往外、往里、描边。
+          if ($picks.Count -ne 8 -or @($picks | Where-Object { $_ -notlike "ok*" }).Count -gt 0) { $problems += '智能选区没有选对' }
           if ($problems.Count -gt 0) {
             Write-Host ("::error title=UI snapshots::" + ($problems -join '%0A'))
             exit 1

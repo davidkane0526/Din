@@ -159,7 +159,7 @@ fn steps() -> Vec<Step> {
         v.push(Step::Escape);
         v.push(Step::CloseAll);
         if theme == "light" {
-            v.extend((0..7).map(Step::CaptureSmart));
+            v.extend((0..8).map(Step::CaptureSmart));
             v.extend([Step::Escape; 3]);
             v.push(Step::CloseAll);
             v.push(Step::RecordBar);
@@ -322,6 +322,24 @@ fn lparam_xy(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
 }
 
+/// 核对上一步的结果：蓝色块应是 209 × 129，边上允许差一两个像素。
+fn check_smart(s: &CaptureSession, n: u8) {
+    let cut = s.cut().map(|c| (c.width() as i32, c.height() as i32));
+    let block = cut.is_some_and(|(w, h)| (w - 209).abs() <= 2 && (h - 129).abs() <= 2);
+    let ring = s
+        .canvas
+        .active_polyline()
+        .is_some_and(crate::canvas::is_ring);
+    let (what, ok) = match n {
+        4 => ("点选", block),
+        5 => ("往外换层", cut.is_some_and(|(w, _)| w > 211)),
+        6 => ("往里换层", block),
+        _ => ("描边", cut.is_none() && ring),
+    };
+    let verdict = if ok { "ok" } else { "fail" };
+    crate::ui_snapshot::record_smart(&format!("{verdict}\t{what}\t{cut:?}"));
+}
+
 /// 走真实的窗口消息，连同后台识别和回传一起核对。点的是假截图右下角的蓝色块。
 fn smart_step(controller: &RefCell<AppController>, n: u8) {
     if n == 0 {
@@ -338,6 +356,9 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
     let post = |msg, w: usize, l| unsafe {
         let _ = PostMessageW(ov, msg, WPARAM(w), l);
     };
+    if n > 3 {
+        with_session(controller, |s| check_smart(s, n));
+    }
     match n {
         2 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
         3 => {
@@ -356,7 +377,8 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
         }
         4 => post(WM_MOUSEWHEEL, 120 << 16, LPARAM(0)),
         5 => post(WM_MOUSEWHEEL, 0xFF88 << 16, LPARAM(0)),
-        _ => post(WM_KEYDOWN, b'E' as usize, LPARAM(1)),
+        6 => post(WM_KEYDOWN, b'E' as usize, LPARAM(1)),
+        _ => {}
     }
 }
 
@@ -613,7 +635,7 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
             });
         }
         Step::CaptureSmart(n) => {
-            let name = ["", "", "hint", "picked", "grown", "", "outline"][n as usize];
+            let name = ["", "", "hint", "picked", "grown", "", "outline", ""][n as usize];
             set_scene(&if name.is_empty() {
                 String::new()
             } else {
