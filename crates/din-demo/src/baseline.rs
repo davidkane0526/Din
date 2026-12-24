@@ -23,7 +23,7 @@ use din_ui_core::render::{
 };
 use din_ui_core::session::{CaptureSession, StylePopover, ToolbarMenu};
 use din_ui_core::settings::{
-    ActiveHotkeys, OcrEngineStatus, RenderEnv, SettingsModel, SettingsTab, CURRENT_VERSION,
+    ActiveHotkeys, OcrEngineStatus, RenderEnv, SettingsModel, SettingsTab,
 };
 use din_ui_core::theme::ThemeMode;
 use din_ui_core::translate::TranslateModel;
@@ -193,6 +193,8 @@ fn settings(tab: SettingsTab) -> Canvas {
         translucent: false,
         material_status: "",
         material_ok: true,
+        // 每次发版都会变，标准图固定用一个。
+        version: "0.0.0",
         ocr: OcrEngineStatus {
             ready: true,
             native_direct: false,
@@ -203,11 +205,7 @@ fn settings(tab: SettingsTab) -> Canvas {
     model.render_content(canvas.pixels_mut(), &env);
     model.height += model.max_scroll;
     let mut canvas = Canvas::new(920, model.height, 1.0);
-    let mut texts = model.render_content(canvas.pixels_mut(), &env);
-    for run in &mut texts {
-        // 每次发版都会变，不参与比较。
-        run.text = run.text.replace(CURRENT_VERSION, "0.0.0");
-    }
+    let texts = model.render_content(canvas.pixels_mut(), &env);
     canvas.draw_texts(&texts);
     canvas
 }

@@ -276,6 +276,7 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
         translucent,
         material_status: &material_status,
         material_ok,
+        version: CURRENT_VERSION,
         ocr: ocr_engine_status(&st.ui),
     };
     let texts = st.ui.render_content(&mut st.bgra, &env);

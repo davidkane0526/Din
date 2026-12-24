@@ -9,7 +9,7 @@ use din_ui_core::config::AppConfig;
 use din_ui_core::paint::PaintTarget;
 use din_ui_core::popup_menu::{build_entries, PopupMenu};
 use din_ui_core::settings::{
-    ActiveHotkeys, OcrEngineStatus, RenderEnv, SettingsModel, SettingsTab,
+    ActiveHotkeys, OcrEngineStatus, RenderEnv, SettingsModel, SettingsTab, CURRENT_VERSION,
 };
 use din_ui_core::text::FontSet;
 use din_ui_core::toast::{rasterize_toast, ToastView};
@@ -37,6 +37,7 @@ fn settings(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         translucent: false,
         material_status: "",
         material_ok: false,
+        version: CURRENT_VERSION,
         ocr: OcrEngineStatus {
             ready: engine.is_available(),
             native_direct: false,
