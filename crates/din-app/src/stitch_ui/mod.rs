@@ -5,6 +5,7 @@ mod preview;
 
 use self::auto_scroll::AutoScrollController;
 use self::bar::{bar_wnd_proc, present_stitch_bar};
+#[cfg(feature = "ui-snapshots")]
 pub use self::popup::debug_open_popup;
 use self::popup::{popup_wnd_proc, render_direction_popup};
 use self::preview::preview_wnd_proc;

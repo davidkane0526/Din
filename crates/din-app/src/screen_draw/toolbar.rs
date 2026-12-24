@@ -56,6 +56,7 @@ pub fn run_command(cmd: DockCommand) {
 }
 
 /// 界面快照脚本用：在悬浮画笔图标上弹出右键菜单。
+#[cfg(feature = "ui-snapshots")]
 pub fn debug_show_dock_menu() -> bool {
     let hwnd = with_session(|st| st.toolbar_hwnd);
     if let Some(h) = hwnd {

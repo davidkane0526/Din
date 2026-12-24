@@ -35,12 +35,25 @@ mod record_ui;
 mod screen_draw;
 mod settings_ui;
 mod sha256;
+#[cfg(feature = "ui-snapshots")]
 mod snapshot_script;
 mod stitch_ui;
 mod toast;
 mod translate_ui;
 mod tray_menu;
+#[cfg(feature = "ui-snapshots")]
 mod ui_snapshot;
+/// 正式版不带界面截图功能，各处调用在编译时就消失。
+#[cfg(not(feature = "ui-snapshots"))]
+mod ui_snapshot {
+    use windows::Win32::Foundation::HWND;
+
+    pub const fn enabled() -> bool {
+        false
+    }
+
+    pub fn dump(_: HWND, _: i32, _: i32, _: &[u8], _: bool) {}
+}
 mod updater;
 
 use self::controller::AppController;
@@ -88,6 +101,7 @@ const WM_LANGUAGE_CHANGED: u32 = WM_USER + 144;
 fn main() {
     // 界面核心不直接访问系统，需要的查询在这里接上；必须早于读取主题和绘制文字。
     din_ui_core::host::install(&host::WindowsHost);
+    #[cfg(feature = "ui-snapshots")]
     if ui_snapshot::enabled() {
         text::set_text_audit(ui_snapshot::check_text_fit);
     }
@@ -270,6 +284,7 @@ fn run_app() -> Result<(), PlatformError> {
             SetTimer(hwnd, TIMER_BG_UPDATE_CHECK, BG_UPDATE_CHECK_DELAY_MS, None);
         }
     }
+    #[cfg(feature = "ui-snapshots")]
     if ui_snapshot::enabled() {
         snapshot_script::start(hwnd);
     }

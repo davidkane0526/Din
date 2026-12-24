@@ -90,6 +90,7 @@ pub fn refresh_language_if_open() {
 }
 
 /// 界面快照脚本用：展开译文一栏（不发起翻译）。
+#[cfg(feature = "ui-snapshots")]
 pub fn debug_show_translation() {
     for hwnd in OPEN_TRANSLATE_HWNDS.with(|list| list.borrow().clone()) {
         unsafe {

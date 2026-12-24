@@ -8,6 +8,10 @@ license.workspace = true
 name = "din"
 path = "src/main.rs"
 
+[features]
+# 界面截图脚本，只给 CI 核对界面用，不进正式版。
+ui-snapshots = []
+
 [dependencies]
 din-core.workspace = true
 din-platform.workspace = true

@@ -6,7 +6,7 @@ mod install;
 use self::http::{https_get, is_redirect_status};
 pub use self::install::{cleanup_stale_update_files, download_and_install};
 use din_core::{tr, trf};
-pub use din_ui_core::settings::{DownloadProgress, CURRENT_VERSION};
+pub use din_ui_core::settings::CURRENT_VERSION;
 pub use din_ui_core::update::{
     cached_available_update, set_cached_available_update, sync_cached_from_check_result,
     UpdateChannel, UpdateCheckResult,

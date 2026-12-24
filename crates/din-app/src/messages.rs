@@ -3,9 +3,9 @@
 use super::controller::AppController;
 use super::{
     countdown, history_ui, image_editor, material_host, memory, pin, record_result, record_ui,
-    screen_draw, settings_ui, snapshot_script, stitch_ui, toast, translate_ui, ui_snapshot,
-    updater, TIMER_BG_UPDATE_CHECK, TIMER_IDLE_MAINTENANCE, TIMER_MATERIAL_PREWARM,
-    WM_BG_UPDATE_DONE, WM_LANGUAGE_CHANGED, WM_OPEN_UPDATE_SETTINGS,
+    screen_draw, settings_ui, stitch_ui, toast, translate_ui, ui_snapshot, updater,
+    TIMER_BG_UPDATE_CHECK, TIMER_IDLE_MAINTENANCE, TIMER_MATERIAL_PREWARM, WM_BG_UPDATE_DONE,
+    WM_LANGUAGE_CHANGED, WM_OPEN_UPDATE_SETTINGS,
 };
 use crate::overlay::WM_CAPTURE_DONE;
 use din_core::HotkeyAction;
@@ -130,8 +130,9 @@ pub unsafe extern "system" fn controller_wnd_proc(
             }
             LRESULT(0)
         }
-        WM_TIMER if wparam.0 == snapshot_script::TIMER_UI_SNAPSHOT => {
-            snapshot_script::on_timer(hwnd, controller);
+        #[cfg(feature = "ui-snapshots")]
+        WM_TIMER if wparam.0 == crate::snapshot_script::TIMER_UI_SNAPSHOT => {
+            crate::snapshot_script::on_timer(hwnd, controller);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_MATERIAL_PREWARM => {
