@@ -7,7 +7,7 @@ use crate::field::Field;
 use crate::island::{best, islands, Island};
 use crate::matte::{matte, Cutout};
 use crate::selector::Selector;
-use crate::view::View;
+use crate::view::{Bounds, View};
 
 /// 先在多大的范围里找（半边长，按 100% 缩放算），再放大到三倍找一遍。
 const HALF: f32 = 54.0;
@@ -71,7 +71,19 @@ pub fn objects(view: View, x: usize, y: usize, scale: f32, image: bool) -> (Vec<
     let mut pick = pick.then_some(0);
     // 干净的界面图上再补几层大块的面；带噪声的画面算起来慢，没找到时才用。
     let again = pick.is_none() || Field::near(view, x, y).smooth.noise == 0;
-    if let Some(mut s) = again.then(|| Selector::click(view, x, y)).flatten() {
+    // 点在字的边缘上，那里的颜色谁也不像，改从旁边的底色出发。
+    let spot = Bounds {
+        x0: x,
+        y0: y,
+        x1: x + 1,
+        y1: y + 1,
+    };
+    let start = || {
+        Selector::click(view, x, y)
+            .filter(|s| !s.is_backdrop())
+            .or_else(|| Selector::around(view, spot))
+    };
+    if let Some(mut s) = again.then(start).flatten() {
         for _ in 0..=WIDER {
             if s.is_backdrop() || view.stopped() {
                 break;
@@ -120,18 +132,17 @@ impl Object {
     /// 基本包住 `inner`，而且明显更大。
     fn covers(&self, inner: &Self) -> bool {
         let (o, i) = (&self.cut, &inner.cut);
-        let mut shared = 0;
+        let (mut shared, mut all) = (0, 0);
         for (y, row) in i.alpha.chunks_exact(i.width).enumerate() {
             let yy = y as i32 + i.y - o.y;
-            if yy < 0 || yy >= o.height as i32 {
-                continue;
-            }
+            let on = yy >= 0 && yy < o.height as i32;
             for (x, _) in row.iter().enumerate().filter(|(_, &a)| a > 127) {
                 let xx = x as i32 + i.x - o.x;
-                let on = xx >= 0 && xx < o.width as i32;
+                let on = on && xx >= 0 && xx < o.width as i32;
+                all += 1;
                 shared += (on && o.alpha[yy as usize * o.width + xx as usize] > 127) as usize;
             }
         }
-        inner.size * 100 < self.size * 88 && shared * 100 >= inner.size * 92
+        inner.size * 100 < self.size * 88 && shared * 100 >= all * 92
     }
 }

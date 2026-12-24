@@ -204,30 +204,45 @@ impl CaptureSession {
         {
             return false;
         }
-        if let Some(changed) = self.cycle_object(delta) {
-            return changed;
+        // 元素和已经找到的物体按大小排成一串，一格一格走；一样大时按形状的排前面。
+        let objects = self.found_here().iter().zip(0..);
+        let mut steps: Vec<_> = objects.map(|(o, i)| (o.bounds, Some(i))).collect();
+        let searched = !steps.is_empty();
+        for r in self.snap_candidates(self.cursor) {
+            let at = steps.iter().position(|(o, _)| area(o) > area(&r));
+            steps.insert(at.unwrap_or(steps.len()), (r, None));
         }
-        let candidates = self.snap_candidates(self.cursor);
-        let Some(max_idx) = candidates.len().checked_sub(1) else {
+        let level = self.object().and(self.smart.level);
+        let Some(current) = self.hovered_snap else {
             return delta < 0 && self.search_object();
         };
         // 当前矩形可能已被新结果替换，退而取第一个不小于它的层级作为起点。
-        let current = self.hovered_snap.unwrap_or(candidates[0]);
-        let idx = candidates
-            .iter()
-            .position(|r| *r == current)
-            .or_else(|| candidates.iter().position(|r| area(r) >= area(&current)))
-            .unwrap_or(max_idx);
-        let next = if delta > 0 {
-            (idx + 1).min(max_idx)
-        } else {
-            idx.saturating_sub(1)
+        let at = (steps.iter().position(|s| *s == (current, level)))
+            .or_else(|| steps.iter().position(|(r, _)| area(r) >= area(&current)))
+            .unwrap_or(steps.len());
+        let next = match at.checked_add_signed(delta.signum() as isize) {
+            Some(next) if next < steps.len() => next,
+            Some(_) if level.is_some() => {
+                self.smart.level = None;
+                self.snap_out();
+                return true;
+            }
+            Some(_) => return false,
+            // 刚找过，更小的只有这些。
+            None if searched => {
+                let told = std::mem::replace(&mut self.smart.missed, level.is_none());
+                return level.is_none() && !told;
+            }
+            None => return self.search_object(),
         };
-        if candidates[next] == current {
-            return delta < 0 && self.search_object();
-        }
         self.smart.missed = false;
-        self.snap_to(candidates[next]);
+        match steps[next] {
+            (_, Some(object)) => self.pick_object(object),
+            (rect, None) => {
+                self.smart.level = None;
+                self.snap_to(rect);
+            }
+        }
         true
     }
 

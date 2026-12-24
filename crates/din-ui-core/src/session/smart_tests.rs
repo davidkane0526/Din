@@ -149,12 +149,29 @@ fn elements_come_first_and_objects_last() {
     assert!(s.take_smart_job().is_none(), "还有更小的元素时不找物体");
     assert!(inward(&mut s));
     assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
-    // 往外滚：比按钮大的卡片不算，直接回到按钮，再一层层往外。
-    for wanted in [button, page, SCREEN] {
+    // 往外滚：元素和物体按大小一层层往外，再往里也是原路。
+    let steps = [
+        (button, false),
+        (CARD, true),
+        (page, false),
+        (SCREEN, false),
+    ];
+    let check = |s: &CaptureSession, (rect, cut): (PhysicalRect, bool)| {
+        assert!(near(s.hovered_snap.unwrap(), rect), "{:?}", s.hovered_snap);
+        assert_eq!(s.cut().is_some(), cut);
+    };
+    for step in steps {
         assert!(s.handle_wheel(1));
-        assert_eq!(s.hovered_snap, Some(wanted));
-        assert!(s.cut().is_none());
+        check(&s, step);
     }
+    assert!(!s.handle_wheel(1));
+    for step in steps.into_iter().rev().skip(1) {
+        assert!(s.handle_wheel(-1));
+        check(&s, step);
+    }
+    assert!(s.handle_wheel(-1));
+    check(&s, (DISC_RECT, true));
+    assert!(!s.handle_wheel(-1));
 }
 
 #[test]
@@ -173,6 +190,55 @@ fn wheel_walks_through_the_objects_around_it() {
     assert_eq!(s.hovered_snap, None);
     assert!(inward(&mut s));
     assert_eq!(s.hovered_snap, disc);
+}
+
+/// 网页里的圆角面板：元素给的是它的外框，再往里滚一下就按圆角截；停在字上也一样能滚到。
+#[test]
+fn a_rounded_panel_keeps_its_corners() {
+    let panel = PhysicalRect::new(60, 40, 260, 200);
+    let text = PhysicalRect::new(80, 60, 200, 14);
+    let mut s = session();
+    for (i, px) in (s.snapshot.bgra.as_chunks_mut::<4>().0.iter_mut()).enumerate() {
+        let (x, y) = (i as i32 % 400, i as i32 / 400);
+        let edge = |v: i32, a: i32, b: i32| (a + 16 - v).max(v - (b - 17)).max(0) as f32;
+        let (dx, dy) = (
+            edge(x, panel.x, panel.right()),
+            edge(y, panel.y, panel.bottom()),
+        );
+        let a = (16.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+        let gray = (252.0 - 18.0 * a * f32::from(panel.contains(PhysicalPoint::new(x, y)))) as u8;
+        *px = [gray, gray, gray, 255];
+        let row = text.contains(PhysicalPoint::new(x, y)) && x % 12 < 8;
+        if row && (y % 4 < 2 || x % 12 < 2) {
+            *px = [20, 20, 20, 255];
+        }
+    }
+    s.snap_windows = vec![window(7, SCREEN, &[panel, text])];
+    let corner = |s: &CaptureSession| {
+        let cut = s.cut().expect("应当按形状截");
+        assert!(near(cut.bounds, panel), "{:?}", cut.bounds);
+        let alpha = |x, y| cut.pixel_at_global(PhysicalPoint::new(x, y)).unwrap().a;
+        assert_eq!((alpha(panel.x + 2, panel.y + 2), alpha(200, 150)), (0, 255));
+    };
+    // 停在空白处。
+    move_to(&mut s, 200, 150);
+    assert_eq!(s.hovered_snap, Some(panel));
+    assert!(inward(&mut s));
+    corner(&s);
+    assert!(s.handle_wheel(1));
+    assert_eq!((s.hovered_snap, s.cut().is_some()), (Some(panel), false));
+    // 停在字上：一直往外滚，也会经过它。
+    move_to(&mut s, 5, 5);
+    move_to(&mut s, 129, 66);
+    assert_eq!(s.hovered_snap, Some(text));
+    assert!(inward(&mut s));
+    for _ in 0..6 {
+        if s.cut().is_some_and(|c| near(c.bounds, panel)) {
+            break;
+        }
+        assert!(s.handle_wheel(1));
+    }
+    corner(&s);
 }
 
 #[test]

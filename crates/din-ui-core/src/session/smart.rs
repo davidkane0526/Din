@@ -20,8 +20,8 @@ use super::{CaptureOutcome, CaptureSession, DragMode};
 use crate::canvas::ToolKind;
 
 pub(super) enum Task {
-    /// 找出光标所在的物体，只要比这个元素小的。
-    Find(Option<PhysicalRect>),
+    /// 找出光标所在的物体。带上光标下的界面元素，由内到外，和它们重复的不要。
+    Find(Vec<PhysicalRect>),
     /// 描出点中的物体的边缘。
     Trace(trace::Limit),
 }
@@ -59,8 +59,10 @@ pub struct SmartState {
     epoch: u32,
     /// 找到的物体，由内到外，每层都是抠好的图。
     found: Vec<CapturedFrame>,
+    /// 找到它们时光标在哪里，走远了就不算数。
+    found_at: Option<PhysicalPoint>,
     /// 正选着哪一层。只有高亮或选区还正好是它的外框时才有效，见 [`CaptureSession::object`]。
-    level: Option<usize>,
+    pub(super) level: Option<usize>,
     /// 按 Q 换成了矩形。
     plain: bool,
     /// 图是宿主给的（透明贴图），没有背景可以还原。
@@ -84,8 +86,8 @@ impl SmartJob {
             objects(v, x as usize, y as usize, self.scale, image)
         });
         let done = match self.task {
-            Task::Find(within) => {
-                let (layers, best) = inside(&layers, best, f.bounds, within, self.scale);
+            Task::Find(elements) => {
+                let (layers, best) = fresh(&layers, best, f.bounds, &elements, self.scale);
                 Done::Found(layers, best)
             }
             Task::Trace(limit) => {
@@ -102,24 +104,57 @@ impl SmartJob {
     }
 }
 
-/// 换成桌面坐标，去掉不比 `within` 小的；默认的那层去掉了就用剩下最大的。
-fn inside(
+/// 换成桌面坐标，去掉和界面元素重复的矩形；同样大但有圆角的留下，它和元素截出来不一样。
+/// 默认选比最小的元素还小的，没有就选刚好不小于它的那一层。
+fn fresh(
     layers: &[Object],
     best: usize,
     screen: PhysicalRect,
-    within: Option<PhysicalRect>,
+    elements: &[PhysicalRect],
     scale: f32,
 ) -> (Vec<CapturedFrame>, usize) {
     let tol = (3.0 * scale).round() as i32;
-    let limit = within.unwrap_or(screen);
-    let smaller =
-        |r: &PhysicalRect| encloses(&limit, r, tol) && !nearly_same(&limit, r, tol) && r.width > 1;
-    let frames: Vec<_> = layers
-        .iter()
-        .map_while(|o| to_frame(&o.cut, screen).filter(|c| smaller(&c.bounds)))
-        .collect();
-    let best = best.min(frames.len().saturating_sub(1));
-    (frames, best)
+    let mut picks = Vec::new();
+    let mut pick = 0;
+    for (i, layer) in layers.iter().enumerate() {
+        let Some(cut) = to_frame(&layer.cut, screen).filter(|c| c.bounds.width > 1) else {
+            continue;
+        };
+        let same = |r: &PhysicalRect| nearly_same(r, &cut.bounds, tol);
+        if is_rect(&cut) && (same(&screen) || elements.iter().any(same)) {
+            continue;
+        }
+        let small = elements
+            .first()
+            .is_none_or(|r| encloses(r, &cut.bounds, tol) && !nearly_same(r, &cut.bounds, tol));
+        if i <= best && small {
+            pick = picks.len();
+        }
+        picks.push(cut);
+    }
+    (picks, pick)
+}
+
+/// 四个角都是实的，按形状截和截矩形一样。
+fn is_rect(c: &CapturedFrame) -> bool {
+    let w = c.width() as usize;
+    let solid = |x: usize, y: usize| c.bgra[(y * w + x) * 4 + 3] >= 128;
+    let (mut x0, mut y0, mut x1, mut y1) = (w, c.height() as usize, 0, 0);
+    for i in 0..w * y0 {
+        let (x, y) = (i % w, i / w);
+        if solid(x, y) {
+            (x0, x1) = (x0.min(x), x1.max(x));
+            (y0, y1) = (y0.min(y), y1.max(y));
+        }
+    }
+    // 太小的不论。直角偶尔会缺最尖上的一个点，看它旁边的两个。
+    x1 < x0 + 4
+        || y1 < y0 + 4
+        || [(x0, x0 + 1), (x1, x1 - 1)].iter().all(|&(x, next)| {
+            let rows = [(y0, y0 + 1), (y1, y1 - 1)];
+            rows.iter()
+                .all(|&(y, below)| solid(next, y) || solid(x, below))
+        })
 }
 
 /// 去掉四周多出来的透明边，换成桌面坐标。
@@ -142,6 +177,11 @@ fn to_frame(c: &Cutout, screen: PhysicalRect) -> Option<CapturedFrame> {
         transparent: true,
     };
     whole.crop_global(tight.intersect(&screen)?)
+}
+
+/// 一两个像素的抖动不算移动。
+fn close(a: PhysicalPoint, b: PhysicalPoint) -> bool {
+    (a.x - b.x).abs().max((a.y - b.y).abs()) <= 6
 }
 
 impl CaptureSession {
@@ -290,6 +330,7 @@ impl CaptureSession {
                 if hit.is_some_and(|r| r.contains(self.cursor)) {
                     self.forget_keep();
                     self.smart.found = found;
+                    self.smart.found_at = Some(self.cursor);
                     self.smart.plain = false;
                     self.smart.given = false;
                     self.pick_object(best);
@@ -298,7 +339,7 @@ impl CaptureSession {
         }
     }
 
-    fn pick_object(&mut self, level: usize) {
+    pub(super) fn pick_object(&mut self, level: usize) {
         if let Some(object) = self.smart.found.get(level) {
             self.snap_to(object.bounds);
             self.smart.level = Some(level);
@@ -318,38 +359,27 @@ impl CaptureSession {
         }
         let window = self.snap_window_at(self.cursor).map(|w| w.bounds);
         let area = window.or_else(|| self.monitor_for(self.cursor).map(|m| m.bounds));
-        let within = self.snap_candidates(self.cursor).first().copied();
+        let elements = self.snap_candidates(self.cursor);
         if let Some(area) = area {
-            self.ask_smart(area, self.cursor, Task::Find(within));
+            self.ask_smart(area, self.cursor, Task::Find(elements));
         }
         self.smart_busy()
     }
 
-    /// 正选着物体时用滚轮换层；滚过最外一层，回到界面元素。没在选物体时返回 `None`。
-    pub(super) fn cycle_object(&mut self, delta: i32) -> Option<bool> {
-        self.object()?;
-        let level = self.smart.level?;
-        if delta < 0 {
-            let inner = level.checked_sub(1);
-            inner.into_iter().for_each(|i| self.pick_object(i));
-            return Some(inner.is_some());
+    /// 找到的物体，由内到外；光标已经走开就没有了。
+    pub(super) fn found_here(&self) -> &[CapturedFrame] {
+        let near = |p: PhysicalPoint| close(p, self.cursor);
+        match self.object().is_some() || self.smart.found_at.is_some_and(near) {
+            true => &self.smart.found,
+            false => &[],
         }
-        if level + 1 < self.smart.found.len() {
-            self.pick_object(level + 1);
-        } else {
-            self.smart.level = None;
-            self.snap_out();
-        }
-        Some(true)
     }
 
     /// 鼠标还在选着的物体上，高亮就不动；移开了回到界面元素。
     pub(super) fn keep_object(&mut self, pt: PhysicalPoint) -> bool {
         if self.smart.running.is_some() || self.smart.missed {
-            // 一两个像素的抖动不打断查找。
-            let near = |p: &PhysicalPoint| (p.x - pt.x).abs().max((p.y - pt.y).abs()) <= 6;
-            let from = self.smart.running.as_ref().map(|(p, _)| p);
-            if !from.is_some_and(near) {
+            let from = self.smart.running.as_ref().map(|(p, _)| *p);
+            if !from.is_some_and(|p| close(p, pt)) {
                 self.stop_smart();
             }
             self.smart.missed = false;

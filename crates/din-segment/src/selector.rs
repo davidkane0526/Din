@@ -115,7 +115,7 @@ impl Selector {
     }
 
     /// 从 `b` 的四边外侧各点一下，直到找出把它整个包住的物体。
-    fn around(view: View, b: Bounds) -> Option<Self> {
+    pub(crate) fn around(view: View, b: Bounds) -> Option<Self> {
         let (cx, cy) = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
         // 隔开几个像素，越过描边和抗锯齿。
         const GAP: usize = 4;
