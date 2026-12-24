@@ -14,7 +14,6 @@ use std::sync::Mutex;
 
 use crate::host::Screen;
 use din_core::ScreenCapture;
-use din_core::{tr, trf, MonitorInfo};
 use din_platform::local_datetime_stamp;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -22,10 +21,9 @@ use tracing::{Event, Level, Metadata, Subscriber};
 
 use crate::config::AppConfig;
 use crate::updater::CURRENT_VERSION;
+use din_ui_core::diagnostics::{format_diagnostic_log, ERROR_LOG_FILE};
 
 const MAX_LOG_BYTES: u64 = 256 * 1024;
-const ERROR_LOG_FILE: &str = "error.log";
-
 struct FieldCollector {
     message: String,
     fields: String,
@@ -192,191 +190,4 @@ pub fn build_diagnostic_log(config: &AppConfig) -> String {
             .map(|opt| opt.as_deref())
             .map_err(String::as_str),
     )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn format_diagnostic_log(
-    exported_at: &str,
-    version: &str,
-    build_mode: &str,
-    arch: &str,
-    data_dir: &str,
-    monitors: Result<&[MonitorInfo], &str>,
-    redacted_config: &str,
-    error_log: Result<Option<&str>, &str>,
-) -> String {
-    let mut out = String::with_capacity(2048);
-    let _ = writeln!(
-        out,
-        "{}",
-        tr!("=== Din 诊断日志 ===", "=== Din diagnostic log ===")
-    );
-    let _ = writeln!(
-        out,
-        "{}",
-        trf!("导出时间: {exported_at}", "Exported at: {exported_at}")
-    );
-    let _ = writeln!(
-        out,
-        "{}",
-        trf!("软件版本: v{version}", "Version: v{version}")
-    );
-    let _ = writeln!(
-        out,
-        "{}",
-        trf!(
-            "构建信息: {build_mode} ({arch})",
-            "Build: {build_mode} ({arch})"
-        )
-    );
-    let _ = writeln!(
-        out,
-        "{}",
-        trf!("数据目录: {data_dir}", "Data folder: {data_dir}")
-    );
-    let _ = writeln!(out);
-
-    let _ = writeln!(
-        out,
-        "{}",
-        tr!("=== 显示器与 DPI ===", "=== Displays and DPI ===")
-    );
-    match monitors {
-        Ok(list) if !list.is_empty() => {
-            for m in list {
-                let scale_pct = ((m.dpi as f32 / 96.0) * 100.0).round() as u32;
-                let primary = if m.is_primary {
-                    tr!(" [主屏]", " [primary]")
-                } else {
-                    ""
-                };
-                let _ = writeln!(
-                    out,
-                    "#{}: {} {}x{} @ ({},{}) DPI={} ({}%){primary}",
-                    m.id,
-                    m.name,
-                    m.bounds.width,
-                    m.bounds.height,
-                    m.bounds.x,
-                    m.bounds.y,
-                    m.dpi,
-                    scale_pct
-                );
-            }
-        }
-        Ok(_) => {
-            let _ = writeln!(out, "{}", tr!("(未检测到显示器)", "(no display detected)"));
-        }
-        Err(err) => {
-            let _ = writeln!(
-                out,
-                "{}",
-                trf!("(枚举显示器失败: {err})", "(couldn't list displays: {err})")
-            );
-        }
-    }
-    let _ = writeln!(out);
-
-    let _ = writeln!(
-        out,
-        "{}",
-        tr!(
-            "=== 当前配置（已脱敏） ===",
-            "=== Current config (secrets removed) ==="
-        )
-    );
-    out.push_str(redacted_config.trim_end());
-    let _ = writeln!(out);
-    let _ = writeln!(out);
-
-    let _ = writeln!(
-        out,
-        "{}",
-        trf!(
-            "=== 运行日志 ({ERROR_LOG_FILE}) ===",
-            "=== Runtime log ({ERROR_LOG_FILE}) ==="
-        )
-    );
-    match error_log {
-        Ok(Some(text)) if !text.trim().is_empty() => {
-            out.push_str(text.trim_end());
-            let _ = writeln!(out);
-        }
-        Ok(_) => {
-            let _ = writeln!(
-                out,
-                "{}",
-                tr!("(暂无错误或警告日志记录)", "(no errors or warnings logged)")
-            );
-        }
-        Err(err) => {
-            let _ = writeln!(
-                out,
-                "{}",
-                trf!(
-                    "(读取日志文件失败: {err})",
-                    "(couldn't read the log file: {err})"
-                )
-            );
-        }
-    }
-
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use din_core::{MonitorInfo, PhysicalRect};
-
-    use super::*;
-
-    #[test]
-    fn diagnostic_log_includes_metadata_redacted_config_and_error_log() {
-        let cfg = AppConfig {
-            ai_ocr_api_key: "sk-super-secret-value".into(),
-            ..Default::default()
-        };
-        let monitors = [MonitorInfo {
-            id: 0,
-            name: r"\\.\DISPLAY1".into(),
-            bounds: PhysicalRect::new(0, 0, 2560, 1440),
-            dpi: 144,
-            is_primary: true,
-        }];
-        let report = format_diagnostic_log(
-            "2026-12-14_15-30-00",
-            "0.4.0",
-            "release",
-            "x86_64",
-            r"C:\Users\demo\AppData\Roaming\Din",
-            Ok(&monitors),
-            &cfg.to_toml_string_redacted(),
-            Ok(Some("[2026-12-14_15-20-00] [ERROR] din: sample error\n")),
-        );
-
-        assert!(report.contains("软件版本: v0.4.0"));
-        assert!(report.contains("2560x1440"));
-        assert!(report.contains("150%"));
-        assert!(report.contains("[主屏]"));
-        assert!(report.contains("sample error"));
-        assert!(!report.contains("sk-super-secret-value"));
-    }
-
-    #[test]
-    fn diagnostic_log_handles_missing_error_log_gracefully() {
-        let cfg = AppConfig::default();
-        let report = format_diagnostic_log(
-            "2026-12-14_15-30-00",
-            "0.4.0",
-            "debug",
-            "x86_64",
-            r"C:\Din",
-            Ok(&[]),
-            &cfg.to_toml_string_redacted(),
-            Ok(None),
-        );
-
-        assert!(report.contains("(未检测到显示器)"));
-        assert!(report.contains("(暂无错误或警告日志记录)"));
-    }
 }

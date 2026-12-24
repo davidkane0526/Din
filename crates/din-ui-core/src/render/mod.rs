@@ -11,12 +11,14 @@
 mod backdrop;
 mod color_picker;
 mod overlays;
+pub mod panels;
 mod toolbar;
 
 pub use crate::icons::draw_toolbar_icon;
 pub use crate::surface::Surface;
 pub use overlays::{
     compute_shortcut_guide_layout, draw_shortcut_guide_with_layout, magnifier_panel_rect,
+    ShortcutGuideLayout,
 };
 pub use toolbar::{
     draw_style_bar_only, draw_style_popup, draw_toolbar_bar_only, draw_toolbar_menu_only,

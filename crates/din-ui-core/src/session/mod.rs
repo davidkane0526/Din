@@ -6,6 +6,8 @@
 //! - [layout]：负责 DPI 自适应的主工具栏、PixPin 风格下拉菜单、各工具专属二级样式条与
 //!   悬浮滑块/下拉弹层的动态布局、命中检测及点击触发。
 
+mod keyboard;
+pub use keyboard::KeyAction;
 mod layout;
 pub use layout::compute_region_pill_local_rect;
 mod snap;
