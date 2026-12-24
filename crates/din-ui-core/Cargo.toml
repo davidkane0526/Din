@@ -9,6 +9,13 @@ din-core.workspace = true
 din-stitch.workspace = true
 png.workspace = true
 
+# 没有系统文字接口的平台用它画字；Windows 只在测试里用到，不进 din.exe。
+[target.'cfg(not(windows))'.dependencies]
+ab_glyph.workspace = true
+
+[dev-dependencies]
+ab_glyph.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Foundation_Numerics",

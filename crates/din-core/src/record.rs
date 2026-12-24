@@ -1,4 +1,6 @@
-use crate::tr;
+use std::io;
+
+use crate::{tr, CapturedFrame};
 
 /// 录屏导出格式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,4 +54,21 @@ impl AudioSource {
             Self::Both => tr!("系统 + 麦克风", "System + microphone"),
         }
     }
+}
+
+/// 一次录制的编码器。部分系统的编码接口不能跨线程，所以创建和使用都在编码线程里。
+pub trait RecordEncoder {
+    fn format(&self) -> RecordFormat;
+    /// `duration_ms` 为距上一帧的时长。
+    fn push_frame(&mut self, frame: &CapturedFrame, duration_ms: u32) -> io::Result<()>;
+    fn frame_count(&self) -> usize;
+    fn has_audio(&self) -> bool {
+        false
+    }
+    /// 暂停期间不应收录声音。
+    fn set_paused(&mut self, _paused: bool) {}
+    /// 封装并落盘。
+    fn finish(self: Box<Self>) -> io::Result<()>;
+    /// 放弃录制，并清掉已写出的文件。
+    fn cancel(self: Box<Self>);
 }

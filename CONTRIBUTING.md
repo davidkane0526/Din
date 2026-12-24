@@ -93,7 +93,7 @@ feat/* / fix/* -> dev -> release/vX.Y.Z -> main -> tag(vX.Y.Z) -> 回流 dev
   - 由 AI Agent 自动生成的 PR **须先以 Draft 状态发起**，待人工逐行审阅、补齐本地实测与回归验证证据后再转为 Ready for review；缺乏验证证据或未跑本地检查的 PR 不会进入正式评审。
 - **自动化门禁**：
   - `CI & Release Build`（`windows-build`）与 `PR Check` 均为必过检查；任一失败、取消或未通过前，PR 不可合入。
-  - 触及 `.github/`、`scripts/`、`Cargo.toml`、`crates/din-core/`、`crates/din-platform/`、`updater.rs`、`config.rs` 等高风险路径时，将依据 `.github/CODEOWNERS` 由维护者重点审核。
+  - 触及 `.github/`、`scripts/`、`Cargo.toml`、`crates/din-core/`、`crates/din-platform/`、`din-app/src/updater/`、`din-ui-core/src/config/` 等高风险路径时，将依据 `.github/CODEOWNERS` 由维护者重点审核。
 
 ---
 
@@ -145,16 +145,19 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 
 ### 1. Workspace 分层边界
 
-8 个 crate 保持清晰的单向依赖，不跨层耦合：
+9 个 crate 保持清晰的单向依赖，不跨层耦合：
 
-- `crates/din-core`：纯几何、物理像素、色彩/HDR 色调映射、图像编解码与平台接口（`platform.rs`）；**禁止引入任何 Win32 依赖**。
-- `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、配置，以及各窗口的状态、布局与绘制；除文字与标注的 Direct2D 实现外**禁止调用系统接口**，CI 会在 Linux 上编译检查。
+- `crates/din-core`：纯几何、物理像素、色彩/HDR 色调映射、图像编解码与平台接口（截屏、快捷键、托盘、文字识别、翻译、网络请求与录像编码）；**禁止引入任何 Win32 依赖**。
+- `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、配置，以及各窗口的状态、布局与绘制；除 `text/directwrite/` 与 `canvas/d2d/` 外**禁止调用系统接口**。
 - `crates/din-platform`：Windows HAL（DPI、多屏、热键、托盘、剪贴板、单实例、内存修剪）。
 - `crates/din-capture`：DXGI / GDI 抓屏与 DWM / UIA 智能吸附。
-- `crates/din-ocr`：多引擎 OCR（本地 MMMojo / Windows 原生 / PP-OCR / AI 三协议）与翻译。
+- `crates/din-ocr`：多引擎 OCR（本地 MMMojo / Windows 原生 / PP-OCR / AI 三协议）与翻译；Windows 专用部分按平台编译，其他平台可直接使用 AI 与网页翻译。
 - `crates/din-stitch`：双向滚动长截图拼接算法。
-- `crates/din-recorder`：原生 Media Foundation MP4 与零依赖 GIF89a 编码。
+- `crates/din-recorder`：录屏流程、原生 Media Foundation MP4 与零依赖 GIF89a 编码；没有 MP4 编码器的平台自动改录 GIF。
 - `crates/din-app`：主事件循环、各窗口的 Win32 宿主与在线更新。
+- `crates/din-demo`：无窗口的示例宿主，用假桌面在非 Windows 平台走通截图、设置页与录屏，可作为移植参考。
+
+CI 会在 Linux 上对 `din-core`、`din-ui-core`、`din-stitch`、`din-ocr`、`din-recorder` 跑检查与测试，并运行 `din-demo`。
 
 ### 2. 轻量单文件约束
 
@@ -164,7 +167,7 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 ### 3. 代码风格、模块化与 Windows 安全规范
 
 - 严格遵守根目录 [`rustfmt.toml`](rustfmt.toml)（Edition 2021、`max_width = 100`、4 空格、LF）。
-- 避免单个文件职责无限膨胀，优先按关注点拆分模块（参考 `din-app` 的 `settings_ui/`、`record_ui/` 与 `din-ui-core` 的 `session/`、`canvas/`、`render/`），将纯逻辑从 Win32 调用中剥离以利于单元测试。
+- 单个文件尽量不超过 500 行，超过 700 行应拆分；按关注点拆分模块（参考 `din-app` 的 `settings_ui/`、`record_ui/` 与 `din-ui-core` 的 `session/`、`canvas/`、`render/`），将纯逻辑从 Win32 调用中剥离以利于单元测试。
 - 模块顶层使用 `//!`、公开接口与关键算法使用 `///` 编写简洁中文注释；行内注释重点解释“为什么这样做”。
 - 所有 Win32 `unsafe` 代码块保持最小作用域，系统句柄/GDI/D2D/WinHTTP 资源必须通过 RAII `Drop` 类型管理。
 - 持有 `thread_local! RefCell` 借用期间**禁止调用可能触发嵌套消息循环的 Win32 API**（如模态弹窗、文件对话框）。

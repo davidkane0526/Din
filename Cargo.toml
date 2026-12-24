@@ -9,11 +9,12 @@ members = [
     "crates/din-recorder",
     "crates/din-ui-core",
     "crates/din-app",
+    "crates/din-demo",
     "crates/g2p",
 ]
 
 [workspace.package]
-version = "0.6.33"
+version = "0.6.34"
 edition = "2021"
 license = "MIT"
 
@@ -25,6 +26,7 @@ din-ocr = { path = "crates/din-ocr" }
 din-stitch = { path = "crates/din-stitch" }
 din-recorder = { path = "crates/din-recorder" }
 din-ui-core = { path = "crates/din-ui-core" }
+ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 png = "0.18"
 rqrr = { version = "0.9", default-features = false }
 thiserror = "2"

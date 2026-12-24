@@ -15,7 +15,7 @@ use crate::text::{FontSet, TextAlign, TextRun, TextStyle};
 #[test]
 fn windows_native_ocr_reads_small_screen_text() {
     use din_ocr::OcrEngine as _;
-    let engine = din_ocr::WindowsOcrEngine::new(din_ocr::WindowsOcrConfig::default());
+    let engine = din_ocr::WindowsOcrEngine::new(din_ocr::SystemOcrConfig::default());
     if !engine.is_available() {
         eprintln!("Windows OCR not available on this machine, skipping");
         return;

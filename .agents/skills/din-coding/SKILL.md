@@ -12,15 +12,16 @@ description: >-
 
 ## 1. Workspace 分层与依赖红线
 
-严格维护 8 个 crate 的单向依赖边界，不跨层耦合：
+严格维护 9 个 crate 的单向依赖边界，不跨层耦合：
 
-- `crates/din-core`：纯几何、颜色、像素缓冲、基础类型与平台接口（`platform.rs`：截屏、快捷键、托盘）；**禁止引入 Win32 依赖**。
-- `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、配置，以及各窗口的状态、布局与绘制；**除 `text/directwrite.rs` 与 `canvas/d2d.rs` 外禁止调用系统接口**，也不得依赖 `din-platform` / `din-ocr`。CI 会在 Linux 上编译检查。
+- `crates/din-core`：纯几何、颜色、像素缓冲、基础类型与平台接口（截屏、快捷键、托盘、文字识别、翻译、网络请求、录像编码）；**禁止引入 Win32 依赖**。
+- `crates/din-ui-core`：标注画布、截图会话状态机、软件渲染、配置，以及各窗口的状态、布局与绘制；**除 `text/directwrite/` 与 `canvas/d2d/` 外禁止调用系统接口**，也不得依赖 `din-platform` / `din-ocr`。CI 会在 Linux 上编译检查。
 - `crates/din-platform`：Win32 系统集成（托盘、全局热键、剪贴板、单实例锁、注册表设置、内存修剪）。
 - `crates/din-capture`：DXGI / GDI 截屏与 DWM / UIA 窗口探测。
 - `crates/din-ocr`：多引擎 OCR（本地直连 / Windows 原生 / PaddleOCR / 多协议 AI 视觉）与翻译抽象。
 - `crates/din-stitch`：长截图拼接算法。
 - `crates/din-recorder`：原生 MP4 / GIF 录屏编码。
+- `crates/din-demo`：非 Windows 平台的无窗口示例宿主，CI 会运行它。
 - `crates/din-app`：主事件循环、各窗口的 Win32 宿主与在线更新。新增的状态和绘制逻辑放进 `din-ui-core`；截屏、全局快捷键、托盘与悬浮窗口通过平台接口（`Screen`、`Hotkeys`、`Tray`、`FloatingWindow`）调用。
 
 ### 轻量单文件约束

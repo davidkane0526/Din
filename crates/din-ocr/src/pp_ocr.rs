@@ -4,7 +4,7 @@ use std::process::Command;
 
 use din_core::{tr, CapturedFrame};
 
-use crate::local_ocr::{run_cli_ocr, write_temp_png};
+use crate::cli::{run_cli_ocr, write_temp_png};
 use crate::{OcrEngine, OcrError, OcrProviderKind, OcrResult};
 
 #[derive(Debug, Clone)]
