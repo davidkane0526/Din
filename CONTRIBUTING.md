@@ -159,6 +159,8 @@ PR 标题与 Git Commit 均采用 **Conventional Commits 英文小写类型前�
 
 CI 会在 Linux 上对 `din-core`、`din-ui-core`、`din-stitch`、`din-ocr`、`din-recorder` 跑检查与测试，并运行 `din-demo`。
 
+`din-demo` 还会把设置、截图工具栏、历史和翻译窗口与 `crates/din-demo/baseline` 里的标准图比较，不一致就失败，对比图在 `ui-diff` 产物里。有意改了界面时，在 Linux（装好 `fonts-dejavu-core`、`fonts-wqy-microhei`）上运行 `cargo run -p din-demo -- update`，把新图和代码一起提交。
+
 ### 2. 轻量单文件约束
 
 - Release 构建开启 `opt-level = "z"`、`lto = "fat"`、`strip = "symbols"`、`panic = "abort"` 与重型 DLL 延迟加载，致力于将便携单文件控制在 **~1 MB 级**。

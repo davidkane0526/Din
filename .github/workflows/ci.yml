@@ -48,6 +48,19 @@ jobs:
       - name: Run headless demo host
         run: cargo run -p din-demo -- demo-out
 
+      # 设置、截图工具栏、历史和翻译窗口与仓库里的标准图逐像素比较。
+      # 有意改了界面时运行 `cargo run -p din-demo -- update`，把新图一起提交。
+      - name: Compare UI with baseline images
+        run: cargo run -p din-demo -- check ui-diff
+
+      - name: Upload UI differences
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-diff
+          path: ui-diff
+          if-no-files-found: ignore
+
       - name: Upload demo images
         uses: actions/upload-artifact@v4
         with:
@@ -272,7 +285,6 @@ jobs:
         run: cargo build --release -p din-app --features ui-snapshots
 
       - name: Render UI snapshots (visual check)
-        continue-on-error: true
         shell: pwsh
         run: |
           $dir = Join-Path $PWD 'ui-snapshots'
@@ -296,8 +308,27 @@ jobs:
           $shots = @(Get-ChildItem $dir -Filter *.png).Count
           $shotsEn = @(Get-ChildItem $dir -Filter en_*.png).Count
           Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English), exit code $($p.ExitCode)%0A" + ($lines -join '%0A'))
+          # 少拍一张、中途退出，或 Aero 下的翻译文字看不清，都算失败。
+          $problems = @()
+          $expected = 200
+          if ($shots -lt $expected) { $problems += "只有 $shots 张截图，应有 $expected 张" }
+          if (-not (Test-Path $done)) { $problems += '截图脚本没有走完' }
+          if ($p.ExitCode -ne 0) { $problems += "退出码 $($p.ExitCode)" }
+          $contrast = Join-Path $dir 'contrast.txt'
+          $areas = if (Test-Path $contrast) { @(Get-Content -LiteralPath $contrast) } else { @() }
+          Write-Host ("::notice title=Aero text contrast::" + ($areas -join '%0A'))
+          if ($areas.Count -ne 4) { $problems += "量到 $($areas.Count) 处文字对比度，应有 4 处" }
+          foreach ($area in $areas) {
+            $name, $ratio = $area -split "`t"
+            if ([double]$ratio -lt 4.5) { $problems += "$name 对比度 $ratio，低于 4.5" }
+          }
+          if ($problems.Count -gt 0) {
+            Write-Host ("::error title=UI snapshots::" + ($problems -join '%0A'))
+            exit 1
+          }
 
       - name: Upload UI snapshots
+        if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
