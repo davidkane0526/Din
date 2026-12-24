@@ -1,7 +1,7 @@
 //! 界面文字。
 
 use super::super::{TextAlign, TextRun, TextStyle, WEIGHT_SEMI_BOLD};
-use super::engine::with_dwrite;
+use super::engine::{end_draw, with_dwrite};
 use super::layout::measure_text_width;
 use super::{rgba_to_d2d, TEXT_AUDIT};
 use din_core::Rgba;
@@ -188,11 +188,15 @@ impl FontSet {
         }
         self.audit_runs(runs);
         if let Some(formats) = &self.dwrite_formats {
-            let drawn = with_dwrite(|eng| unsafe {
-                draw_runs_on_d2d_target(hdc, runs, formats, &eng.dc_rt, &eng.brush, || {
-                    eng.apply_ui_text_mode()
-                });
-            });
+            let draw = || {
+                with_dwrite(|eng| unsafe {
+                    draw_runs_on_d2d_target(hdc, runs, formats, &eng.dc_rt, &eng.brush, || {
+                        eng.apply_ui_text_mode()
+                    })
+                })
+            };
+            // 设备丢失时引擎会重建，马上重画一次，免得这一帧缺文字。
+            let drawn = draw().and_then(|ok| if ok { Some(ok) } else { draw() });
             if drawn.is_some() {
                 return;
             }
@@ -210,18 +214,20 @@ impl FontSet {
         }
         self.audit_runs(runs);
         if let Some(formats) = &self.dwrite_formats {
-            let drawn = with_dwrite(|eng| {
-                let (Some(rt), Some(brush)) = (&eng.dc_rt_premul, &eng.brush_premul) else {
-                    return false;
-                };
-                unsafe {
-                    draw_runs_on_d2d_target(hdc, runs, formats, rt, brush, || {
-                        eng.apply_premul_text_mode(rt);
-                    });
-                }
-                true
-            });
-            if matches!(drawn, Some(true)) {
+            // 外层 `None` 表示没有可用的预乘渲染目标，内层是是否画成功。
+            let draw = || {
+                with_dwrite(|eng| {
+                    let (rt, brush) = (eng.dc_rt_premul.as_ref()?, eng.brush_premul.as_ref()?);
+                    Some(unsafe {
+                        draw_runs_on_d2d_target(hdc, runs, formats, rt, brush, || {
+                            eng.apply_premul_text_mode(rt);
+                        })
+                    })
+                })
+                .flatten()
+            };
+            let drawn = draw().and_then(|ok| if ok { Some(ok) } else { draw() });
+            if drawn.is_some() {
                 return;
             }
         }
@@ -229,6 +235,7 @@ impl FontSet {
     }
 }
 
+/// 逐段绘制文字；中途设备丢失时返回 `false`，由调用方用重建后的引擎重画。
 pub unsafe fn draw_runs_on_d2d_target(
     hdc: HDC,
     runs: &[TextRun],
@@ -236,7 +243,7 @@ pub unsafe fn draw_runs_on_d2d_target(
     rt: &ID2D1DCRenderTarget,
     brush: &ID2D1SolidColorBrush,
     configure_mode: impl Fn(),
-) {
+) -> bool {
     let dc_size = dc_bitmap_size(hdc);
     let clusters = cluster_run_bounds(runs, dc_size);
     let mut wide: Vec<u16> = Vec::with_capacity(64);
@@ -277,8 +284,11 @@ pub unsafe fn draw_runs_on_d2d_target(
                 DWRITE_MEASURING_MODE_NATURAL,
             );
         }
-        let _ = rt.EndDraw(None, None);
+        if !end_draw(rt) {
+            return false;
+        }
     }
+    true
 }
 
 impl Drop for FontSet {

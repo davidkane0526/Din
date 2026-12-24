@@ -45,7 +45,15 @@ pub mod update;
 pub mod widgets;
 pub mod window;
 
-/// 释放线程级的字体与绘图缓存，下次绘制时自动重建。进入托盘空闲状态时调用。
+/// 进入托盘空闲状态时释放标注画布的离屏缓冲。
+///
+/// 文字绘图引擎特意保留：重建它要重新初始化显卡设备，会让下次截图慢约 80 毫秒。
+pub fn release_idle_caches() {
+    #[cfg(windows)]
+    canvas::release_d2d_cache();
+}
+
+/// 释放线程级的全部字体与绘图缓存，退出前调用。
 pub fn release_caches() {
     #[cfg(windows)]
     {

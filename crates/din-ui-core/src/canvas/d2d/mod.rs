@@ -20,7 +20,7 @@ use self::shapes::{
 use self::text::draw_text_d2d;
 use super::draw::{draw_mosaic_annotation, draw_watermark_tile};
 use super::{Annotation, AnnotationCanvas, StrokeMode, WHITE};
-use crate::text::{create_canvas_text_layout, with_canvas_d2d};
+use crate::text::{create_canvas_text_layout, end_draw, with_canvas_d2d};
 use din_core::{PhysicalPoint, PhysicalRect, Rgba};
 use std::cell::RefCell;
 use windows::Win32::Foundation::RECT;
@@ -39,7 +39,7 @@ thread_local! {
     static SCRATCH_DIB: RefCell<Option<ScratchDib>> = const { RefCell::new(None) };
 }
 
-/// 在应用进入托盘空闲态时释放线程级 Direct2D 标注离屏缓冲。
+/// 释放线程级 Direct2D 标注离屏缓冲。
 pub fn release_d2d_cache() {
     SCRATCH_DIB.with(|cell| {
         *cell.borrow_mut() = None;
@@ -221,7 +221,7 @@ pub(super) fn render_canvas_d2d(
                                 sub_origin,
                             );
                         }
-                        let _ = dc_rt.EndDraw(None, None);
+                        end_draw(dc_rt);
                         true
                     })
                     .unwrap_or(false);
@@ -335,7 +335,7 @@ pub(super) fn render_canvas_d2d(
                     }
                 }
 
-                let _ = dc_rt.EndDraw(None, None);
+                end_draw(dc_rt);
                 true
             })
             .unwrap_or(false);

@@ -4,6 +4,7 @@ mod engine;
 mod layout;
 mod runs;
 
+pub(crate) use self::engine::end_draw;
 pub use self::engine::release_dwrite_cache;
 pub(crate) use self::layout::{create_canvas_text_layout, with_canvas_d2d};
 pub use self::layout::{
