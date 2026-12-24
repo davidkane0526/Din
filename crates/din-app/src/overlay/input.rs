@@ -60,13 +60,11 @@ pub fn handle_key_down(ctx: &WindowCtx, vk: u16) {
         KeyAction::None => {}
         KeyAction::Redraw => shared.invalidate_all(),
         KeyAction::SelectionChanged => {
-            shared.run_smart_job();
             shared.schedule_qr_scan();
             shared.invalidate_all();
         }
         KeyAction::QuerySnap => {
             shared.query_snap();
-            shared.run_smart_job();
             shared.invalidate_all();
         }
         KeyAction::MoveCursor(to) => {
@@ -230,6 +228,7 @@ pub unsafe fn on_wheel(ctx: &WindowCtx, msg: u32, wparam: WPARAM) -> LRESULT {
             shared.scroll_pin_view(0, -pixels);
         }
     } else if msg == WM_MOUSEWHEEL && shared.session.handle_wheel(step) {
+        shared.run_smart_job();
         shared.invalidate_all();
     }
     LRESULT(0)

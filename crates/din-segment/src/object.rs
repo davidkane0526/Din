@@ -1,0 +1,137 @@
+//! 点一下，给出点中的物体：从里到外几层，和最像完整物体的那一层。
+//!
+//! 先从外往里淹（[`crate::island`]），图标、贴纸这类里面颜色杂的物体靠它；
+//! 再从点中的颜色往外长（[`Selector`]），大块的面和显微图里的薄片靠它。两边的结果合成一串。
+
+use crate::field::Field;
+use crate::island::{best, islands, Island};
+use crate::matte::{matte, Cutout};
+use crate::selector::Selector;
+use crate::view::View;
+
+/// 先在多大的范围里找（半边长，按 100% 缩放算），再放大到三倍找一遍。
+const HALF: f32 = 54.0;
+/// 图标之间、图标和文字之间粘着的细脖子有多粗。
+const NECK: f32 = 2.0;
+/// 清楚到不用再看外面更大的。
+const CLEAR: f32 = 0.4;
+/// 像样，可以当默认；勉强，只留作别的层。
+const GOOD: f32 = 0.05;
+const FAIR: f32 = 0.03;
+/// 往外最多再找几层大块的面。
+const WIDER: usize = 2;
+
+/// 一层物体。
+pub struct Object {
+    pub cut: Cutout,
+    size: usize,
+}
+
+/// 找出 `(x, y)` 所在的物体，从小到大排；后一项是最像完整物体的那一层。
+/// `scale` 是屏幕缩放，`image` 决定要不要连抠好的图一起给。
+pub fn objects(view: View, x: usize, y: usize, scale: f32, image: bool) -> (Vec<Object>, usize) {
+    let mut found: Vec<Object> = Vec::new();
+    if x >= view.width || y >= view.height {
+        return (found, 0);
+    }
+    let mut main = None;
+    let mut all: Vec<Island> = Vec::new();
+    for k in [1.0, 3.0] {
+        let half = (HALF * scale * k) as usize;
+        // 已经找到像样的，外面几层看个大概就行。
+        let brushes = if main.is_some() { 1..=1 } else { 1..=3 };
+        let neck = ((NECK * scale).round() as usize).max(3);
+        let mut more = islands(view, (x, y), half, neck, brushes);
+        if let Some(i) = best(&more).filter(|&i| more[i].quality >= GOOD) {
+            // 近处已经有清清楚楚的一个，就不换成外面更大的。
+            let better = |m: &Island| m.quality < CLEAR && more[i].score > m.score;
+            if main.as_ref().is_none_or(better) {
+                all.extend(main.replace(more.swap_remove(i)));
+            }
+        }
+        // 放大范围后又找到一遍的不再留。
+        more.retain(|m| {
+            let again = |o: &Island| o.size * 100 >= m.size * 95 && m.size * 100 >= o.size * 95;
+            m.quality >= FAIR && !all.iter().chain(&main).any(again)
+        });
+        all.append(&mut more);
+    }
+    let pick = main.is_some();
+    all.splice(0..0, main);
+    if let Some(first) = all.first() {
+        let mut field = Field::new(view, first.middle(&view), 25);
+        found.extend(all.iter_mut().map(|i| {
+            i.mask.tighten(&view);
+            Object {
+                cut: matte(&mut field, &i.mask, image),
+                size: i.size,
+            }
+        }));
+    }
+    let mut pick = pick.then_some(0);
+    // 干净的界面图上再补几层大块的面；带噪声的画面算起来慢，没找到时才用。
+    let again = pick.is_none() || Field::near(view, x, y).smooth.noise == 0;
+    if let Some(mut s) = again.then(|| Selector::click(view, x, y)).flatten() {
+        for _ in 0..=WIDER {
+            if s.is_backdrop() || view.stopped() {
+                break;
+            }
+            let clear = s.is_clear();
+            let cut = s.cutout(view, image);
+            let size = cut.alpha.iter().filter(|&&a| a > 127).count();
+            if pick.is_none() && clear {
+                pick = Some(found.len());
+            }
+            found.push(Object { cut, size });
+            if !s.grow(view) {
+                break;
+            }
+        }
+    }
+    if found.is_empty() {
+        return (found, 0);
+    }
+    nest(found, pick.unwrap_or(0))
+}
+
+/// 以 `pick` 为准，只留层层相套又看得出差别的。
+fn nest(all: Vec<Object>, pick: usize) -> (Vec<Object>, usize) {
+    let mut left: Vec<Object> = all;
+    let main = left.swap_remove(pick);
+    left.sort_by_key(|o| o.size);
+    let at = left.partition_point(|o| o.size < main.size);
+    let outer = left.split_off(at);
+    let mut chain = vec![main];
+    for o in left.into_iter().rev() {
+        if chain[0].covers(&o) {
+            chain.insert(0, o);
+        }
+    }
+    let pick = chain.len() - 1;
+    for o in outer {
+        if o.covers(&chain[chain.len() - 1]) {
+            chain.push(o);
+        }
+    }
+    (chain, pick)
+}
+
+impl Object {
+    /// 基本包住 `inner`，而且明显更大。
+    fn covers(&self, inner: &Self) -> bool {
+        let (o, i) = (&self.cut, &inner.cut);
+        let mut shared = 0;
+        for (y, row) in i.alpha.chunks_exact(i.width).enumerate() {
+            let yy = y as i32 + i.y - o.y;
+            if yy < 0 || yy >= o.height as i32 {
+                continue;
+            }
+            for (x, _) in row.iter().enumerate().filter(|(_, &a)| a > 127) {
+                let xx = x as i32 + i.x - o.x;
+                let on = xx >= 0 && xx < o.width as i32;
+                shared += (on && o.alpha[yy as usize * o.width + xx as usize] > 127) as usize;
+            }
+        }
+        inner.size * 100 < self.size * 88 && shared * 100 >= inner.size * 92
+    }
+}

@@ -11,11 +11,14 @@ fn session() -> CaptureSession {
     let mut bgra = [0x80, 0x80, 0x80, 255].repeat(400 * 300);
     for (i, px) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let pt = PhysicalPoint::new(i as i32 % 400, i as i32 / 400);
-        let (dx, dy) = (pt.x - DISC.0, pt.y - DISC.1);
-        if dx * dx + dy * dy <= DISC.2 * DISC.2 {
-            *px = [30, 30, 220, 255];
-        } else if CARD.contains(pt) {
+        if CARD.contains(pt) {
             *px = [250, 250, 250, 255];
+        }
+        // 边缘带抗锯齿，和真实画面一样。
+        let (dx, dy) = ((pt.x - DISC.0) as f32, (pt.y - DISC.1) as f32);
+        let a = (DISC.2 as f32 + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+        for (v, disc) in px.iter_mut().zip([30.0, 30.0, 220.0]) {
+            *v = (*v as f32 * (1.0 - a) + disc * a).round() as u8;
         }
     }
     let monitor = MonitorInfo {
@@ -40,35 +43,36 @@ fn click(s: &mut CaptureSession, x: i32, y: i32) {
     s.on_left_up(pt);
 }
 
-fn finish(s: &mut CaptureSession) -> bool {
+fn finish(s: &mut CaptureSession) {
     let job = s.take_smart_job().expect("应有后台计算");
-    s.finish_smart_job(job.run())
+    s.finish_smart_job(job.run());
 }
 
-/// 鼠标停在一点上，等后台都算完。
-fn hover(s: &mut CaptureSession, x: i32, y: i32) {
+fn move_to(s: &mut CaptureSession, x: i32, y: i32) {
     s.on_mouse_move(PhysicalPoint::new(x, y));
-    let mut rounds = 0;
-    while let Some(job) = s.take_smart_job() {
-        s.finish_smart_job(job.run());
-        rounds += 1;
-        assert!(rounds < 10, "一直算不完");
-    }
 }
 
-/// 鼠标移到圆上，点一下。
-fn picked_disc() -> CaptureSession {
+/// 往里滚一下，要在画面里找的话等它找完。
+fn inward(s: &mut CaptureSession) -> bool {
+    let changed = s.handle_wheel(-1);
+    if let Some(job) = s.take_smart_job() {
+        s.finish_smart_job(job.run());
+    }
+    changed
+}
+
+/// 鼠标移到圆上，往里滚一下。
+fn found_disc() -> CaptureSession {
     let mut s = session();
-    hover(&mut s, DISC.0, DISC.1);
-    click(&mut s, DISC.0, DISC.1);
+    move_to(&mut s, DISC.0, DISC.1);
+    assert!(inward(&mut s));
     s
 }
 
-/// 选中圆，再去掉背景。
-fn cut_disc() -> CaptureSession {
-    let mut s = picked_disc();
-    key(&mut s, 'Q');
-    assert!(finish(&mut s));
+/// 再点一下选中。
+fn picked_disc() -> CaptureSession {
+    let mut s = found_disc();
+    click(&mut s, DISC.0, DISC.1);
     s
 }
 
@@ -99,78 +103,89 @@ const DISC_RECT: PhysicalRect = PhysicalRect::new(100, 80, 61, 61);
 const SCREEN: PhysicalRect = PhysicalRect::new(0, 0, 400, 300);
 
 #[test]
-fn hovering_highlights_the_object_and_a_click_selects_it() {
+fn an_object_is_found_by_the_wheel_and_captured_in_its_shape() {
     let mut s = session();
+    move_to(&mut s, DISC.0, DISC.1);
+    assert!(s.take_smart_job().is_none(), "只移动鼠标不分析画面");
     assert_eq!(s.hovered_snap, None);
-    hover(&mut s, DISC.0, DISC.1);
+    assert!(inward(&mut s));
     let rect = s.hovered_snap.unwrap();
     assert!(near(rect, DISC_RECT), "{rect:?}");
-    // 在同一个物体上移动不用重算，移到空白背景上就不亮了。
-    s.on_mouse_move(PhysicalPoint::new(DISC.0 + 9, DISC.1));
-    assert!(s.take_smart_job().is_none());
+    assert!(s.cut().is_some(), "还没点就按形状高亮");
+    // 在同一个物体上移动不变，移开就不亮了。
+    move_to(&mut s, DISC.0 + 9, DISC.1);
     assert_eq!(s.hovered_snap, Some(rect));
-    hover(&mut s, 300, 250);
+    move_to(&mut s, 300, 250);
     assert_eq!(s.hovered_snap, None);
-    // 和普通元素一样：点一下得到矩形选区，能拖边，没有抠图。
-    let s = picked_disc();
+    // 点一下选中，截到的就是圆，四角是透明的。
+    let mut s = picked_disc();
     assert_eq!(s.selection, Some(rect));
-    assert!(s.cut().is_none());
-    assert!(s.region_frame().is_some_and(|(_, handles)| handles));
+    assert!(s.region_frame().is_some_and(|(_, handles)| !handles));
+    assert!(s.take_cut_for(&CaptureOutcome::Cancelled).is_none());
+    let image = s.take_cut_for(&CaptureOutcome::CopyImage(rect)).unwrap();
+    let alpha = |x, y| image.pixel_at_global(PhysicalPoint::new(x, y)).unwrap().a;
+    assert!(image.transparent);
+    assert_eq!((alpha(DISC.0, DISC.1), alpha(rect.x, rect.y)), (255, 0));
+}
+
+/// 没点选，直接回车复制高亮着的物体，也按形状来。
+#[test]
+fn copying_without_a_click_keeps_the_shape() {
+    let mut s = found_disc();
+    let outcome = s.confirm_copy().unwrap();
+    assert!(s.take_cut_for(&outcome).is_some());
+}
+
+/// 先选元素，滚到最小的元素之后再往里，才轮到画面里的物体。
+#[test]
+fn elements_come_first_and_objects_last() {
+    let page = PhysicalRect::new(10, 10, 380, 280);
+    let button = PhysicalRect::new(90, 70, 90, 80);
+    let mut s = session();
+    s.snap_windows = vec![window(7, SCREEN, &[page, button])];
+    move_to(&mut s, DISC.0, DISC.1);
+    assert_eq!(s.hovered_snap, Some(button));
+    assert!(s.handle_wheel(1) && s.handle_wheel(-1));
+    assert!(s.take_smart_job().is_none(), "还有更小的元素时不找物体");
+    assert!(inward(&mut s));
+    assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
+    // 往外滚：比按钮大的卡片不算，直接回到按钮，再一层层往外。
+    for wanted in [button, page, SCREEN] {
+        assert!(s.handle_wheel(1));
+        assert_eq!(s.hovered_snap, Some(wanted));
+        assert!(s.cut().is_none());
+    }
 }
 
 #[test]
-fn wheel_walks_from_the_object_to_what_surrounds_it() {
-    let mut s = session();
-    hover(&mut s, DISC.0, DISC.1);
+fn wheel_walks_through_the_objects_around_it() {
+    let mut s = found_disc();
     let disc = s.hovered_snap;
     assert!(s.handle_wheel(1));
     assert!(near(s.hovered_snap.unwrap(), CARD));
-    // 外面几层算完、手抖一两个像素，都不会丢掉选好的层。
-    hover(&mut s, DISC.0 + 1, DISC.1);
+    move_to(&mut s, DISC.0 + 1, DISC.1);
     assert!(near(s.hovered_snap.unwrap(), CARD));
     assert!(s.handle_wheel(-1));
     assert_eq!(s.hovered_snap, disc);
-}
-
-/// 从卡片移到圆上，新的还没算完时先亮着卡片，不闪回整个窗口。
-#[test]
-fn highlight_stays_while_the_next_object_is_found() {
-    let mut s = session();
-    hover(&mut s, 200, 60);
-    assert!(near(s.hovered_snap.unwrap(), CARD));
-    s.on_mouse_move(PhysicalPoint::new(DISC.0, DISC.1));
-    assert!(near(s.hovered_snap.unwrap(), CARD));
-    hover(&mut s, DISC.0, DISC.1);
-    assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
+    assert!(!s.handle_wheel(-1), "里面没有了");
+    // 滚过最外一层，桌面上没有元素可选，回到什么也没选。
+    assert!(s.handle_wheel(1) && s.handle_wheel(1));
+    assert_eq!(s.hovered_snap, None);
+    assert!(inward(&mut s));
+    assert_eq!(s.hovered_snap, disc);
 }
 
 #[test]
-fn small_controls_keep_the_default_and_large_areas_yield_to_objects() {
-    let at = PhysicalPoint::new(DISC.0, DISC.1);
-    // 圆外面正好有个小按钮：默认还是按钮，往里滚才是圆。
-    let button = PhysicalRect::new(90, 70, 90, 80);
+fn nothing_smaller_is_said_once() {
     let mut s = session();
-    s.snap_windows = vec![window(7, SCREEN, &[button])];
-    hover(&mut s, at.x, at.y);
-    assert_eq!(s.hovered_snap, Some(button));
-    assert!(s.handle_wheel(-1));
-    assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
-    for wanted in [button, CARD, SCREEN] {
-        assert!(s.handle_wheel(1));
-        assert!(near(s.hovered_snap.unwrap(), wanted));
-    }
-    // 只认得出一大块内容区时，默认就是里面的物体。
-    let page = PhysicalRect::new(10, 10, 380, 280);
-    let mut s = session();
-    s.snap_windows = vec![window(7, SCREEN, &[page])];
-    hover(&mut s, at.x, at.y);
-    assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
-    // 和物体交错的元素不受影响，物体让开。
-    let odd = PhysicalRect::new(120, 20, 250, 170);
-    let mut s = session();
-    s.snap_windows = vec![window(7, SCREEN, &[odd])];
-    hover(&mut s, 200, 60);
-    assert_eq!(s.hovered_snap, Some(odd));
+    s.snap_windows = vec![window(7, SCREEN, &[])];
+    move_to(&mut s, 300, 250);
+    assert!(inward(&mut s));
+    assert_eq!(s.hovered_snap, Some(SCREEN));
+    assert!(s.smart_hint().is_some());
+    assert!(!inward(&mut s), "同一个地方不再反复找");
+    move_to(&mut s, 301, 250);
+    assert!(s.smart_hint().is_none());
 }
 
 /// 物体只在光标所在的窗口里找，Tab 切到只认窗口时不找。
@@ -179,12 +194,13 @@ fn objects_stay_inside_the_window_under_the_cursor() {
     let front = PhysicalRect::new(0, 0, 150, 300);
     let mut s = session();
     s.snap_windows = vec![window(7, front, &[]), window(8, SCREEN, &[])];
-    hover(&mut s, 80, 60);
+    move_to(&mut s, 80, 60);
+    inward(&mut s);
     let rect = s.hovered_snap.unwrap();
     assert!(near(rect, PhysicalRect::new(60, 50, 90, 120)), "{rect:?}");
     s.toggle_snap_mode();
     assert_eq!(s.hovered_snap, Some(front));
-    assert!(s.take_smart_job().is_none());
+    assert!(!inward(&mut s));
 }
 
 /// 贴图压在别的窗口的边上：选贴图里的物体，不受下面看不见的元素影响，也不去查它们。
@@ -194,35 +210,47 @@ fn pins_hide_the_elements_behind_them() {
     let behind = PhysicalRect::new(110, 0, 290, 300);
     let mut s = session();
     s.snap_windows = vec![window(0, pin, &[]), window(7, SCREEN, &[behind])];
-    hover(&mut s, DISC.0, DISC.1);
-    assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
+    move_to(&mut s, DISC.0, DISC.1);
+    assert_eq!(s.hovered_snap, Some(pin));
     assert_eq!(s.snap_query_target(), None);
+    inward(&mut s);
+    assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
     assert!(s.handle_wheel(1));
     assert_eq!(s.hovered_snap, Some(pin));
-    // 点在贴图的空白处，选中的是整张贴图。
-    hover(&mut s, 220, 60);
-    assert_eq!(s.hovered_snap, Some(pin));
 }
 
 #[test]
-fn leaving_the_object_stops_the_search() {
+fn leaving_or_clicking_cancels_the_search() {
     let mut s = session();
-    s.on_mouse_move(PhysicalPoint::new(300, 250));
+    move_to(&mut s, DISC.0, DISC.1);
+    assert!(s.handle_wheel(-1));
     let old = s.take_smart_job().unwrap();
-    // 后台一次只做一件；还在同一片颜色上时让它算完。
-    s.on_mouse_move(PhysicalPoint::new(310, 250));
-    assert!(s.take_smart_job().is_none());
-    s.on_mouse_move(PhysicalPoint::new(DISC.0, DISC.1));
-    assert!(s.take_smart_job().is_none());
+    // 手抖一两个像素不打断，还在找时再滚也不重来。
+    move_to(&mut s, DISC.0 + 2, DISC.1);
+    assert!(s.smart_busy());
     s.finish_smart_job(old.run());
-    assert_eq!(s.hovered_snap, None, "叫停的结果不算数");
-    hover(&mut s, DISC.0, DISC.1);
     assert!(near(s.hovered_snap.unwrap(), DISC_RECT));
+    for away in [true, false] {
+        let mut s = session();
+        move_to(&mut s, DISC.0, DISC.1);
+        s.handle_wheel(-1);
+        let old = s.take_smart_job().unwrap();
+        if away {
+            move_to(&mut s, 300, 250);
+        } else {
+            s.selection = Some(CARD);
+            click(&mut s, 20, 20);
+        }
+        assert!(!s.smart_busy());
+        let before = (s.selection, s.hovered_snap);
+        s.finish_smart_job(old.run());
+        assert_eq!((s.selection, s.hovered_snap), before, "晚到的结果不算数");
+    }
 }
 
-/// 停在按钮的字上：认出整个按钮，而且算一次就停，不会在后台一直转。
+/// 停在按钮的字上，往里滚也能认出整个按钮。
 #[test]
-fn resting_on_text_finds_the_button_once() {
+fn text_belongs_to_its_button() {
     let mut s = session();
     let button = PhysicalRect::new(100, 80, 80, 30);
     for y in 0..300 {
@@ -239,96 +267,53 @@ fn resting_on_text_finds_the_button_once() {
         }
     }
     for x in 118..130 {
-        hover(&mut s, x, 95);
-        assert_eq!(s.hovered_snap, Some(button), "{x}");
+        move_to(&mut s, 5, 5);
+        move_to(&mut s, x, 95);
+        inward(&mut s);
+        assert!(s.hovered_snap.is_some_and(|r| near(r, button)), "{x}");
     }
 }
 
 #[test]
-fn q_removes_the_background_and_restores_it() {
+fn q_switches_between_the_shape_and_a_rectangle() {
     let mut s = picked_disc();
     let rect = s.selection.unwrap();
     assert!(s.smart_hint().is_some_and(|h| h.contains('Q')));
     key(&mut s, 'Q');
     assert_eq!(s.selection, Some(rect));
-    assert!(finish(&mut s));
-    let cut = s.cut().unwrap();
-    let alpha = |x, y| cut.pixel_at_global(PhysicalPoint::new(x, y)).unwrap().a;
-    assert_eq!(alpha(DISC.0, DISC.1), 255);
-    assert_eq!(alpha(cut.bounds.x, cut.bounds.y), 0);
-    let shown = s.selection.unwrap();
-    // 复制、保存、贴图用抠图；翻译用整块矩形。
-    assert!(s.take_cut_for(&CaptureOutcome::Cancelled).is_none());
-    let image = s.take_cut_for(&CaptureOutcome::CopyImage(shown)).unwrap();
-    assert!(image.transparent);
-    let mut s = cut_disc();
-    key(&mut s, 'Q');
-    assert_eq!(s.selection, Some(rect));
     assert!(s.cut().is_none());
-    // 可以来回切。
+    assert!(s.take_cut_for(&CaptureOutcome::CopyImage(rect)).is_none());
+    // 普通矩形可以拖边。
+    assert!(s.region_frame().is_some_and(|(_, handles)| handles));
     key(&mut s, 'Q');
-    assert!(finish(&mut s) && s.cut().is_some());
+    assert!(s.cut().is_some());
+    // 还没点选时也能切。
+    let mut s = found_disc();
+    key(&mut s, 'Q');
+    assert!(s.cut().is_none());
+    click(&mut s, DISC.0, DISC.1);
+    assert!(s.selection == Some(rect) && s.cut().is_none());
 }
 
-/// 滚到外面一层再点，去掉的是那一层的背景，不是最里面的物体。
+/// 滚到外面一层再点，截到的是那一层。
 #[test]
-fn q_cuts_the_level_that_was_selected() {
-    let mut s = session();
-    hover(&mut s, DISC.0, DISC.1);
+fn the_level_that_was_shown_is_captured() {
+    let mut s = found_disc();
     s.handle_wheel(1);
     click(&mut s, DISC.0, DISC.1);
-    assert!(near(s.selection.unwrap(), CARD));
-    key(&mut s, 'Q');
-    assert!(finish(&mut s));
     let cut = s.cut().unwrap();
     assert!(near(cut.bounds, CARD), "{:?}", cut.bounds);
 }
 
-/// 外面几层还在算时就点了、按了 Q，也要等它让出来再去背景。
-#[test]
-fn q_waits_for_the_background_search() {
-    let mut s = session();
-    s.on_mouse_move(PhysicalPoint::new(DISC.0, DISC.1));
-    finish(&mut s);
-    let widen = s.take_smart_job().unwrap();
-    click(&mut s, DISC.0, DISC.1);
-    key(&mut s, 'Q');
-    assert!(s.take_smart_job().is_none());
-    s.finish_smart_job(widen.run());
-    assert!(finish(&mut s));
-    assert!(near(s.cut().unwrap().bounds, DISC_RECT));
-}
-
-#[test]
-fn q_does_nothing_on_a_plain_rectangle() {
-    let mut s = picked_disc();
-    s.selection = Some(PhysicalRect::new(90, 80, 80, 60));
-    assert!(s.smart_hint().is_none());
-    key(&mut s, 'Q');
-    assert!(s.take_smart_job().is_none() && s.cut().is_none());
-}
-
 #[test]
 fn changing_the_selection_falls_back_to_a_rectangle() {
-    let mut s = cut_disc();
+    let mut s = picked_disc();
     let rect = s.selection.unwrap();
-    assert!(s.region_frame().is_some_and(|(_, handles)| !handles));
     s.selection = Some(CARD);
-    assert!(s.cut().is_none());
-    assert!(s.region_frame().is_some_and(|(_, handles)| handles));
+    assert!(s.cut().is_none() && s.smart_hint().is_none());
+    key(&mut s, 'Q');
     s.selection = Some(rect);
     assert!(s.cut().is_some());
-}
-
-#[test]
-fn late_cuts_are_dropped() {
-    let mut s = picked_disc();
-    key(&mut s, 'Q');
-    let old = s.take_smart_job().unwrap();
-    s.selection = Some(CARD);
-    assert!(!s.finish_smart_job(old.run()));
-    assert_eq!(s.selection, Some(CARD));
-    assert!(s.cut().is_none());
 }
 
 fn rings(s: &CaptureSession) -> Vec<Vec<PhysicalPoint>> {
@@ -353,7 +338,7 @@ fn around(points: &[PhysicalPoint]) -> PhysicalRect {
 fn tracing(selection: PhysicalRect) -> CaptureSession {
     let mut s = session();
     s.selection = Some(selection);
-    s.select_arrow_group_tool(ToolKind::Trace);
+    s.canvas.select_tool(ToolKind::Trace);
     s
 }
 
@@ -362,7 +347,7 @@ fn trace_tool_draws_the_edge_of_the_clicked_object() {
     let room = PhysicalRect::new(20, 20, 350, 250);
     let mut s = tracing(room);
     click(&mut s, DISC.0, DISC.1);
-    assert!(!finish(&mut s), "选区不该变");
+    finish(&mut s);
     assert_eq!(s.selection, Some(room));
     let ring = rings(&s).pop().unwrap();
     assert!(is_ring(&ring) && ring.len() <= 20, "{ring:?}");
@@ -389,14 +374,12 @@ fn clicking_the_traced_object_again_moves_outward() {
     click(&mut s, DISC.0, DISC.1);
     finish(&mut s);
     click(&mut s, DISC.0, DISC.1);
-    finish(&mut s);
     let traced = rings(&s);
     assert_eq!(traced.len(), 1, "换成外面一层，不是再加一圈");
     assert!(near(around(&traced[0]), CARD), "{traced:?}");
     // 外面只剩背景：保持原样，以后还能再点。
     for _ in 0..2 {
         click(&mut s, DISC.0, DISC.1);
-        finish(&mut s);
         assert_eq!(rings(&s), traced);
     }
     // 点别的物体是另加一圈。
@@ -415,7 +398,6 @@ fn small_objects_can_be_clicked_twice() {
     click(&mut s, DISC.0, DISC.1);
     finish(&mut s);
     click(&mut s, DISC.0 + 3, DISC.1 - DISC.2 + 9);
-    finish(&mut s);
     assert!(near(around(&rings(&s)[0]), CARD));
 }
 
@@ -455,9 +437,9 @@ fn trace_stays_inside_the_selection_and_skips_the_background() {
 
 #[test]
 fn tracing_a_cut_object_leaves_room_for_the_line() {
-    let mut s = cut_disc();
+    let mut s = picked_disc();
     let tight = s.selection.unwrap();
-    s.select_arrow_group_tool(ToolKind::Trace);
+    s.canvas.select_tool(ToolKind::Trace);
     click(&mut s, DISC.0, DISC.1);
     finish(&mut s);
     let room = s.selection.unwrap();
@@ -471,7 +453,7 @@ fn tracing_a_cut_object_leaves_room_for_the_line() {
 
 #[test]
 fn right_click_clears_the_object_first() {
-    let mut s = cut_disc();
+    let mut s = picked_disc();
     assert!(s.on_right_click().is_none());
     assert!(s.selection.is_none() && s.cut().is_none());
 }
@@ -504,22 +486,21 @@ fn incremental_render_matches_full_render() {
         }
     };
     check(&s, "开始");
-    s.on_mouse_move(PhysicalPoint::new(DISC.0, DISC.1));
+    move_to(&mut s, DISC.0, DISC.1);
     check(&s, "移到圆上");
+    s.handle_wheel(-1);
+    check(&s, "计算中");
     finish(&mut s);
     check(&s, "认出圆");
-    finish(&mut s);
-    check(&s, "补上外层");
     s.handle_wheel(1);
     check(&s, "换到卡片");
     s.handle_wheel(-1);
     check(&s, "换回圆");
+    key(&mut s, 'Q');
+    check(&s, "换成矩形");
+    key(&mut s, 'Q');
     click(&mut s, DISC.0, DISC.1);
     check(&s, "选中圆");
-    key(&mut s, 'Q');
-    check(&s, "计算中");
-    finish(&mut s);
-    check(&s, "去掉背景");
     s.on_mouse_move(PhysicalPoint::new(300, 200));
     check(&s, "移动光标");
     let cut_rect = s.selection;
@@ -527,14 +508,13 @@ fn incremental_render_matches_full_render() {
     check(&s, "改成矩形");
     s.selection = cut_rect;
     check(&s, "回到物体");
-    s.select_arrow_group_tool(ToolKind::Trace);
+    s.canvas.select_tool(ToolKind::Trace);
     check(&s, "选描边工具");
     click(&mut s, DISC.0, DISC.1);
     check(&s, "描边计算中");
     finish(&mut s);
     check(&s, "描出边缘");
     click(&mut s, DISC.0, DISC.1);
-    finish(&mut s);
     check(&s, "换到外层");
     assert!(s.canvas.undo());
     check(&s, "撤销");

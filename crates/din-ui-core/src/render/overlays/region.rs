@@ -5,7 +5,55 @@ use crate::session::{compute_region_pill_local_rect, ResizeHandle};
 use crate::surface::Surface;
 use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{ov, ACCENT, CONTRAST_OUTLINE, WHITE};
-use din_core::{PhysicalRect, Rgba};
+use din_core::{CapturedFrame, PhysicalRect, Rgba};
+
+/// 沿着物体的边缘画一圈边框，画在物体外面，不盖住它。`(ox, oy)` 是物体左上角在画布上的位置。
+fn stroke_shape(
+    surface: &mut Surface<'_>,
+    shape: &CapturedFrame,
+    (ox, oy): (i32, i32),
+    width: f32,
+) {
+    let (w, h) = (shape.width() as i32, shape.height() as i32);
+    let inside = |x: i32, y: i32| {
+        let on = x >= 0 && y >= 0 && x < w && y < h;
+        on && shape.bgra[(y * w + x) as usize * 4 + 3] >= 128
+    };
+    let reach = width as i32 + 2;
+    let stride = w + reach * 2;
+    // 外面每个像素到物体有多近，只算边框够得着的。
+    let mut near = vec![f32::MAX; (stride * (h + reach * 2)) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let edge = || {
+                [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    .iter()
+                    .any(|(i, j)| !inside(x + i, y + j))
+            };
+            if !inside(x, y) || !edge() {
+                continue;
+            }
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    let at = &mut near[((y + dy + reach) * stride + x + dx + reach) as usize];
+                    *at = at.min((dx as f32).hypot(dy as f32));
+                }
+            }
+        }
+    }
+    for (i, &d) in near.iter().enumerate().filter(|(_, d)| **d < width + 2.0) {
+        let (x, y) = (i as i32 % stride - reach, i as i32 / stride - reach);
+        if !inside(x, y) {
+            surface.blend_pixel(
+                ox + x,
+                oy + y,
+                CONTRAST_OUTLINE,
+                (width + 1.5 - d).clamp(0.0, 1.0),
+            );
+            surface.blend_pixel(ox + x, oy + y, ACCENT, (width + 0.5 - d).clamp(0.0, 1.0));
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn collect_region_frame_bounds(
@@ -14,6 +62,7 @@ pub fn collect_region_frame_bounds(
     scale: f32,
     with_handles: bool,
     show_pill: bool,
+    shaped: bool,
     label: &str,
     mon_local: PhysicalRect,
     out: &mut Vec<PhysicalRect>,
@@ -29,6 +78,10 @@ pub fn collect_region_frame_bounds(
     };
     let t = border + 2;
 
+    if shaped {
+        let around = PhysicalRect::from_ltrb(lx - t, ly - t, lx + lw + t, ly + lh + t);
+        out.extend(around.intersect(&mon_local));
+    }
     // 4 条边框细条（不覆盖选区内部）
     push_clamped(
         out,
@@ -90,6 +143,7 @@ pub fn draw_region_frame(
     with_handles: bool,
     badge_highlighted: bool,
     show_pill: bool,
+    shape: Option<&CapturedFrame>,
     label: &str,
     texts: &mut Vec<TextRun>,
 ) {
@@ -103,22 +157,26 @@ pub fn draw_region_frame(
         (2.0 * scale).round().max(2.0) as i32
     };
 
-    surface.stroke_rect(
-        lx - border - 1,
-        ly - border - 1,
-        lw + (border + 1) * 2,
-        lh + (border + 1) * 2,
-        1,
-        CONTRAST_OUTLINE,
-    );
-    surface.stroke_rect(
-        lx - border,
-        ly - border,
-        lw + border * 2,
-        lh + border * 2,
-        border,
-        ACCENT,
-    );
+    if let Some(shape) = shape {
+        stroke_shape(surface, shape, (lx, ly), border as f32);
+    } else {
+        surface.stroke_rect(
+            lx - border - 1,
+            ly - border - 1,
+            lw + (border + 1) * 2,
+            lh + (border + 1) * 2,
+            1,
+            CONTRAST_OUTLINE,
+        );
+        surface.stroke_rect(
+            lx - border,
+            ly - border,
+            lw + border * 2,
+            lh + border * 2,
+            border,
+            ACCENT,
+        );
+    }
 
     if with_handles {
         let handle_r = 4.2 * scale;

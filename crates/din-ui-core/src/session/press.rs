@@ -247,6 +247,7 @@ impl CaptureSession {
                     None
                 };
                 self.clear_qr();
+                self.stop_smart();
                 self.selection = None;
                 self.hovered_snap = snap_candidate;
                 self.drag = DragMode::Creating {

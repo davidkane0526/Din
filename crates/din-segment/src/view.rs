@@ -44,20 +44,6 @@ pub struct Bounds {
     pub y1: usize,
 }
 
-/// 与点选处颜色连成一片的像素，不含里面的字和图标。点在同一片上，结果都一样。
-pub struct Region {
-    pub(crate) bounds: Bounds,
-    pub(crate) inside: Vec<bool>,
-}
-
-impl Region {
-    pub fn contains(&self, x: usize, y: usize) -> bool {
-        let b = self.bounds;
-        let hit = x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1;
-        hit && self.inside[(y - b.y0) * (b.x1 - b.x0) + x - b.x0]
-    }
-}
-
 /// 三个颜色通道；平滑过的画面放大了 4 倍。
 pub(crate) type Px = [u16; 3];
 

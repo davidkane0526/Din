@@ -389,6 +389,8 @@ fn any_picture_and_size_is_safe() {
                 }
             }
         }
+        let (all, best) = objects(v, x, y, 1.0 + (round % 3) as f32, true);
+        assert!(all.is_empty() || best < all.len());
         trace(v, 1 + round as usize % 30, round as u8);
     }
 }
@@ -468,4 +470,53 @@ fn growing_from_a_strong_button_stops_at_its_card() {
     assert!(s.shrink(view));
     assert_eq!(area(&mut s), 70 * 30);
     assert!(!s.shrink(view));
+}
+
+/// 花背景上一个里外颜色都杂的图标，下面隔几个像素是文字。
+fn icon_on_wallpaper() -> Canvas {
+    let mut c = Canvas::new(420, 320, [120, 150, 180]);
+    c.shape(
+        |_, _| 1.0,
+        |x, y| {
+            let wave = ((x as f32 / 23.0).sin() + (y as f32 / 31.0).cos()) * 25.0;
+            [120, 150, 180].map(|v| (v as f32 + wave) as u8)
+        },
+    );
+    c.shape(disc(210.0, 150.0, 28.0), |x, _| match x {
+        0..=200 => [230, 60, 40],
+        201..=219 => [250, 250, 250],
+        _ => [40, 90, 220],
+    });
+    c.text(185, 186, 10, [255, 255, 255]);
+    c
+}
+
+#[test]
+fn a_many_colored_icon_is_one_object() {
+    let c = icon_on_wallpaper();
+    for (x, y) in [(210, 150), (190, 150), (230, 160), (212, 130)] {
+        let (all, best) = objects(c.view(), x, y, 1.0, true);
+        let cut = &all[best].cut;
+        let (frame, area) = extent(cut);
+        assert_eq!(frame, [182, 122, 238, 178]);
+        assert!((2380..2560).contains(&area), "{area}");
+        // 从小到大一层套一层；四角透明，中间不透。
+        assert!(all
+            .windows(2)
+            .all(|w| extent(&w[0].cut).1 < extent(&w[1].cut).1));
+        let at = |x: i32, y: i32| {
+            let i = (y - cut.y) as usize * cut.width + (x - cut.x) as usize;
+            cut.bgra[i * 4 + 3]
+        };
+        assert_eq!((at(210, 150), at(184, 124)), (255, 0));
+    }
+}
+
+#[test]
+fn searching_can_be_stopped_and_bad_points_find_nothing() {
+    let c = icon_on_wallpaper();
+    assert!(objects(c.view(), 420, 10, 1.0, true).0.is_empty());
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    let (all, best) = objects(c.view().stoppable(&stop), 210, 150, 1.0, true);
+    assert!(all.is_empty() || best < all.len());
 }

@@ -2,7 +2,7 @@
 
 use din_core::PhysicalPoint;
 
-use super::{CaptureOutcome, CaptureSession, ToolbarMenu};
+use super::{CaptureOutcome, CaptureSession, StylePopover, ToolbarMenu};
 use crate::canvas::ToolKind;
 
 const BACK: u16 = 0x08;
@@ -234,7 +234,11 @@ impl CaptureSession {
             match vk {
                 0x32 => self.select_arrow_group_tool(ToolKind::Polyline),
                 0x33 => self.select_arrow_group_tool(ToolKind::Arrow),
-                0x34 => self.select_arrow_group_tool(ToolKind::Trace),
+                0x34 => {
+                    self.toolbar_menu = ToolbarMenu::None;
+                    self.style_popover = StylePopover::None;
+                    self.canvas.select_tool(ToolKind::Trace);
+                }
                 0x38 => self.select_text_group_tool(ToolKind::Text),
                 MINUS => self.select_text_group_tool(ToolKind::Watermark),
                 _ => return self.plain_shortcut(vk, ctrl, shift),

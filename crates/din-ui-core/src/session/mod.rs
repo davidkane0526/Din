@@ -12,7 +12,6 @@ mod drag;
 mod hit;
 mod keyboard;
 mod layout;
-mod object;
 mod prefs;
 mod press;
 mod qr;
@@ -204,8 +203,8 @@ impl CaptureSession {
         if self.color_picker.is_some()
             || self.size_editor.is_some()
             || self.pin_image_bounds.is_some()
-            // 选中物体后要看清抠得准不准，放大镜会挡住它。
-            || self.cut().is_some()
+            // 选中物体后要看清形状准不准，放大镜会挡住它。
+            || (self.selection.is_some() && self.cut().is_some())
         {
             return false;
         }

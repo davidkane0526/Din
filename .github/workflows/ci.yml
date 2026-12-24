@@ -325,8 +325,8 @@ jobs:
           $smart = Join-Path $dir 'smart.txt'
           $picks = if (Test-Path $smart) { @(Get-Content -LiteralPath $smart -Encoding utf8) } else { @() }
           Write-Host ("::notice title=Object capture::" + ($picks -join '%0A'))
-          # 中英文各走六步：移上去、往外、往里、点选、去背景、描边工具。
-          if ($picks.Count -ne 12 -or @($picks | Where-Object { $_ -notlike "ok*" }).Count -gt 0) { $problems += '画面里的物体没有选对' }
+          # 中英文各走七步：先选贴图、往里认出物体、往外、再往里、点选、换成矩形、描边工具。
+          if ($picks.Count -ne 14 -or @($picks | Where-Object { $_ -notlike "ok*" }).Count -gt 0) { $problems += '画面里的物体没有选对' }
           if ($problems.Count -gt 0) {
             Write-Host ("::error title=UI snapshots::" + ($problems -join '%0A'))
             exit 1

@@ -93,7 +93,6 @@ pub unsafe extern "system" fn overlay_wnd_proc(
             shared.session.shift_down = shift_down;
             shared.session.on_mouse_move(pt);
             shared.query_snap();
-            shared.run_smart_job();
             shared.invalidate_all();
             LRESULT(0)
         }

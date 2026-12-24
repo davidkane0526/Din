@@ -107,12 +107,6 @@ impl CaptureSession {
         (window.hwnd != 0).then_some((window.hwnd, window.bounds))
     }
 
-    /// 光标下由内到外的候选区域（界面元素加画面里的物体），和默认选中的那一层。
-    fn snap_levels(&self, pt: PhysicalPoint) -> (Vec<PhysicalRect>, Option<usize>) {
-        let tol = (3.0 * self.screen_scale()).round() as i32;
-        self.with_objects(self.snap_candidates(pt), pt, tol)
-    }
-
     /// 光标下由内到外的界面元素，最后一项恒为顶层窗口。
     pub(super) fn snap_candidates(&self, pt: PhysicalPoint) -> Vec<PhysicalRect> {
         let Some(win) = self.snap_window_at(pt) else {
@@ -150,12 +144,29 @@ impl CaptureSession {
         if let Some(pick) = self.snap_pick {
             return Some(pick.rect);
         }
-        let (levels, default) = self.snap_levels(pt);
-        default.map(|i| levels[i])
+        self.snap_candidates(pt).first().copied()
+    }
+
+    /// 高亮这一块，光标不离开就不变。
+    pub(super) fn snap_to(&mut self, rect: PhysicalRect) {
+        self.snap_pick = Some(SnapPick {
+            rect,
+            anchor: self.cursor,
+        });
+        self.hovered_snap = Some(rect);
+    }
+
+    /// 不再指定哪一层，回到光标下最小的元素。
+    pub(super) fn snap_out(&mut self) {
+        self.snap_pick = None;
+        self.hovered_snap = self.find_snap_rect(self.cursor);
     }
 
     /// 光标移动后刷新悬停吸附区域；微小抖动保留滚轮选定的层级。
     pub(super) fn hover_snap(&mut self, pt: PhysicalPoint) {
+        if self.keep_object(pt) {
+            return;
+        }
         self.snap_pick = self.snap_pick.filter(|p| {
             p.rect.contains(pt)
                 && (pt.x - p.anchor.x).abs() <= PICK_JITTER_PX
@@ -186,15 +197,19 @@ impl CaptureSession {
         self.hovered_snap != before
     }
 
-    /// 滚轮切换当前光标下的上层（更大）或下层（更小）UI 元素吸附区域。
+    /// 滚轮切换当前光标下的上层（更大）或下层（更小）UI 元素吸附区域；
+    /// 已经是最小的元素还要往里，就在画面里找物体。
     pub fn cycle_snap_level(&mut self, delta: i32) -> bool {
         if self.selection.is_some() || !matches!(self.drag, DragMode::Idle) || self.snap_window_only
         {
             return false;
         }
-        let (candidates, _) = self.snap_levels(self.cursor);
+        if let Some(changed) = self.cycle_object(delta) {
+            return changed;
+        }
+        let candidates = self.snap_candidates(self.cursor);
         let Some(max_idx) = candidates.len().checked_sub(1) else {
-            return false;
+            return delta < 0 && self.search_object();
         };
         // 当前矩形可能已被新结果替换，退而取第一个不小于它的层级作为起点。
         let current = self.hovered_snap.unwrap_or(candidates[0]);
@@ -209,13 +224,10 @@ impl CaptureSession {
             idx.saturating_sub(1)
         };
         if candidates[next] == current {
-            return false;
+            return delta < 0 && self.search_object();
         }
-        self.snap_pick = Some(SnapPick {
-            rect: candidates[next],
-            anchor: self.cursor,
-        });
-        self.hovered_snap = Some(candidates[next]);
+        self.smart.missed = false;
+        self.snap_to(candidates[next]);
         true
     }
 
@@ -225,8 +237,8 @@ impl CaptureSession {
             return false;
         }
         self.snap_window_only = !self.snap_window_only;
-        self.snap_pick = None;
-        self.hovered_snap = self.find_snap_rect(self.cursor);
+        self.drop_smart();
+        self.snap_out();
         true
     }
 }

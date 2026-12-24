@@ -106,6 +106,7 @@ fn render_monitor_inner(
             with_handles,
             badge_highlighted,
             show_pill,
+            session.cut(),
             &session.region_label(rect),
             &mut texts,
         );

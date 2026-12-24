@@ -1,7 +1,7 @@
 //! 标注里的描边工具：点一下物体，把它的边缘画成闭合折线；再点一下换到外面一层。
 
 use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect};
-use din_segment::{Cutout, Selector, View};
+use din_segment::Cutout;
 
 use super::smart::Task;
 use super::CaptureSession;
@@ -10,10 +10,9 @@ use crate::canvas::{Annotation, Ring, ToolKind};
 /// 轮廓：几圈首尾相接的顶点，和每段的弯曲控制点，桌面坐标。
 type Rings = Vec<Ring>;
 
-/// 从哪里点的，画在什么范围里，按多大的屏幕缩放取顶点。
+/// 画在什么范围里，按多大的屏幕缩放取顶点。
 #[derive(Clone, Copy)]
 pub(super) struct Limit {
-    pub(super) start: PhysicalPoint,
     clip: PhysicalRect,
     scale: f32,
 }
@@ -28,24 +27,15 @@ pub(super) struct Outline {
 
 /// 刚描好的一圈，还没被撤销或改动时，再点一次就换成外面一层。
 pub(super) struct Trace {
-    /// 换层时借给后台，算完还回来。
-    selector: Option<Selector>,
-    outline: Outline,
+    /// 点中的物体和它外面几层，由内到外。
+    outlines: Vec<Outline>,
+    level: usize,
     /// 在标注列表里从第几项开始。
     first: usize,
 }
 
-/// 点在空白背景上时没有边缘可画，返回 `None`。
-pub(super) fn outline(
-    selector: &mut Selector,
-    view: View,
-    frame: PhysicalRect,
-    limit: Limit,
-) -> Option<Outline> {
-    if selector.is_backdrop() {
-        return None;
-    }
-    let mut mask = selector.cutout(view, false);
+/// 描出一层物体的边缘，全在选区外面时返回 `None`。
+pub(super) fn outline(mut mask: Cutout, frame: PhysicalRect, limit: Limit) -> Option<Outline> {
     clip_to(&mut mask, frame, limit.clip);
     let rings = to_rings(&mask, frame, limit.scale);
     (!rings.is_empty()).then_some(Outline {
@@ -105,42 +95,37 @@ impl CaptureSession {
     fn trace_untouched(&self) -> bool {
         self.smart.trace.as_ref().is_some_and(|t| {
             let items = self.canvas.items.get(t.first..).unwrap_or_default();
-            items.len() == t.outline.rings.len()
-                && items.iter().zip(&t.outline.rings).all(|(item, ring)| {
+            let rings = &t.outlines[t.level].rings;
+            items.len() == rings.len()
+                && items.iter().zip(rings).all(|(item, ring)| {
                     matches!(item, Annotation::Polyline { points, controls, .. }
                         if *points == ring.0 && *controls == ring.1)
                 })
         })
     }
 
-    pub(super) fn finish_trace(
-        &mut self,
-        selector: Option<Selector>,
-        outline: Option<Outline>,
-        again: bool,
-    ) {
-        let current = self.canvas.active_tool == Some(ToolKind::Trace);
-        if !current || (again && !self.trace_untouched()) {
+    pub(super) fn finish_trace(&mut self, outlines: Vec<Outline>) {
+        if self.canvas.active_tool != Some(ToolKind::Trace) {
             return;
         }
-        let Some(outline) = outline else {
-            self.smart.missed = true;
-            if let Some(trace) = self.smart.trace.as_mut().filter(|_| again) {
-                trace.selector = selector;
-            }
+        self.smart.missed = outlines.is_empty();
+        if self.smart.missed {
             return;
-        };
-        if let Some(old) = self.smart.trace.take_if(|_| again) {
-            self.canvas.items.truncate(old.first);
         }
         self.pad_cut();
-        let first = self.canvas.items.len();
-        self.canvas.push_rings(outline.rings.clone());
         self.smart.trace = Some(Trace {
-            selector,
-            outline,
-            first,
+            outlines,
+            level: 0,
+            first: self.canvas.items.len(),
         });
+        self.draw_trace();
+    }
+
+    fn draw_trace(&mut self) {
+        if let Some(t) = &self.smart.trace {
+            self.canvas.items.truncate(t.first);
+            self.canvas.push_rings(t.outlines[t.level].rings.clone());
+        }
     }
 
     /// 选区紧贴着抠出来的物体，四周加一圈透明，边缘线才不会被裁掉一半。
@@ -169,7 +154,7 @@ impl CaptureSession {
             let at = ((b.y - around.y) as usize + y) * stride + (b.x - around.x) as usize * 4;
             bgra[at..at + row.len()].copy_from_slice(row);
         }
-        self.set_cut(CapturedFrame {
+        self.replace_cut(CapturedFrame {
             bounds: around,
             bgra,
             transparent: true,
@@ -179,28 +164,26 @@ impl CaptureSession {
     /// 描边工具点了一下：描出点中的物体；点在刚描好的物体里，就换成外面更大的一层。
     pub(super) fn trace_click(&mut self, pt: PhysicalPoint) {
         let screen = self.monitor_for(pt).map(|m| m.bounds);
-        let frame = screen.and_then(|area| self.smart_frame(area));
-        let (Some(clip), Some(frame)) = (self.selection, frame) else {
+        let (Some(clip), Some(screen)) = (self.selection, screen) else {
             return;
         };
-        let mut selector = None;
         if self.trace_untouched() {
             let trace = self.smart.trace.as_mut();
-            if let Some(trace) = trace.filter(|t| t.outline.contains(pt)) {
-                selector = trace.selector.take();
-                // 正在换层时又点一下，等这次算完。
-                if selector.is_none() && self.smart_busy() {
-                    return;
+            if let Some(t) = trace.filter(|t| t.outlines[t.level].contains(pt)) {
+                let more = t.level + 1 < t.outlines.len();
+                t.level += more as usize;
+                self.smart.missed = !more;
+                if more {
+                    self.draw_trace();
                 }
+                return;
             }
         }
         let limit = Limit {
-            start: pt,
             clip,
             scale: self.screen_scale(),
         };
-        self.smart.missed = false;
-        self.ask_smart(frame, Task::Trace(selector, limit));
+        self.ask_smart(screen, pt, Task::Trace(limit));
     }
 
     pub(super) fn trace_hint(&self) -> &'static str {
