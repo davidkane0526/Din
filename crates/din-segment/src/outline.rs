@@ -25,9 +25,27 @@ impl Cutout {
     }
 }
 
-/// 再化简一遍。每段弧与弦之间的有向面积不变，由此直接得出控制点偏多远。
+/// 再化简一遍，长直边的两端原样留下，否则直边会歪向拐角里的顶点。每段弧与弦之间的有向面积不变，由此直接得出控制点偏多远。
 pub(crate) fn bend(pts: &[Pt], eps: f32) -> Vec<(Pt, Option<Pt>)> {
-    let (n, keep) = (pts.len(), simplify(pts, eps));
+    let n = pts.len();
+    let mut kept = vec![false; n];
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        if (a.0 - b.0).hypot(a.1 - b.1) >= eps * 10.0 {
+            kept[i] = true;
+            kept[(i + 1) % n] = true;
+        }
+    }
+    let ends = picked(&kept);
+    let keep = if ends.is_empty() {
+        simplify(pts, eps)
+    } else {
+        for (k, &s) in ends.iter().enumerate() {
+            let e = ends.get(k + 1).map_or(ends[0] + n, |&i| i);
+            split(pts, s, e, eps, &mut kept);
+        }
+        picked(&kept)
+    };
     let next = |k: usize| keep.get(k + 1).map_or(keep[0] + n, |&i| i);
     (0..keep.len())
         .map(|k| {
@@ -42,7 +60,7 @@ pub(crate) fn bend(pts: &[Pt], eps: f32) -> Vec<(Pt, Option<Pt>)> {
                 })
                 .sum();
             // 抛物线弓形的面积是弦长乘拱高的三分之二，控制点离弦是拱高的两倍。
-            let off = 1.5 * twice / len;
+            let off = (1.5 * twice / len).clamp(-2.0 * eps, 2.0 * eps);
             let ctrl = (
                 (a.0 + b.0) * 0.5 + off * dy / len,
                 (a.1 + b.1) * 0.5 - off * dx / len,
@@ -161,11 +179,14 @@ fn split(pts: &[Pt], s: usize, e: usize, eps: f32, keep: &mut [bool]) {
     while let Some((s, e)) = stack.pop() {
         let (p, q) = (pts[s % n], pts[e % n]);
         let (dx, dy) = (q.0 - p.0, q.1 - p.1);
-        let len = dx.hypot(dy).max(1e-6);
+        let len2 = (dx * dx + dy * dy).max(1e-6);
         let mut far = (eps, 0);
         for i in s + 1..e {
             let c = pts[i % n];
-            let d = (dy * (c.0 - p.0) - dx * (c.1 - p.1)).abs() / len;
+            // 量到线段而不是直线：细长的尖角会顺着直线伸出去再折回来，不能丢。
+            let (cx, cy) = (c.0 - p.0, c.1 - p.1);
+            let t = ((cx * dx + cy * dy) / len2).clamp(0.0, 1.0);
+            let d = (cx - t * dx).hypot(cy - t * dy);
             if d > far.0 {
                 far = (d, i);
             }

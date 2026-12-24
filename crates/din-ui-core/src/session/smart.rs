@@ -106,7 +106,7 @@ fn to_frame(c: &Cutout, screen: PhysicalRect) -> Option<CapturedFrame> {
 
 /// `scale` 是屏幕缩放：高分屏上控点画得大，顶点也要相应稀一些。
 fn to_rings(c: &Cutout, screen: PhysicalRect, scale: f32) -> Rings {
-    let to_px = |v: f32, from: i32, len: u32| from + (v as i32).clamp(0, len as i32 - 1);
+    let to_px = |v: f32, from: i32, len: u32| from + (v.round() as i32).clamp(0, len as i32 - 1);
     let to_pt = |p: din_segment::Pt| {
         PhysicalPoint::new(
             to_px(p.0, screen.x, screen.width),

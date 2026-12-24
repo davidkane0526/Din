@@ -408,7 +408,31 @@ fn curves_keep_round_shapes_round_with_few_points() {
         let r = (mid.0 - 50.0).hypot(mid.1 - 50.0);
         assert!((r - 40.0).abs() < 0.2, "弧中点半径 {r}");
     }
-    // 直边不弯。
+    // 直边不弯，也不被圆角拉歪：长边两端正好落在边上。
+    let mut card = Vec::new();
+    for (cx, cy, from) in [
+        (90.0, 10.0, 3),
+        (90.0, 60.0, 0),
+        (10.0, 60.0, 1),
+        (10.0, 10.0, 2),
+    ] {
+        for i in 0..=4 {
+            let a = (from as f32 + i as f32 / 4.0) * std::f32::consts::FRAC_PI_2;
+            card.push((cx + 10.0 * a.cos(), cy + 10.0 * a.sin()));
+        }
+    }
+    let card = outline::bend(&card, 2.5);
+    assert_eq!(card.len(), 12, "{card:?}");
+    for (i, (a, ctrl)) in card.iter().enumerate() {
+        let b = card[(i + 1) % 12].0;
+        if (a.0 - b.0).hypot(a.1 - b.1) > 40.0 {
+            assert!(ctrl.is_none());
+            assert!(
+                (a.0 - b.0).abs().min((a.1 - b.1).abs()) < 0.01,
+                "{a:?} {b:?}"
+            );
+        }
+    }
     let square = [(0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (0.0, 30.0)];
     let square = outline::bend(&square, 1.5);
     assert_eq!(square.len(), 4);
