@@ -3,7 +3,7 @@
 use super::messages::refresh_all_materials;
 use super::{
     history_ui, material_host, memory, pin, record_ui, screen_draw, stitch_ui, toast, translate_ui,
-    updater, TIMER_BG_UPDATE_CHECK, WM_LANGUAGE_CHANGED,
+    updater, CHANNEL_CHECK_DELAY_MS, TIMER_BG_UPDATE_CHECK, WM_LANGUAGE_CHANGED,
 };
 use crate::config::AppConfig;
 use crate::history::HistoryStore;
@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use tracing::{error, info, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, KillTimer, PostMessageW};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, KillTimer, PostMessageW, SetTimer};
 
 pub struct AppController {
     pub hwnd: HWND,
@@ -78,6 +78,7 @@ impl AppController {
             || self.config.hotkey_toggle_pins != next.hotkey_toggle_pins
             || self.config.hotkey_screen_draw != next.hotkey_screen_draw;
         let auto_check_changed = self.config.auto_check_update != next.auto_check_update;
+        let channel_changed = self.config.update_channel != next.update_channel;
         let dock_changed = self.config.show_floating_dock != next.show_floating_dock;
         let dock_layout_changed = self.config.floating_dock_layout != next.floating_dock_layout;
         let material_changed = self.config.material_kind != next.material_kind
@@ -125,11 +126,23 @@ impl AppController {
                 let _ = KillTimer(self.hwnd, TIMER_BG_UPDATE_CHECK);
             }
             updater::set_cached_available_update(None);
+        } else if channel_changed {
+            // 已发现的版本属于原来的通道，清掉后马上按新通道重新检查。
+            updater::set_cached_available_update(None);
+            toast::close_toast();
+            unsafe {
+                SetTimer(
+                    self.hwnd,
+                    TIMER_BG_UPDATE_CHECK,
+                    CHANNEL_CHECK_DELAY_MS,
+                    None,
+                );
+            }
         }
         let warning = if hotkeys_changed {
             self.rebind_hotkeys()
         } else {
-            if auto_check_changed || language_changed {
+            if auto_check_changed || channel_changed || language_changed {
                 self.refresh_tray_tooltip();
             }
             None

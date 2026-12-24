@@ -8,6 +8,7 @@ use super::material::{
     DEFAULT_STYLE_ACCENT, MATERIAL_BLEND_POLICY_KEYS, MATERIAL_KIND_KEYS, MATERIAL_TINT_KEYS,
 };
 use super::{normalize_extra_capture_hotkeys, AppConfig};
+use crate::update::UpdateChannel;
 use din_core::MAX_EXTRA_CAPTURE_HOTKEYS;
 use din_core::{PhysicalRect, Rgba};
 
@@ -388,6 +389,9 @@ impl AppConfig {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.auto_check_update = b;
                     }
+                }
+                "update_channel" => {
+                    cfg.update_channel = UpdateChannel::from_key(&unescape_toml(val));
                 }
                 "ignored_update_version" => cfg.ignored_update_version = unescape_toml(val),
                 "ai_ocr_endpoint" => cfg.ai_ocr_endpoint = unescape_toml(val),

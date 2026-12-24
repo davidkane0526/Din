@@ -1,5 +1,6 @@
 //! 设置页各下拉、滑杆与分段控件的可选档位。
 
+use crate::update::UpdateChannel;
 use din_core::Tr;
 
 use crate::config::AppConfig;
@@ -312,6 +313,19 @@ pub const PIN_DBLCLK_OPTIONS: [(&str, Tr); 3] = [
     ("reset", Tr("还原原始尺寸", "Restore original size")),
     ("none", Tr("无动作", "Do nothing")),
 ];
+
+/// 更新通道选项。
+pub const UPDATE_CHANNEL_OPTIONS: [(UpdateChannel, Tr); 2] = [
+    (UpdateChannel::Stable, Tr("稳定版", "Stable")),
+    (UpdateChannel::Beta, Tr("测试版", "Beta")),
+];
+
+pub fn update_channel_index(cfg: &AppConfig) -> usize {
+    UPDATE_CHANNEL_OPTIONS
+        .iter()
+        .position(|(channel, _)| *channel == cfg.update_channel)
+        .unwrap_or(0)
+}
 
 pub const SAVE_NAME_FORMAT_OPTIONS: [(&str, Tr); 2] = [
     ("datetime", Tr("日期时间", "Date and time")),

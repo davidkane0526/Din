@@ -1,8 +1,9 @@
 //! 关于页。
 
 use super::super::controls::PageCtx;
-use super::super::CURRENT_VERSION;
-use super::super::{ControlId, HitItem};
+use super::super::{
+    update_channel_index, ControlId, DropdownId, HitItem, CURRENT_VERSION, UPDATE_CHANNEL_OPTIONS,
+};
 use super::TabView;
 use crate::controls::{
     button_width, draw_modern_button_themed, draw_panel_card_themed, draw_progress_button,
@@ -11,6 +12,7 @@ use crate::controls::{
 use crate::icons::draw_app_icon;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::DANGER;
+use crate::update::{is_beta_version, UpdateChannel};
 use crate::widgets::fit_width;
 use din_core::{tr, trf, PhysicalRect};
 
@@ -106,7 +108,7 @@ pub fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) 
 
     let gap = (12.0 * s).round() as i32;
     let card_y = cy + hero_h + gap;
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 4;
+    let card_h = pt.card_pad_y * 2 + pt.row_h * 5;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, card_y, ctx.content_w as u32, card_h as u32),
@@ -122,6 +124,28 @@ pub fn render_about_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, cy: i32) 
         None,
         view.config.auto_check_update,
         ControlId::CheckAutoCheckUpdate,
+        true,
+    );
+    ry += pt.row_h;
+
+    // 更新通道
+    let on_beta = is_beta_version(CURRENT_VERSION);
+    ctx.segmented_row(
+        ry,
+        tr!("更新通道", "Update channel"),
+        Some(match (view.config.update_channel, on_beta) {
+            (UpdateChannel::Stable, true) => tr!(
+                "当前是测试版，有版本号更高的正式版时才会更新",
+                "You have a beta. It updates once a newer stable version is out."
+            ),
+            _ => tr!(
+                "测试版更早用上新功能，但可能不稳定",
+                "Betas get new features earlier but may be less stable"
+            ),
+        }),
+        DropdownId::UpdateChannel,
+        &UPDATE_CHANNEL_OPTIONS.map(|(_, l)| l.text()),
+        update_channel_index(view.config),
         true,
     );
     ry += pt.row_h;

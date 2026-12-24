@@ -74,6 +74,8 @@ const TIMER_IDLE_MAINTENANCE: usize = 0x4101;
 const IDLE_MAINTENANCE_MS: u32 = 60_000;
 const TIMER_BG_UPDATE_CHECK: usize = 0x4102;
 const BG_UPDATE_CHECK_DELAY_MS: u32 = 6_000;
+/// 切换更新通道后稍等再检查，来回切换时只查最后一次。
+const CHANNEL_CHECK_DELAY_MS: u32 = 800;
 const TIMER_MATERIAL_PREWARM: usize = 0x4103;
 
 /// 启动后稍等托盘就绪再预热材质管线，避免和冷启动抢资源，

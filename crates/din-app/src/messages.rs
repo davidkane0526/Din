@@ -157,13 +157,17 @@ pub unsafe extern "system" fn controller_wnd_proc(
         }
         WM_TIMER if wparam.0 == TIMER_BG_UPDATE_CHECK => {
             let _ = KillTimer(hwnd, TIMER_BG_UPDATE_CHECK);
-            if !controller.borrow().config.auto_check_update {
-                return LRESULT(0);
-            }
+            let channel = {
+                let c = controller.borrow();
+                if !c.config.auto_check_update {
+                    return LRESULT(0);
+                }
+                c.config.update_channel
+            };
             let hwnd_raw = hwnd.0 as isize;
             std::thread::spawn(move || {
-                let res = updater::check_latest_release();
-                let payload = Box::into_raw(Box::new(res));
+                let res = updater::check_latest_release(channel);
+                let payload = Box::into_raw(Box::new((channel, res)));
                 let _ = PostMessageW(
                     HWND(hwnd_raw as *mut _),
                     WM_BG_UPDATE_DONE,
@@ -213,11 +217,13 @@ pub unsafe fn on_background_update(
     lparam: LPARAM,
 ) -> LRESULT {
     if lparam.0 != 0 {
-        let res = *Box::from_raw(lparam.0 as *mut updater::UpdateCheckResult);
+        let (channel, res) =
+            *Box::from_raw(lparam.0 as *mut (updater::UpdateChannel, updater::UpdateCheckResult));
         let (enabled, ignored) = {
             let c = controller.borrow();
             (
-                c.config.auto_check_update,
+                // 检查期间切换过通道，这个结果就作废。
+                c.config.auto_check_update && c.config.update_channel == channel,
                 c.config.ignored_update_version.clone(),
             )
         };

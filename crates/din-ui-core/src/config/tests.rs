@@ -109,6 +109,7 @@ fn config_round_trip_preserves_fields() {
         show_floating_dock: false,
         floating_dock_layout: "horizontal".into(),
         auto_check_update: false,
+        update_channel: crate::update::UpdateChannel::Beta,
         ignored_update_version: "v0.4.0".into(),
         show_shortcut_guide: false,
         default_window_snap: true,

@@ -115,6 +115,10 @@ impl AppConfig {
             escape_toml(&self.floating_dock_layout)
         ));
         out.push_str(&format!("auto_check_update = {}\n", self.auto_check_update));
+        out.push_str(&format!(
+            "update_channel = \"{}\"\n",
+            self.update_channel.key()
+        ));
         if !self.ignored_update_version.trim().is_empty() {
             out.push_str(&format!(
                 "ignored_update_version = \"{}\"\n",

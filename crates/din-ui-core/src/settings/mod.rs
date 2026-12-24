@@ -131,6 +131,7 @@ pub enum DropdownId {
     PinGlowDisplay,
     PinDoubleClick,
     SaveNameFormat,
+    UpdateChannel,
     AnnoThickness,
     AnnoTextSize,
     AnnoCornerRadius,

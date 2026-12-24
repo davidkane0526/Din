@@ -3,6 +3,7 @@
 use super::super::*;
 use super::SettingsModel;
 use crate::appearance::active_config;
+use crate::update::UpdateChannel;
 use din_core::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,6 +220,27 @@ impl SettingsModel {
                 let &(k, _) = SAVE_NAME_FORMAT_OPTIONS.get(idx)?;
                 self.config.save_name_format = k.to_string();
                 ChoiceEffect::saved(tr!("文件命名格式已保存", "File name format saved"))
+            }
+            DropdownId::UpdateChannel => {
+                let &(channel, _) = UPDATE_CHANNEL_OPTIONS.get(idx)?;
+                // 正在检查或下载时不切换，免得旧通道的结果落到新通道上。
+                if self.update_checking
+                    || self.update_installing
+                    || channel == self.config.update_channel
+                {
+                    return None;
+                }
+                self.config.update_channel = channel;
+                self.update_available = None;
+                self.update_status = None;
+                ChoiceEffect::saved(match channel {
+                    UpdateChannel::Beta => {
+                        tr!("已切换到测试版通道", "Switched to the beta channel")
+                    }
+                    UpdateChannel::Stable => {
+                        tr!("已切换到稳定版通道", "Switched to the stable channel")
+                    }
+                })
             }
             DropdownId::AnnoThickness => {
                 let &(v, _) = ANNO_THICKNESS_OPTIONS.get(idx)?;

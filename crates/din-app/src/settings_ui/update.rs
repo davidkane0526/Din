@@ -135,8 +135,9 @@ pub fn start_check_or_install_update(hwnd: HWND, st: &mut SettingsState) {
     st.ui.update_installing = false;
     // 检查状态由按钮自身呈现，清掉上一次的结果文字。
     st.ui.update_status = None;
+    let channel = st.ui.config.update_channel;
     std::thread::spawn(move || {
-        let res = check_latest_release();
+        let res = check_latest_release(channel);
         sync_cached_from_check_result(&res);
         match res {
             UpdateCheckResult::UpdateAvailable { latest, url, .. } => {

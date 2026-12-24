@@ -69,22 +69,77 @@ pub enum UpdateCheckResult {
     Failed(String),
 }
 
-/// 解析形如 `v0.2.1` 或 `0.2.1-beta` 的语义化版本号。
-pub fn parse_semver(tag: &str) -> Option<(u32, u32, u32)> {
+/// 从哪个通道获取更新。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    /// 测试版与正式版都收，取版本号最高的。
+    Beta,
+}
+
+impl UpdateChannel {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+
+    /// 无法识别的写法按稳定版处理。
+    pub fn from_key(key: &str) -> Self {
+        if key == "beta" {
+            Self::Beta
+        } else {
+            Self::Stable
+        }
+    }
+}
+
+/// 版本号。字段顺序就是比较顺序：同一版本的正式版（`u32::MAX`）高于它的所有测试版。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    core: (u32, u32, u32),
+    beta: u32,
+}
+
+/// 解析 `v0.2.1` 或 `0.2.1-beta.3`。其他后缀不是本项目发布的版本，返回 `None`。
+fn parse_version(tag: &str) -> Option<Version> {
     let cleaned = tag.trim().trim_start_matches(['v', 'V']);
-    let core = cleaned.split(['-', '+']).next()?;
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u32>().ok()?;
-    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
-    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
-    Some((major, minor, patch))
+    let (core, beta) = match cleaned.split_once('-') {
+        Some((core, suffix)) => (core, suffix.strip_prefix("beta.")?.parse().ok()?),
+        None => (cleaned, u32::MAX),
+    };
+    let mut parts = core.split('.').map(|part| part.parse::<u32>().ok());
+    let core = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(Version { core, beta })
+}
+
+pub fn is_beta_version(tag: &str) -> bool {
+    parse_version(tag).is_some_and(|v| v.beta != u32::MAX)
 }
 
 pub fn is_newer_version(current: &str, latest: &str) -> bool {
-    match (parse_semver(current), parse_semver(latest)) {
+    match (parse_version(current), parse_version(latest)) {
         (Some(c), Some(l)) => l > c,
         _ => false,
     }
+}
+
+/// 从发布订阅源（Atom）或 REST 发布列表中找出版本号最高的标签，含测试版。
+///
+/// 两种格式里真正的发布地址都紧跟在未转义的引号后面，更新说明正文里的链接则是转义过的，
+/// 因此不会被误认成版本。
+pub fn newest_release_tag(listing: &str) -> Option<String> {
+    let marker = format!("\"{}", release_page_url(""));
+    listing
+        .match_indices(&marker)
+        .filter(|(at, _)| !listing[..*at].ends_with('\\'))
+        .filter_map(|(at, _)| listing[at + marker.len()..].split('"').next())
+        .filter(|tag| is_safe_tag(tag))
+        .filter_map(|tag| Some((parse_version(tag)?, tag)))
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, tag)| tag.to_string())
 }
 
 /// 从重定向 `Location` 头中提取 `/releases/tag/<tag>` 对应的版本标签。
@@ -251,12 +306,51 @@ mod tests {
 
     #[test]
     fn semver_comparison_handles_prefixes_and_prerelease() {
-        assert_eq!(parse_semver("v1.2.3"), Some((1, 2, 3)));
-        assert_eq!(parse_semver("0.2.0-rc1"), Some((0, 2, 0)));
         assert!(is_newer_version("0.1.0", "v0.1.1"));
         assert!(is_newer_version("0.1.0", "v0.2.0"));
         assert!(!is_newer_version("0.1.0", "v0.1.0"));
         assert!(!is_newer_version("0.2.0", "v0.1.9"));
+
+        assert!(is_newer_version("0.6.34", "v0.6.35-beta.1"));
+        assert!(is_newer_version("0.6.35-beta.2", "v0.6.35-beta.10"));
+        assert!(is_newer_version("0.6.35-beta.10", "v0.6.35"));
+        assert!(!is_newer_version("0.6.35", "v0.6.35-beta.11"));
+        assert!(!is_newer_version("0.6.35-beta.1", "v0.6.34"));
+        assert!(!is_newer_version("0.6.34", "v0.7.0-rc1"));
+        assert!(is_beta_version("v0.6.35-beta.1") && !is_beta_version("0.6.35"));
+    }
+
+    #[test]
+    fn newest_release_comes_from_feed_links_not_from_release_notes() {
+        let link = |tag: &str| {
+            format!(
+                r#"<link rel="alternate" type="text/html" href="{}"/>"#,
+                release_page_url(tag)
+            )
+        };
+        let notes = format!(
+            "<content>&lt;a href=&quot;{0}&quot;&gt; {0}</content>",
+            release_page_url("v9.9.9")
+        );
+        let feed = [
+            link("v0.6.34"),
+            notes,
+            link("v0.6.35-beta.2"),
+            link("v0.6.35-beta.10"),
+        ];
+        assert_eq!(
+            newest_release_tag(&feed.concat()).as_deref(),
+            Some("v0.6.35-beta.10")
+        );
+
+        let api = format!(
+            r#"[{{"html_url":"{}","body":"see \"{}\""}},{{"html_url":"{}"}}]"#,
+            release_page_url("v0.6.35-beta.10"),
+            release_page_url("v9.9.9"),
+            release_page_url("v0.6.35"),
+        );
+        assert_eq!(newest_release_tag(&api).as_deref(), Some("v0.6.35"));
+        assert_eq!(newest_release_tag("<feed></feed>"), None);
     }
 
     #[test]

@@ -1,9 +1,9 @@
 //! 盖在页面之上的内容：下拉列表与提示。
 
 use super::super::{
-    language_index, ControlId, DropdownId, HitItem, NoticeKind, SettingsTab, AI_PROTOCOL_OPTIONS,
-    ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS,
-    FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, LANGUAGE_OPTIONS,
+    language_index, update_channel_index, ControlId, DropdownId, HitItem, NoticeKind, SettingsTab,
+    AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
+    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, LANGUAGE_OPTIONS,
     MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
     MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS,
     MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS,
@@ -12,7 +12,7 @@ use super::super::{
     MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS,
     PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS,
     PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS,
-    WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    UPDATE_CHANNEL_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
 };
 use super::sidebar::draw_sidebar;
 use crate::config::AppConfig;
@@ -432,6 +432,13 @@ pub fn draw_overlay_layer(
                 .iter()
                 .position(|(k, _)| *k == cfg.save_name_format)
                 .unwrap_or(0),
+        ),
+        DropdownId::UpdateChannel => (
+            UPDATE_CHANNEL_OPTIONS
+                .iter()
+                .map(|(_, l)| l.text())
+                .collect(),
+            update_channel_index(cfg),
         ),
         DropdownId::AnnoThickness => (
             ANNO_THICKNESS_OPTIONS.iter().map(|(_, l)| *l).collect(),

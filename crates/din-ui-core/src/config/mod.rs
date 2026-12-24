@@ -14,6 +14,7 @@ pub use crate::appearance::{DEFAULT_EDGE_INTENSITY, DEFAULT_EDGE_LIGHT, DEFAULT_
 pub use crate::canvas::AnnotationPrefs;
 use crate::host::host;
 use crate::theme::{MaterialTint, ThemeMode};
+use crate::update::UpdateChannel;
 use din_core::{parse_hotkey, DEFAULT_CAPTURE_HOTKEY, MAX_EXTRA_CAPTURE_HOTKEYS};
 use din_core::{BlendPolicy, GlassStyle, Lang, MaterialKind, PhysicalRect};
 use std::fs;
@@ -59,6 +60,8 @@ pub struct AppConfig {
     pub floating_dock_layout: String,
     /// 启动时自动检查新版本并展示托盘/红点/桌面提醒（关闭后仍可手动检查更新）。
     pub auto_check_update: bool,
+    /// 更新通道：稳定版或测试版。
+    pub update_channel: UpdateChannel,
     /// 用户选择暂不提醒的版本标签（例如 `v0.4.0`）。
     pub ignored_update_version: String,
     pub show_shortcut_guide: bool,
@@ -205,6 +208,7 @@ impl Default for AppConfig {
             show_floating_dock: true,
             floating_dock_layout: "vertical".into(),
             auto_check_update: true,
+            update_channel: UpdateChannel::Stable,
             ignored_update_version: String::new(),
             show_shortcut_guide: true,
             default_window_snap: false,

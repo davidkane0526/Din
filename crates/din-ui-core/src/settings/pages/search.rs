@@ -434,6 +434,11 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
     },
     SearchEntry {
         tab: SettingsTab::About,
+        title: Tr("更新通道", "Update channel"),
+        desc: Tr("稳定版 测试版", "Stable, beta"),
+    },
+    SearchEntry {
+        tab: SettingsTab::About,
         title: Tr("版本更新", "Updates"),
         desc: Tr("检查更新 立即更新", "Check for updates, update now"),
     },
