@@ -77,6 +77,7 @@ impl CaptureSession {
 
     /// 描了新的边、拖动、撤销或改了粗细之后，照新的线重抠。
     pub(super) fn sync_keep(&mut self) {
+        self.sync_trace_style();
         if self.smart.keep.keep != Keep::All {
             let lines = self.closed_lines();
             if lines != self.smart.keep.lines {

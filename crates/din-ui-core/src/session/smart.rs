@@ -1,4 +1,4 @@
-//! 截图时在画面里找物体，和标注里的描边工具（[`super::trace`]）。
+//! 截图时在画面里找物体，和标注里的描边工具（[`crate::trace`]）。
 //!
 //! 界面元素总是先选。滚轮滚到光标下最小的元素，还要往里滚，才在画面里找物体；
 //! 桌面、图片、画布上没有元素可认，滚一下就找。找到的一次给出由内到外几层，
@@ -15,21 +15,21 @@ use din_segment::{objects, Cutout, Object, View};
 
 use super::keep::KeepState;
 use super::snap::{encloses, nearly_same};
-use super::trace::{self, Outline, Trace};
 use super::{CaptureOutcome, CaptureSession, DragMode};
 use crate::canvas::ToolKind;
+use crate::trace::{find, Found, Limit, Tracer};
 
 pub(super) enum Task {
     /// 找出光标所在的物体。带上光标下的界面元素，由内到外，和它们重复的不要。
     Find(Vec<PhysicalRect>),
-    /// 描出点中的物体的边缘。
-    Trace(trace::Limit),
+    /// 描出点中或滑过的物体的边缘。
+    Trace(Vec<PhysicalPoint>, Limit),
 }
 
 enum Done {
     /// 由内到外的几层，和默认选哪一层。
     Found(Vec<CapturedFrame>, usize),
-    Traced(Vec<Outline>),
+    Traced(Found),
 }
 
 /// 一次后台计算。
@@ -69,7 +69,7 @@ pub struct SmartState {
     given: bool,
     /// 每换一张抠图加一，渲染据此判断要不要重画。
     revision: u32,
-    pub(super) trace: Option<Trace>,
+    pub(super) tracer: Tracer,
     pub(super) keep: KeepState,
     /// 刚才的地方没有物体可找。
     pub(super) missed: bool,
@@ -79,22 +79,20 @@ impl SmartJob {
     pub fn run(self) -> SmartResult {
         let f = &*self.frame;
         let size = (f.width() as usize, f.height() as usize);
-        let image = matches!(self.task, Task::Find(_));
         let view = View::new(&f.bgra, size.0, size.1).map(|v| v.stoppable(&self.stop));
-        let (x, y) = (self.from.x - f.bounds.x, self.from.y - f.bounds.y);
-        let (layers, best) = view.map_or((Vec::new(), 0), |v| {
-            objects(v, x as usize, y as usize, self.scale, image)
-        });
         let done = match self.task {
             Task::Find(elements) => {
+                let (x, y) = (self.from.x - f.bounds.x, self.from.y - f.bounds.y);
+                let (layers, best) = view.map_or((Vec::new(), 0), |v| {
+                    objects(v, x as usize, y as usize, self.scale, true)
+                });
                 let (layers, best) = fresh(&layers, best, f.bounds, &elements, self.scale);
                 Done::Found(layers, best)
             }
-            Task::Trace(limit) => {
-                let outlines = layers.into_iter().skip(best);
-                let outlines = outlines.filter_map(|o| trace::outline(o.cut, f.bounds, limit));
-                Done::Traced(outlines.collect())
-            }
+            Task::Trace(path, limit) => Done::Traced(
+                view.map(|v| find(v, f.bounds, &path, limit))
+                    .unwrap_or_default(),
+            ),
         };
         SmartResult {
             epoch: self.epoch,
@@ -259,6 +257,7 @@ impl CaptureSession {
             stop.store(true, Ordering::Relaxed);
             s.epoch += 1;
             s.job = None;
+            s.tracer.running = false;
         }
     }
 
@@ -266,6 +265,7 @@ impl CaptureSession {
     pub(super) fn drop_smart(&mut self) {
         self.stop_smart();
         let s = &mut self.smart;
+        s.tracer.cancel();
         s.found.clear();
         if s.level.take().is_some() {
             self.snap_pick = None;
@@ -319,7 +319,7 @@ impl CaptureSession {
         }
         self.smart.running = None;
         match result.done {
-            Done::Traced(outlines) => self.finish_trace(outlines),
+            Done::Traced(found) => self.finish_trace(found),
             Done::Found(found, best) => {
                 if self.selection.is_some() || self.drag != DragMode::Idle {
                     return;

@@ -44,6 +44,7 @@ pub mod surface;
 pub mod text;
 pub mod theme;
 pub mod toast;
+mod trace;
 pub mod translate;
 pub mod update;
 pub mod update_script;

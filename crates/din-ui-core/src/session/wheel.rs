@@ -7,7 +7,7 @@ use crate::size_editor::SizeEditorHit;
 use crate::widgets::step_option;
 
 impl CaptureSession {
-    /// 统一处理滚轮交互：未框选时切换吸附层级；悬停滑块时调它的值，悬停下拉时换选项；其余情况调画笔/边框粗细。
+    /// 统一处理滚轮交互：未框选时切换吸附层级；悬停滑块时调它的值，悬停下拉时换选项；刚描的边换层；其余情况调画笔/边框粗细。
     pub fn handle_wheel(&mut self, delta: i32) -> bool {
         if self.color_picker.is_some() {
             return self.color_picker_wheel(delta);
@@ -56,7 +56,17 @@ impl CaptureSession {
         }
         let changed = match self.wheel_option(delta) {
             Some(changed) => changed,
-            None => self.canvas.adjust_thickness(delta),
+            // 停在样式条上仍是调粗细，在画面上才是给描边换层。
+            None => {
+                let on_bar =
+                    self.hovered_style.is_some() || self.style_popover != StylePopover::None;
+                let traced = if on_bar {
+                    None
+                } else {
+                    self.trace_wheel(delta)
+                };
+                traced.unwrap_or_else(|| self.canvas.adjust_thickness(delta))
+            }
         };
         self.sync_keep();
         changed

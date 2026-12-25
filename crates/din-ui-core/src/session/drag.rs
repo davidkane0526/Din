@@ -97,6 +97,9 @@ impl CaptureSession {
                 let resized = resize_rect(origin, handle, pt);
                 self.selection = resized.intersect(&bounds);
             }
+            DragMode::Drawing { .. } if self.canvas.active_tool == Some(ToolKind::Trace) => {
+                self.trace_drag(pt);
+            }
             DragMode::Drawing { anchor } => {
                 if self.canvas.active_tool == Some(ToolKind::Polyline) {
                     let clamp = self.selection.unwrap_or(bounds);
@@ -356,6 +359,8 @@ impl CaptureSession {
                     pt.y.clamp(clamp.y, clamp.bottom() - 1),
                 );
                 self.canvas.release_polyline_drag(clamped, self.shift_down);
+            } else if self.canvas.active_tool == Some(ToolKind::Trace) {
+                self.trace_release();
             } else {
                 self.canvas.finish_draw();
             }

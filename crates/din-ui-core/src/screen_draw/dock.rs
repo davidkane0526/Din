@@ -396,9 +396,11 @@ impl DockModel {
         }
     }
 
-    /// 滚轮：聚光灯开启时调半径，否则换笔粗。返回工具栏是否需要重绘。
+    /// 滚轮：刚描的边换层，聚光灯开启时调半径，否则换笔粗。返回工具栏是否需要重绘。
     pub fn wheel(&mut self, up: bool) -> bool {
-        if self.state.spotlight.enabled {
+        if self.state.trace_wheel(up) {
+            false
+        } else if self.state.spotlight.enabled {
             self.state.adjust_spotlight_radius(if up { 1 } else { -1 });
             false
         } else {

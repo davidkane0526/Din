@@ -2,6 +2,7 @@
 
 use super::types::{
     ActiveDraft, DrawItem, DrawShapeKind, DrawTool, LaserPoint, LaserStroke, TextDraft,
+    HIGHLIGHTER_WIDTH, LASER_WIDTH,
 };
 use super::ScreenDrawState;
 use crate::canvas::snap_45_degrees;
@@ -143,7 +144,7 @@ impl ScreenDrawState {
             }
             DrawTool::Laser => {
                 let color = self.current_color();
-                let thickness = self.current_stroke_width();
+                let thickness = self.current_stroke_width() * LASER_WIDTH;
                 self.laser_strokes.push(LaserStroke {
                     points: vec![LaserPoint {
                         pos: pt,
@@ -154,7 +155,7 @@ impl ScreenDrawState {
                 });
                 self.active_laser = Some(self.laser_strokes.len() - 1);
             }
-            DrawTool::Trace => self.trace_click(pt),
+            DrawTool::Trace => self.trace_press(pt),
             DrawTool::Shape => {
                 self.draft = Some(ActiveDraft::Shape {
                     kind: self.shape_kind,
@@ -233,6 +234,7 @@ impl ScreenDrawState {
                     false
                 }
             }
+            Some(ActiveDraft::Trace(_)) => self.trace_drag(pt),
             None => false,
         }
     }
@@ -263,8 +265,12 @@ impl ScreenDrawState {
                 DrawItem::Highlighter {
                     points,
                     color,
-                    thickness: thickness * 2.6,
+                    thickness: thickness * HIGHLIGHTER_WIDTH,
                 }
+            }
+            ActiveDraft::Trace(_) => {
+                self.trace_release();
+                return true;
             }
             ActiveDraft::Shape { kind, start, end } => match kind {
                 DrawShapeKind::Line => {

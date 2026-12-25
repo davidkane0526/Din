@@ -1,4 +1,4 @@
-use super::types::{BoardMode, DockOrientation, DrawItem, DrawShapeKind, DrawTool};
+use super::types::{BoardMode, DockOrientation, DrawItem, DrawShapeKind, DrawTool, DRAW_COLORS};
 use super::ScreenDrawState;
 use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
 fn test_bounds() -> PhysicalRect {
@@ -249,22 +249,46 @@ fn tracing() -> ScreenDrawState {
 fn trace_outlines_the_object_then_the_next_larger_one() {
     let near = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= 2 && (a.1 - b.1).abs() <= 2;
     let mut st = tracing();
-    assert_eq!(trace_at(&mut st, 160, 160), None);
+    // 第一次描好时说一下还能怎么调。
+    assert!(trace_at(&mut st, 160, 160).is_some());
     assert_eq!(st.items.len(), 1);
     assert!(near(traced_span(&st), (120, 200)), "{:?}", traced_span(&st));
 
-    assert_eq!(trace_at(&mut st, 160, 160), None);
+    assert!(st.trace_wheel(true));
+    assert_eq!(st.trace_hint, None);
     assert_eq!(st.items.len(), 1);
     assert!(near(traced_span(&st), (60, 260)), "{:?}", traced_span(&st));
 
     // 外面只剩背景：给出提示，已经画好的不动。
-    assert!(trace_at(&mut st, 160, 160).is_some());
+    assert!(st.trace_wheel(true));
+    assert!(st.trace_hint.take().is_some());
     assert_eq!(st.items.len(), 1);
 
     // 换过层也只算一步。
     assert!(st.undo());
     assert!(st.items.is_empty());
     assert!(!st.can_undo());
+    // 撤销以后没有可调的，滚轮另作他用。
+    assert!(!st.trace_wheel(true));
+}
+
+#[test]
+fn traces_get_their_own_colors_and_follow_the_palette() {
+    let mut st = tracing();
+    trace_at(&mut st, 160, 160);
+    assert_eq!(trace_at(&mut st, 80, 80), None);
+    let colors: Vec<_> = st.items.iter().map(DrawItem::color).collect();
+    assert_eq!(colors, [DRAW_COLORS[0], DRAW_COLORS[1]]);
+    // 再点当前颜色是把刚描的改回来，不是隐藏这种颜色。
+    st.select_or_toggle_color(0);
+    assert_eq!(st.items[1].color(), DRAW_COLORS[0]);
+    assert!(!st.hidden_colors[0]);
+    st.select_size(2);
+    assert!(matches!(st.items[1], DrawItem::Pen { thickness, .. } if thickness == 6.0));
+    // 换成画笔以后，选颜色不再动描好的线。
+    st.select_tool(DrawTool::Pen);
+    st.select_color(3);
+    assert_eq!(st.items[1].color(), DRAW_COLORS[0]);
 }
 
 #[test]
@@ -274,6 +298,7 @@ fn trace_reports_empty_background_and_drops_late_results() {
     assert!(st.items.is_empty() && !st.can_undo());
 
     st.begin_pointer(PhysicalPoint::new(160, 160), 0);
+    st.end_pointer();
     let job = st.take_trace_job().unwrap();
     st.select_tool(DrawTool::Pen);
     st.select_tool(DrawTool::Trace);
@@ -293,6 +318,7 @@ fn trace_on_a_board_uses_the_drawing_instead_of_the_desktop() {
     st.end_pointer();
     st.select_tool(DrawTool::Trace);
     st.begin_pointer(PhysicalPoint::new(200, 180), 0);
+    st.end_pointer();
     let result = st.take_trace_job().unwrap().run(|| panic!("no capture"));
     st.finish_trace(result);
     assert!(st.items.len() > 1);

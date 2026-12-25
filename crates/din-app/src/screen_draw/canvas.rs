@@ -141,7 +141,7 @@ pub fn create_canvas_host(bounds: PhysicalRect) -> Option<CanvasHost> {
     })
 }
 
-/// 描边工具点了一下：到后台截屏、找物体，结果经 `WM_TRACE_READY` 回传。
+/// 描边工具点了或滑过一次：到后台截屏、找物体，结果经 `WM_TRACE_READY` 回传。
 fn run_trace_job(hwnd: HWND) {
     let work = with_session(|st| {
         let traced = Arc::clone(&st.canvas.as_ref()?.traced);
@@ -329,8 +329,6 @@ pub unsafe extern "system" fn canvas_wnd_proc(
             });
             let _ = SetCapture(hwnd);
             let _ = SetFocus(hwnd);
-            run_trace_job(hwnd);
-            show_trace_hint();
             sync_anim_timer();
             LRESULT(0)
         }
@@ -363,6 +361,7 @@ pub unsafe extern "system" fn canvas_wnd_proc(
                     st.redraw_all();
                 }
             });
+            run_trace_job(hwnd);
             sync_anim_timer();
             LRESULT(0)
         }
@@ -394,10 +393,12 @@ pub unsafe extern "system" fn canvas_wnd_proc(
                 }
                 st.present_canvas();
             });
+            show_trace_hint();
             LRESULT(0)
         }
         WM_TRACE_READY => {
             on_trace_ready();
+            run_trace_job(hwnd);
             LRESULT(0)
         }
         WM_IME_STARTCOMPOSITION => {

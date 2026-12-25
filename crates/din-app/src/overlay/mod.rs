@@ -183,6 +183,8 @@ impl SharedState {
         for result in results.unwrap_or_default() {
             self.session.finish_smart_job(result);
         }
+        // 连着描几个物体时，接着算下一个。
+        self.run_smart_job();
         self.invalidate_all();
     }
 

@@ -11,7 +11,11 @@ pub const DRAW_COLORS: [Rgba; 6] = [
     Rgba::new(0x1E, 0x29, 0x3B, 0xFF), // 墨黑
 ];
 
-pub const STROKE_WIDTHS: [f32; 3] = [3.5, 7.0, 12.0];
+pub const STROKE_WIDTHS: [f32; 3] = [1.5, 3.0, 6.0];
+/// 荧光笔比同一档的画笔宽多少倍。
+pub const HIGHLIGHTER_WIDTH: f32 = 5.5;
+/// 激光笔要远远看得见，也比画笔粗。
+pub const LASER_WIDTH: f32 = 1.6;
 pub const LASER_LIFETIME_MS: u64 = 1400;
 pub const HIGHLIGHTER_ALPHA: u8 = 110;
 pub const SPOTLIGHT_DIM_ALPHA: u8 = 175;
@@ -192,6 +196,8 @@ pub struct LaserStroke {
 pub enum ActiveDraft {
     Pen(Vec<PhysicalPoint>),
     Highlighter(Vec<PhysicalPoint>),
+    /// 描边时按住滑过的路径。
+    Trace(Vec<PhysicalPoint>),
     Shape {
         kind: DrawShapeKind,
         start: PhysicalPoint,

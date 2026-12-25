@@ -98,8 +98,8 @@ pub fn toolbar_tooltip_spec(
         ),
         ToolbarBtn::Tool(DrawTool::Trace) => (
             tr!(
-                "描边：点一下物体画出边缘，再点换到外面一层",
-                "Outline: click an object, click again for the next larger one"
+                "描边：点一下或按住滑过几块，滚轮换层",
+                "Outline: click, or drag across parts; scroll to change layer"
             ),
             &["7"],
         ),
@@ -392,9 +392,9 @@ pub fn render_toolbar_themed(
                 let cx = hit.rect.x as f32 + hit.rect.width as f32 * 0.5;
                 let cy = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
                 let r = match idx {
-                    0 => 2.5 * s,
-                    1 => 4.1 * s,
-                    _ => 5.6 * s,
+                    0 => 1.6 * s,
+                    1 => 2.9 * s,
+                    _ => 4.6 * s,
                 };
                 let dot_col = if selected {
                     palette.dock_accent

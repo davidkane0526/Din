@@ -1,132 +1,156 @@
-//! 标注里的描边工具：点一下物体，把它的边缘画成闭合折线；再点一下换到外面一层。
+//! 标注里的描边工具：把 [`crate::trace`] 找到的轮廓画成闭合折线。
 
-use din_core::{tr, CapturedFrame, PhysicalPoint, PhysicalRect};
-use din_segment::Cutout;
+use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect, Rgba};
 
 use super::smart::Task;
 use super::CaptureSession;
-use crate::canvas::{Annotation, Ring, ToolKind};
+use crate::canvas::{Annotation, LineStyle, Ring, ToolKind};
+use crate::trace::{Found, Limit, Line, Step};
 
-/// 轮廓：几圈首尾相接的顶点，和每段的弯曲控制点，桌面坐标。
-type Rings = Vec<Ring>;
-
-/// 画在什么范围里，按多大的屏幕缩放取顶点。
-#[derive(Clone, Copy)]
-pub(crate) struct Limit {
-    pub(crate) clip: PhysicalRect,
-    pub(crate) scale: f32,
-}
-
-/// 一次描边的结果。
-pub(crate) struct Outline {
-    pub(crate) rings: Rings,
-    /// 物体盖住的地方，再点里面就换到外面一层。
-    mask: Cutout,
-    origin: PhysicalPoint,
-}
-
-/// 刚描好的一圈，还没被撤销或改动时，再点一次就换成外面一层。
-pub(super) struct Trace {
-    /// 点中的物体和它外面几层，由内到外。
-    outlines: Vec<Outline>,
-    level: usize,
-    /// 在标注列表里从第几项开始。
-    first: usize,
-}
-
-/// 描出一层物体的边缘，全在选区外面时返回 `None`。
-pub(crate) fn outline(mut mask: Cutout, frame: PhysicalRect, limit: Limit) -> Option<Outline> {
-    clip_to(&mut mask, frame, limit.clip);
-    let rings = to_rings(&mask, frame, limit.scale);
-    (!rings.is_empty()).then_some(Outline {
-        rings,
-        mask,
-        origin: PhysicalPoint::new(frame.x, frame.y),
-    })
-}
-
-impl Outline {
-    pub(crate) fn contains(&self, pt: PhysicalPoint) -> bool {
-        let m = &self.mask;
-        let (x, y) = (pt.x - self.origin.x - m.x, pt.y - self.origin.y - m.y);
-        let inside = x >= 0 && y >= 0 && x < m.width as i32 && y < m.height as i32;
-        inside && m.alpha[y as usize * m.width + x as usize] >= 128
+impl Line for Annotation {
+    fn follows(&self, ring: &Ring) -> bool {
+        matches!(self, Self::Polyline { points, controls, .. }
+            if *points == ring.0 && *controls == ring.1)
     }
-}
 
-/// 选区以外的部分不画。
-fn clip_to(c: &mut Cutout, screen: PhysicalRect, clip: PhysicalRect) {
-    for (i, a) in c.alpha.iter_mut().enumerate() {
-        let pt = PhysicalPoint::new(
-            screen.x + c.x + (i % c.width) as i32,
-            screen.y + c.y + (i / c.width) as i32,
-        );
-        if !clip.contains(pt) {
-            *a = 0;
+    fn reshape(&mut self, ring: &Ring) {
+        if let Self::Polyline {
+            points, controls, ..
+        } = self
+        {
+            (*points, *controls) = ring.clone();
         }
     }
-}
 
-/// `scale` 是屏幕缩放：高分屏上控点画得大，顶点也要相应稀一些。
-fn to_rings(c: &Cutout, screen: PhysicalRect, scale: f32) -> Rings {
-    let to_px = |v: f32, from: i32, len: u32| from + (v.round() as i32).clamp(0, len as i32 - 1);
-    let to_pt = |p: din_segment::Pt| {
-        PhysicalPoint::new(
-            to_px(p.0, screen.x, screen.width),
-            to_px(p.1, screen.y, screen.height),
-        )
-    };
-    let mut rings: Rings = Vec::new();
-    for ring in c.curves(2.5 * scale) {
-        let (mut points, controls): (Vec<_>, Vec<_>) = ring
-            .into_iter()
-            .map(|(p, ctrl)| (to_pt(p), ctrl.map(to_pt)))
-            .unzip();
-        if points.len() > 1 {
-            points.extend(points.first().copied());
-            rings.push((points, controls));
-        }
+    fn tint(&self) -> Option<Rgba> {
+        self.color()
     }
-    rings
 }
 
 impl CaptureSession {
-    /// 上一次描的还原样留在标注最后，没有撤销、拖动过。
-    fn trace_untouched(&self) -> bool {
-        self.smart.trace.as_ref().is_some_and(|t| {
-            let items = self.canvas.items.get(t.first..).unwrap_or_default();
-            let rings = &t.outlines[t.level].rings;
-            items.len() == rings.len()
-                && items.iter().zip(rings).all(|(item, ring)| {
-                    matches!(item, Annotation::Polyline { points, controls, .. }
-                        if *points == ring.0 && *controls == ring.1)
-                })
-        })
+    pub(super) fn trace_press(&mut self, pt: PhysicalPoint) {
+        self.smart.tracer.press(pt);
     }
 
-    pub(super) fn finish_trace(&mut self, outlines: Vec<Outline>) {
-        if self.canvas.active_tool != Some(ToolKind::Trace) {
+    /// 按住滑过时画出路径，松开前能看到选了哪些地方。
+    pub(super) fn trace_drag(&mut self, pt: PhysicalPoint) {
+        if !self.smart.tracer.drag(pt) {
             return;
         }
-        self.smart.missed = outlines.is_empty();
-        if self.smart.missed {
-            return;
-        }
-        self.restore_area();
-        self.pad_cut();
-        self.smart.trace = Some(Trace {
-            outlines,
-            level: 0,
-            first: self.canvas.items.len(),
+        self.canvas.draft = Some(Annotation::Pen {
+            points: self.smart.tracer.path().to_vec(),
+            color: Rgba {
+                a: 0x70,
+                ..self.canvas.color
+            },
+            thickness: 8.0 * self.screen_scale(),
+            line_style: LineStyle::Solid,
         });
-        self.draw_trace();
-        self.sync_keep();
     }
 
-    fn draw_trace(&mut self) {
-        if let Some(t) = &self.smart.trace {
-            self.canvas.items.truncate(t.first);
-            self.canvas.push_rings(t.outlines[t.level].rings.clone());
+    pub(super) fn trace_release(&mut self) {
+        self.canvas.draft = None;
+        self.smart.tracer.release(self.screen_scale());
+        self.next_trace();
+    }
+
+    /// 开始算下一个。
+    fn next_trace(&mut self) {
+        if self.canvas.active_tool != Some(ToolKind::Trace) {
+            self.smart.tracer.cancel();
+        }
+        let Some(path) = self.smart.tracer.next() else {
+            return;
+        };
+        let clip = self.kept_area().or(self.selection);
+        let screen = self.monitor_for(path[0]).map(|m| m.bounds);
+        let (Some(clip), Some(screen)) = (clip, screen) else {
+            return;
+        };
+        let limit = Limit {
+            clip,
+            scale: self.screen_scale(),
+        };
+        let from = path[0];
+        self.ask_smart(screen, from, Task::Trace(path, limit));
+        self.smart.tracer.running = self.smart_busy();
+    }
+
+    pub(super) fn finish_trace(&mut self, found: Found) {
+        self.smart.tracer.running = false;
+        if self.canvas.active_tool == Some(ToolKind::Trace) {
+            if !found.outlines.is_empty() {
+                self.restore_area();
+                self.pad_cut();
+            }
+            let c = &mut self.canvas;
+            let shown = |i: &usize| !c.hidden_colors[*i];
+            let palette: Vec<Rgba> = (0..c.palette.len())
+                .filter(shown)
+                .map(|i| c.palette[i])
+                .collect();
+            let (thickness, line_style) = (c.thickness, c.line_style);
+            let make = |ring: &Ring, color| Annotation::Polyline {
+                points: ring.0.clone(),
+                controls: ring.1.clone(),
+                color,
+                thickness,
+                line_style,
+            };
+            let tracer = &mut self.smart.tracer;
+            if let Some(at) = tracer.add(&mut c.items, found, c.color, &palette, make) {
+                c.redo_stack.clear();
+                c.last_drawn_index = Some(at);
+            }
+            self.sync_keep();
+        }
+        self.next_trace();
+    }
+
+    /// 滚轮换层。返回 `None` 表示没有正在调的描边。
+    pub(super) fn trace_wheel(&mut self, delta: i32) -> Option<bool> {
+        if self.canvas.active_tool != Some(ToolKind::Trace) {
+            return None;
+        }
+        match self.smart.tracer.step(&mut self.canvas.items, delta > 0) {
+            Step::Idle => return None,
+            Step::Stay => {}
+            Step::Moved(at) => {
+                self.canvas.redo_stack.clear();
+                self.canvas.last_drawn_index = Some(at);
+            }
+        }
+        Some(true)
+    }
+
+    /// 选中了一圈，接下来的滚轮调它。
+    pub(super) fn focus_trace(&mut self) {
+        if let Some(i) = self.canvas.last_drawn_index {
+            self.smart.tracer.focus(&self.canvas.items, i);
+        }
+    }
+
+    /// 改样式只改到选中的一圈，同一次描的其他几圈（比如中间的洞）跟着改。
+    pub(super) fn sync_trace_style(&mut self) {
+        let items = &mut self.canvas.items;
+        let at = self.smart.tracer.active(items);
+        let main = self.canvas.last_drawn_index;
+        let (Some(at), Some(main)) = (at, main) else {
+            return;
+        };
+        if at.len() < 2 || !at.contains(&main) {
+            return;
+        }
+        let style = items[main].clone();
+        for item in &mut items[at] {
+            if let Annotation::Polyline {
+                points, controls, ..
+            } = item
+            {
+                let ring = (std::mem::take(points), std::mem::take(controls));
+                *item = style.clone();
+                item.reshape(&ring);
+            }
         }
     }
 
@@ -163,47 +187,7 @@ impl CaptureSession {
         });
     }
 
-    /// 描边工具点了一下：描出点中的物体；点在刚描好的物体里，就换成外面更大的一层。
-    pub(super) fn trace_click(&mut self, pt: PhysicalPoint) {
-        let screen = self.monitor_for(pt).map(|m| m.bounds);
-        let clip = self.kept_area().or(self.selection);
-        let (Some(clip), Some(screen)) = (clip, screen) else {
-            return;
-        };
-        if self.trace_untouched() {
-            let trace = self.smart.trace.as_mut();
-            if let Some(t) = trace.filter(|t| t.outlines[t.level].contains(pt)) {
-                let more = t.level + 1 < t.outlines.len();
-                t.level += more as usize;
-                self.smart.missed = !more;
-                if more {
-                    self.draw_trace();
-                }
-                return;
-            }
-        }
-        let limit = Limit {
-            clip,
-            scale: self.screen_scale(),
-        };
-        self.ask_smart(screen, pt, Task::Trace(limit));
-    }
-
     pub(super) fn trace_hint(&self) -> &'static str {
-        match (self.smart.missed, self.trace_untouched()) {
-            (true, true) => tr!("外面没有更大的物体了", "Nothing larger around it"),
-            (true, false) => tr!(
-                "这里没有找到物体，换个地方点",
-                "No object here, try another spot"
-            ),
-            (false, true) => tr!(
-                "再点一下，换到外面一层",
-                "Click again for the next larger one"
-            ),
-            (false, false) => tr!(
-                "点一下物体，画出它的边缘",
-                "Click an object to draw its edge"
-            ),
-        }
+        self.smart.tracer.hint(&self.canvas.items)
     }
 }
