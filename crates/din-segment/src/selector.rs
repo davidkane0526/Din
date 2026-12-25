@@ -19,11 +19,15 @@ pub struct Selector {
 impl Selector {
     /// 点选 `(x, y)` 所在的物体，点在画面外或什么也没找到时返回 `None`。
     pub fn click(view: View, x: usize, y: usize) -> Option<Self> {
-        if x >= view.width || y >= view.height {
+        Self::pick(view, x, y, false)
+    }
+
+    fn pick(view: View, x: usize, y: usize, foreground: bool) -> Option<Self> {
+        if x >= view.width || y >= view.height || view.stopped() {
             return None;
         }
         let mut f = Field::near(view, x, y);
-        let picker = Picker::click(&mut f, x, y);
+        let picker = Picker::click(&mut f, x, y, foreground)?;
         let area = Bounds {
             x0: 0,
             y0: 0,
@@ -31,6 +35,19 @@ impl Selector {
             y1: view.height,
         };
         Self::found(picker, f.smooth, area)
+    }
+
+    /// 只找前景。点在文字的抗锯齿边上时，试试周围的底色。
+    pub(crate) fn foreground(view: View, x: usize, y: usize) -> Option<Self> {
+        let spot = Bounds {
+            x0: x,
+            y0: y,
+            x1: x + 1,
+            y1: y + 1,
+        };
+        Self::pick(view, x, y, true)
+            .filter(|s| !s.is_backdrop())
+            .or_else(|| Self::around(view, spot, true))
     }
 
     /// 选出框里的物体，框会先裁到画面内；框里没有明显物体时返回 `None`。
@@ -70,11 +87,11 @@ impl Selector {
             return self.back();
         }
         let level = self.level;
-        let from = self.picker.bounds(view.width, level);
+        let from = self.picker.bounds(level);
         // 外框没变的层多半只是多吞了几个字，滚一下看不出区别，跳过。
         let mut more = false;
         while !more && self.next(view) {
-            more = self.picker.bounds(view.width, self.level) != from;
+            more = self.picker.bounds(self.level) != from;
         }
         if more && !self.picker.is_backdrop(self.level) {
             return true;
@@ -83,7 +100,7 @@ impl Selector {
         // 这时改从物体外面紧挨着的底色出发，再找一次。
         // 平滑结果和整幅画面一样大，先放掉，免得同时占两份；还用得到时再算。
         self.smooth.release();
-        let outer = Self::around(view, from);
+        let outer = Self::around(view, from, self.picker.backdrop.is_some());
         if outer.is_none() && more {
             return true;
         }
@@ -106,9 +123,9 @@ impl Selector {
             return true;
         }
         let level = self.level;
-        let from = self.picker.bounds(view.width, level);
+        let from = self.picker.bounds(level);
         while self.back() {
-            if self.picker.bounds(view.width, self.level) != from {
+            if self.picker.bounds(self.level) != from {
                 return true;
             }
         }
@@ -117,7 +134,7 @@ impl Selector {
     }
 
     /// 从 `b` 的四边外侧各点一下，直到找出把它整个包住的物体。
-    pub(crate) fn around(view: View, b: Bounds) -> Option<Self> {
+    fn around(view: View, b: Bounds, foreground: bool) -> Option<Self> {
         let (cx, cy) = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
         // 隔开几个像素，越过描边和抗锯齿。
         const GAP: usize = 4;
@@ -127,14 +144,14 @@ impl Selector {
             (cx, b.y0.wrapping_sub(GAP)),
             (cx, b.y1 + GAP),
         ] {
-            let Some(s) = Self::click(view, x, y) else {
+            let Some(s) = Self::pick(view, x, y, foreground) else {
                 continue;
             };
             // 外面已经是整片背景，换一边也一样；背景最费时，不再试。
             if s.picker.is_backdrop(s.level) {
                 return None;
             }
-            let o = s.picker.bounds(view.width, s.level);
+            let o = s.picker.bounds(s.level);
             if o != b && o.x0 <= b.x0 && o.y0 <= b.y0 && o.x1 >= b.x1 && o.y1 >= b.y1 {
                 return Some(s);
             }
@@ -174,8 +191,8 @@ impl Selector {
     }
 
     /// 当前这一层的外框。
-    pub fn bounds(&self, view: View) -> Bounds {
-        self.picker.bounds(view.width, self.level)
+    pub fn bounds(&self, _view: View) -> Bounds {
+        self.picker.bounds(self.level)
     }
 
     /// 取当前这一层的选区。`image` 为真时连抠好的图一起给出。

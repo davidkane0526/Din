@@ -44,6 +44,40 @@ const UNREACHED: u8 = 255;
 /// 最大容差。取满，白底上的深色按钮才能继续换到外面那一层。
 const MAX_COST: usize = 254;
 
+/// 找到一条连通画面三边的路径，得到背景容差的上界。每步代价和区域生长相同，
+/// 绕路即使能更早到达，也不会提前丢掉前景。仅用于无需返回背景的干净画面。
+fn backdrop_cost(f: &Field, x: usize, y: usize) -> usize {
+    let (w, h) = (f.view.width, f.view.height);
+    let start = y * w + x;
+    let seed = f.px(start);
+    let ray = |from: usize, step: isize, len: usize| {
+        let (mut prev, mut cost) = (f.px(from), 0);
+        for k in 1..=len {
+            let p = f.px(from.wrapping_add_signed(step * k as isize));
+            cost = cost.max(diff(prev, p)).max(diff(seed, p) / 2);
+            prev = p;
+        }
+        cost
+    };
+    let row = w as isize;
+    let mut sides = [
+        (ray(start, -1, x), y * w, row, y, h),
+        (ray(start, 1, w - 1 - x), y * w + w - 1, row, y, h),
+        (ray(start, -row, y), x, 1, x, w),
+        (ray(start, row, h - 1 - y), (h - 1) * w + x, 1, x, w),
+    ];
+    sides.sort_unstable_by_key(|s| s.0);
+    // 多色图标可能挡住两条直线。从最容易到达的那条边沿边走到两角，也能连通三边。
+    let (cost, at, step, pos, len) = sides[0];
+    if cost == sides[2].0 {
+        return cost;
+    }
+    let along = cost
+        .max(ray(at, -step, pos))
+        .max(ray(at, step, len - 1 - pos));
+    sides[2].0.min(along)
+}
+
 /// 一个候选区域。
 pub struct Level {
     /// 选区由代价不超过它的像素组成。
@@ -61,6 +95,11 @@ pub struct Picker {
     colors: Vec<Px>,
     /// 框选：层数越往后，留下的物体越小。
     pub boxed: bool,
+    /// 只找物体时，到这个容差后可以放弃背景。普通点选仍需保留背景层。
+    pub backdrop: Option<usize>,
+    /// 每档容差结束时已连通的外框，取历史层时不用重扫整张代价图。
+    reached: Bounds,
+    bounds: Vec<Bounds>,
     /// 当前平台：起点容差与面积。
     start: usize,
     base: usize,
@@ -93,6 +132,14 @@ impl Picker {
             at: 0,
             colors: Vec::new(),
             boxed,
+            backdrop: None,
+            reached: Bounds {
+                x0: w,
+                y0: h,
+                x1: 0,
+                y1: 0,
+            },
+            bounds: Vec::with_capacity(MAX_COST + 1),
             start: 0,
             base: 0,
             before: 0,
@@ -103,13 +150,25 @@ impl Picker {
     }
 
     /// 点选。找到第一个明确的物体就停，不会把整个桌面淹一遍。
-    pub fn click(f: &mut Field, x: usize, y: usize) -> Self {
+    pub fn click(f: &mut Field, x: usize, y: usize, foreground: bool) -> Option<Self> {
         f.prepare(around(&f.view, x, y, 8));
         let (x, y) = anchor(f, x, y);
+        let backdrop = foreground.then(|| {
+            if f.smooth.noise == 0 {
+                backdrop_cost(f, x, y)
+            } else {
+                // 平滑按块惰性计算，跳过跨整幅画面的探测。
+                MAX_COST + 1
+            }
+        });
+        if backdrop == Some(0) {
+            return None;
+        }
         let mut p = Self::new(f, std::iter::once((x, y)), false);
+        p.backdrop = backdrop;
         p.colors.push(f.px(y * f.view.width + x));
         p.search(f);
-        p
+        Some(p)
     }
 
     /// 框选：`f` 只含框内画面，从四边往里淹，淹不到的就是物体。
@@ -152,6 +211,10 @@ impl Picker {
     pub fn advance(&mut self, f: &mut Field) -> bool {
         let found = self.levels.len();
         while self.at <= MAX_COST {
+            // 先让面积突增前的平台正常结算，再跳过必定是背景的剩余容差。
+            if self.base == 0 && self.backdrop.is_some_and(|t| self.at >= t) {
+                return false;
+            }
             if self.front.is_empty() {
                 self.front = std::mem::take(&mut self.later[self.at]);
             }
@@ -167,8 +230,8 @@ impl Picker {
                 if self.base > 0 && self.area > self.base + self.base / 6 + 8 {
                     self.close(f, self.at);
                     self.base = 0;
-                    if self.levels.len() > found {
-                        return true;
+                    if self.levels.len() > found || self.backdrop.is_some_and(|t| self.at >= t) {
+                        return self.levels.len() > found;
                     }
                 }
             }
@@ -177,6 +240,7 @@ impl Picker {
                 self.base = self.area;
             }
             self.before = self.area;
+            self.bounds.push(self.reached);
             self.at += 1;
         }
         if self.base > 0 {
@@ -199,6 +263,11 @@ impl Picker {
                 continue;
             }
             self.area += 1;
+            let b = &mut self.reached;
+            b.x0 = b.x0.min(x);
+            b.y0 = b.y0.min(y);
+            b.x1 = b.x1.max(x + 1);
+            b.y1 = b.y1.max(y + 1);
             f.touch(x, y);
             let p = f.px(i);
             for (ok, j, s) in [
@@ -244,7 +313,7 @@ impl Picker {
         }
         // 取平台三分之二处：越过抗锯齿和模糊边，离漏出去的位置又还有余量。
         let cost = ((self.start + end * 2 - 2) / 3) as u8;
-        let b = self.reach(f.view.width, cost);
+        let b = self.bounds[cost as usize];
         let sides = (b.x0 == 0) as u8
             + (b.y0 == 0) as u8
             + (b.x1 == f.view.width) as u8
@@ -268,28 +337,8 @@ impl Picker {
     }
 
     /// 某一层的外框。
-    pub fn bounds(&self, w: usize, level: usize) -> Bounds {
-        self.reach(w, self.levels[level].cost)
-    }
-
-    fn reach(&self, w: usize, t: u8) -> Bounds {
-        let mut b = Bounds {
-            x0: w,
-            y0: usize::MAX,
-            x1: 0,
-            y1: 0,
-        };
-        for (y, row) in self.cost.chunks_exact(w).enumerate() {
-            let Some(l) = row.iter().position(|&c| c <= t) else {
-                continue;
-            };
-            let r = row.iter().rposition(|&c| c <= t).unwrap_or(l);
-            b.x0 = b.x0.min(l);
-            b.x1 = b.x1.max(r + 1);
-            b.y0 = b.y0.min(y);
-            b.y1 = y + 1;
-        }
-        b
+    pub fn bounds(&self, level: usize) -> Bounds {
+        self.bounds[self.levels[level].cost as usize]
     }
 
     /// 取某一层的选区并填掉内部的洞（文字、图标、针孔）；框选时取没被淹到的部分。
@@ -303,7 +352,7 @@ impl Picker {
                 y1: self.cost.len() / w,
             }
         } else {
-            self.reach(w, t)
+            self.bounds(level)
         };
         let mut m = Mask {
             x: b.x0 as i32 - PAD as i32,

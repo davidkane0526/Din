@@ -177,6 +177,32 @@ fn noisy_flake_like_the_original_tool() {
 }
 
 #[test]
+fn flake_on_noisy_substrate_keeps_the_tip_and_excludes_other_colors() {
+    let mut c = Canvas::new(320, 240, [120, 90, 132]);
+    let inside = |x: usize, y: usize| (60..260).contains(&x) && y.abs_diff(120) * 3 < 260 - x;
+    c.shape(
+        |x, y| inside(x, y) as u8 as f32,
+        |x, _| [92 + (x / 24) as u8, 78, 123],
+    );
+    c.rect(70, 94, 90, 124, [42, 142, 168]);
+    c.noise(3);
+    let (layers, best) = objects(c.view(), 126, 124, 1.0, true);
+    let cut = &layers[best].cut;
+    assert!(cut.contains(247, 120));
+    assert!(!cut.contains(80, 110));
+    let (mut intersection, mut union) = (0, 0);
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let expected = inside(x, y) && !((70..90).contains(&x) && (94..124).contains(&y));
+            let picked = cut.contains(x as i32, y as i32);
+            intersection += (expected && picked) as usize;
+            union += (expected || picked) as usize;
+        }
+    }
+    assert!(intersection * 100 > union * 96);
+}
+
+#[test]
 fn box_select_keeps_objects_apart_from_background() {
     let mut c = Canvas::new(300, 200, WHITE);
     c.rect(60, 50, 110, 90, BLUE);
@@ -513,10 +539,108 @@ fn a_many_colored_icon_is_one_object() {
 }
 
 #[test]
+fn a_pixelated_round_icon_keeps_its_outer_edge_and_inner_stripe() {
+    // 阶梯状的硬边会把一圈底色带进初始掩膜。中心的白条也应能单独选到。
+    let mut c = Canvas::new(360, 240, [127, 142, 155]);
+    let inside = |x: usize, y: usize| x.abs_diff(180).pow(2) + y.abs_diff(120).pow(2) <= 32 * 32;
+    c.shape(
+        |x, y| inside(x, y) as u8 as f32,
+        |x, _| match x {
+            0..170 => [232, 60, 30],
+            170..190 => [246; 3],
+            _ => [10, 100, 195],
+        },
+    );
+    for scale in [1.0, 1.5, 2.0] {
+        let (layers, best) = objects(c.view(), 180, 120, scale, false);
+        let cut = &layers[best].cut;
+        let mut errors = 0;
+        for y in 0..c.h {
+            for x in 0..c.w {
+                errors += (cut.contains(x as i32, y as i32) != inside(x, y)) as usize;
+            }
+        }
+        assert!(errors < 32, "缩放 {scale} 时错选或漏选 {errors} 个像素");
+        assert!(layers[..best].iter().any(|o| {
+            o.cut.contains(180, 120) && !o.cut.contains(160, 120) && !o.cut.contains(200, 120)
+        }));
+    }
+}
+
+#[test]
+fn touching_tiles_pick_the_clicked_side_and_keep_the_whole_strip() {
+    for vertical in [false, true] {
+        let mut c = Canvas::new(240, 240, [250; 3]);
+        let rect = |a, b| {
+            if vertical {
+                [92, a, 148, b]
+            } else {
+                [a, 92, b, 148]
+            }
+        };
+        for (a, b, color) in [(34, 120, [10, 100, 195]), (120, 206, [45, 194, 45])] {
+            let [x0, y0, x1, y1] = rect(a, b);
+            c.rect(x0, y0, x1, y1, color);
+        }
+        for (p, a, b) in [(119, 34, 120), (120, 120, 206)] {
+            let (x, y) = if vertical { (120, p) } else { (p, 120) };
+            let (layers, best) = objects(c.view(), x, y, 1.0, false);
+            assert_rect(&layers[best].cut, rect(a, b).map(|v| v as i32));
+            assert_rect(&layers[best + 1].cut, rect(34, 206).map(|v| v as i32));
+        }
+    }
+}
+
+#[test]
+fn skipping_background_keeps_nested_layers_and_two_sided_objects() {
+    let mut c = Canvas::new(300, 200, [250; 3]);
+    c.rect(0, 0, 220, 160, [225; 3]);
+    c.rect(80, 100, 150, 130, [10; 3]);
+    let v = c.view();
+    let mut s = Selector::foreground(v, 100, 110).unwrap();
+    assert_rect(&s.cutout(v, false), [80, 100, 150, 130]);
+    assert!(s.grow(v));
+    assert_rect(&s.cutout(v, false), [0, 0, 220, 160]);
+    assert!(!s.grow(v));
+    assert!(s.shrink(v));
+    assert_rect(&s.cutout(v, false), [80, 100, 150, 130]);
+    assert!(Selector::foreground(v, 260, 170).is_none());
+    assert!(Selector::click(v, 260, 170).unwrap().is_backdrop());
+}
+
+#[test]
+fn circular_min_and_max_match_a_pixel_search_at_image_edges() {
+    let mut rng = Rng(29);
+    for (w, h) in [(1, 1), (1, 9), (13, 2), (17, 11)] {
+        let data: Vec<_> = (0..w * h).map(|_| rng.next() as u8).collect();
+        for radius in 0..=4 {
+            for max in [false, true] {
+                let result = island::spread(&data, w, h, radius, max);
+                for (i, &v) in result.iter().enumerate() {
+                    let mut want = data[i];
+                    for (j, &other) in data.iter().enumerate() {
+                        let dx = (i % w).abs_diff(j % w);
+                        let dy = (i / w).abs_diff(j / w);
+                        if dx * dx + dy * dy <= radius * radius + radius / 2 {
+                            want = if max {
+                                want.max(other)
+                            } else {
+                                want.min(other)
+                            };
+                        }
+                    }
+                    assert_eq!(v, want);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn searching_can_be_stopped_and_bad_points_find_nothing() {
     let c = icon_on_wallpaper();
     assert!(objects(c.view(), 420, 10, 1.0, true).0.is_empty());
     let stop = std::sync::atomic::AtomicBool::new(true);
-    let (all, best) = objects(c.view().stoppable(&stop), 210, 150, 1.0, true);
-    assert!(all.is_empty() || best < all.len());
+    let (all, _) = objects(c.view().stoppable(&stop), 210, 150, 1.0, true);
+    assert!(all.is_empty());
 }

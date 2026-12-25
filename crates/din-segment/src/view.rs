@@ -30,6 +30,15 @@ impl<'a> View<'a> {
         self
     }
 
+    /// 读取原图上的颜色，供滑动选取时寻找颜色分界。
+    pub fn bgr(&self, x: usize, y: usize) -> Option<[u8; 3]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let i = (y * self.width + x) * 4;
+        Some([self.bgra[i], self.bgra[i + 1], self.bgra[i + 2]])
+    }
+
     pub(crate) fn stopped(&self) -> bool {
         self.stop.is_some_and(|s| s.load(Ordering::Relaxed))
     }

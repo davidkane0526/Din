@@ -42,23 +42,28 @@ pub(crate) fn spread(v: &[u8], w: usize, h: usize, r: usize, max: bool) -> Vec<u
     if r == 0 {
         return v.to_vec();
     }
-    let ri = r as i32;
-    let offsets: Vec<(i32, i32)> = (-ri..=ri)
-        .flat_map(|y| (-ri..=ri).map(move |x| (x, y)))
-        .filter(|(x, y)| x * x + y * y <= ri * ri + ri / 2)
-        .collect();
+    // 同一偏移只裁一次边界，整段连续像素一起比较，仍用原来的圆形邻域。
     let mut out = v.to_vec();
-    for y in 0..h as i32 {
-        for x in 0..w as i32 {
-            let mut best = v[y as usize * w + x as usize];
-            for (dx, dy) in &offsets {
-                let (xx, yy) = (x + dx, y + dy);
-                if xx >= 0 && yy >= 0 && xx < w as i32 && yy < h as i32 {
-                    let q = v[yy as usize * w + xx as usize];
-                    best = if max { best.max(q) } else { best.min(q) };
+    let r = r as isize;
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if (dx == 0 && dy == 0) || dx * dx + dy * dy > r * r + r / 2 {
+                continue;
+            }
+            let len = w.saturating_sub(dx.unsigned_abs());
+            let rows = h.saturating_sub(dy.unsigned_abs());
+            if len == 0 || rows == 0 {
+                continue;
+            }
+            let from = dy.max(0) as usize * w + dx.max(0) as usize;
+            let to = (-dy).max(0) as usize * w + (-dx).max(0) as usize;
+            for y in 0..rows {
+                let src = &v[from + y * w..][..len];
+                let dst = &mut out[to + y * w..][..len];
+                for (p, &q) in dst.iter_mut().zip(src) {
+                    *p = if max { (*p).max(q) } else { (*p).min(q) };
                 }
             }
-            out[y as usize * w + x as usize] = best;
         }
     }
     out
@@ -122,7 +127,7 @@ impl Flood {
     }
 
     /// 容差为 `t` 时没淹到、又挨着 `(x, y)` 的那几块，填好洞。`near` 是找多远以内的。
-    fn left(&self, t: u8, x: usize, y: usize, near: usize) -> Option<Mask> {
+    fn left(&self, t: u8, x: usize, y: usize, near: usize) -> Option<(Mask, u8)> {
         let w = self.w;
         let mut seen = vec![false; w * self.h];
         let (cx, cy) = (x - self.area.x0, y - self.area.y0);
@@ -137,7 +142,9 @@ impl Flood {
             seen[i] = true;
         }
         let (mut x0, mut y0, mut x1, mut y1) = (w, self.h, 0, 0);
+        let mut next = u8::MAX;
         while let Some(i) = todo.pop() {
+            next = next.min(self.cost[i]);
             let (x, y) = (i % w, i / w);
             (x0, x1) = (x0.min(x), x1.max(x + 1));
             (y0, y1) = (y0.min(y), y1.max(y + 1));
@@ -168,7 +175,7 @@ impl Flood {
             data,
         };
         m.fill_holes();
-        Some(m)
+        Some((m, next))
     }
 }
 
@@ -184,6 +191,9 @@ impl Mask {
         for y in 1..h - 1 {
             for x in 1..w - 1 {
                 let i = y * w + x;
+                if d[i] == 0 {
+                    continue;
+                }
                 let near = (d[i - 1].min(d[i - w])).saturating_add(3);
                 d[i] = d[i]
                     .min(near)
@@ -193,6 +203,9 @@ impl Mask {
         for y in (1..h - 1).rev() {
             for x in (1..w - 1).rev() {
                 let i = y * w + x;
+                if d[i] == 0 {
+                    continue;
+                }
                 let near = (d[i + 1].min(d[i + w])).saturating_add(3);
                 d[i] = d[i]
                     .min(near)
@@ -214,13 +227,17 @@ impl Mask {
         let (x, y) = (x as i32 - self.x, y as i32 - self.y);
         let mut start = None;
         let mut best = neck * 3 + NEAR * 2 + 1;
-        for (i, _) in core.data.iter().enumerate().filter(|(_, &v)| v != 0) {
-            let dx = x.abs_diff((i % w) as i32) as usize;
-            let dy = y.abs_diff((i / w) as i32) as usize;
-            let d = dx.max(dy) * 3 + dx.min(dy);
-            if d < best {
-                best = d;
-                start = Some(i);
+        // 距离至少是横纵偏移较大值的三倍，只在可能命中的小方块里找。
+        let r = (best / 3) as i32;
+        for yy in (y - r).max(0)..=(y + r).min(self.height as i32 - 1) {
+            for xx in (x - r).max(0)..=(x + r).min(w as i32 - 1) {
+                let i = yy as usize * w + xx as usize;
+                let (dx, dy) = (x.abs_diff(xx) as usize, y.abs_diff(yy) as usize);
+                let d = dx.max(dy) * 3 + dx.min(dy);
+                if d < best && core.data[i] != 0 {
+                    best = d;
+                    start = Some(i);
+                }
             }
         }
         core.repaint(start?, 1, 2);
@@ -235,12 +252,18 @@ impl Mask {
     }
 
     /// 边上多带进来的一两个像素去掉：看着更像外面，不像里面的，就不算物体。
-    pub(crate) fn tighten(&mut self, view: &View) {
+    fn tighten(&mut self, view: &View, size: usize) {
         let w = self.width;
-        let before = self.data.clone();
+        let mut drop = Vec::new();
         for _ in 0..2 {
-            let mut drop = Vec::new();
+            let from = drop.len();
             for (i, _) in self.data.iter().enumerate().filter(|(_, &v)| v != 0) {
+                if [i - 1, i + 1, i - w, i + w]
+                    .iter()
+                    .all(|&j| self.data[j] != 0)
+                {
+                    continue;
+                }
                 let (x, y) = ((i % w) as i32, (i / w) as i32);
                 let here = self.px(view, x, y);
                 let more = [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)]
@@ -257,14 +280,18 @@ impl Mask {
                     drop.push(i);
                 }
             }
-            for i in drop {
+            if drop.len() == from {
+                break;
+            }
+            for &i in &drop[from..] {
                 self.data[i] = 0;
             }
         }
         // 细线条可能整个被当成边，那就不动。
-        let count = |v: &[u8]| v.iter().filter(|&&v| v != 0).count();
-        if count(&self.data) * 2 < count(&before) {
-            self.data = before;
+        if drop.len() * 2 > size {
+            for i in drop {
+                self.data[i] = 1;
+            }
         }
     }
 
@@ -348,15 +375,24 @@ pub(crate) fn islands(
     let mut all: Vec<Island> = Vec::new();
     // 刷子粗一些才能合上断开的边，细一些才能保住尖角和细柄，都试一遍再比。
     for brush in brushes {
+        if view.stopped() {
+            return Vec::new();
+        }
         let flood = Flood::new(&view, area, brush);
         let mut last = usize::MAX;
+        let mut next = 0;
         for t in STEPS {
+            // 容差只增不减。当前连通块还没失去任何像素，下一档就不必再走一遍。
+            if t < next {
+                continue;
+            }
             if view.stopped() {
                 return Vec::new();
             }
-            let Some(m) = flood.left(t, x, y, neck * 2 + NEAR) else {
+            let Some((m, change)) = flood.left(t, x, y, neck * 2 + NEAR) else {
                 break;
             };
+            next = change;
             // 容差越大剩得越少，没变少就是同一块。
             let n = m.data.iter().filter(|&&v| v != 0).count();
             if n == last {
@@ -407,7 +443,7 @@ impl Island {
         Bounds { x0, y0, x1, y1 }
     }
 
-    fn new(view: &View, area: Bounds, mask: Mask, brush: usize) -> Option<Self> {
+    fn new(view: &View, area: Bounds, mut mask: Mask, brush: usize) -> Option<Self> {
         let (b, size) = mask.frame()?;
         // 碰到这块画面的边，说明还没和外面分开。
         const GAP: i32 = 2;
@@ -418,8 +454,17 @@ impl Island {
         if left || top || right || bottom || size < 60 {
             return None;
         }
+        // 带细边框的控件在收边前反差更明显，阶梯状斜边则可能带进一圈底色。
+        // 原先量不到反差时，再用收紧后的边缘量一次。
+        let (round, mut steps) = mask.looks(view, b);
+        mask.tighten(view, size);
+        let (b, size) = mask.frame()?;
+        if steps[0] == 0.0 {
+            let refined = mask.looks(view, b).1;
+            steps[0] = steps[0].max(refined[0]);
+            steps[1] = steps[1].max(refined[1]);
+        }
         // 权重按桌面上一百多个图标、五种点法拟合，留出四分之一验证过。
-        let (round, steps) = mask.looks(view, b);
         let fill = size as f32 / ((b.x1 - b.x0) * (b.y1 - b.y0)) as f32;
         let clear = steps.map(|s| (s.clamp(1.0, 20.0) / 20.0).ln());
         let look = 2.8 * round.ln() + 2.2 * fill.ln() + 1.3 * clear[0] + 2.2 * clear[1];

@@ -129,10 +129,10 @@ impl<'a> Field<'a> {
             for x in x0..x1 {
                 let k = x - x0;
                 let out = &mut self.smooth.fine[y * w + x];
-                for n in 0..3 {
+                for (n, channel) in out.iter_mut().enumerate() {
                     let s: u16 =
                         col[k][n] + col[k + 1][n] + col[k + 2][n] + col[k + 3][n] + col[k + 4][n];
-                    out[n] = (s * 4 + 12) / 25;
+                    *channel = (s * 4 + 12) / 25;
                 }
             }
         }

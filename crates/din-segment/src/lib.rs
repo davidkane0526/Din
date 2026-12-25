@@ -5,6 +5,7 @@
 
 mod edges;
 mod field;
+mod flake;
 mod island;
 mod mask;
 mod matte;

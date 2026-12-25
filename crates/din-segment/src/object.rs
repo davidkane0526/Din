@@ -4,6 +4,7 @@
 //! 再从点中的颜色往外长（[`Selector`]），大块的面和显微图里的薄片靠它。两边的结果合成一串。
 
 use crate::field::Field;
+use crate::flake::flake;
 use crate::island::{best, islands, spread, Island};
 use crate::mask::{Mask, PAD};
 use crate::matte::{matte, Cutout};
@@ -32,15 +33,20 @@ pub struct Object {
 /// `scale` 是屏幕缩放，`image` 决定要不要连抠好的图一起给。
 pub fn objects(view: View, x: usize, y: usize, scale: f32, image: bool) -> (Vec<Object>, usize) {
     let mut found: Vec<Object> = Vec::new();
-    if x >= view.width || y >= view.height {
+    if x >= view.width || y >= view.height || view.stopped() {
         return (found, 0);
     }
+    let flake = flake(view, x, y, image);
     let mut main = None;
     let mut all: Vec<Island> = Vec::new();
     for k in [1.0, 3.0] {
         let half = (HALF * scale * k) as usize;
         // 已经找到像样的，外面几层看个大概就行。
-        let brushes = if main.is_some() { 1..=1 } else { 1..=3 };
+        let brushes = if main.is_some() || flake.is_some() {
+            1..=1
+        } else {
+            1..=3
+        };
         let neck = ((NECK * scale).round() as usize).max(3);
         let mut more = islands(view, (x, y), half, neck, brushes);
         if let Some(i) = best(&more).filter(|&i| more[i].quality >= GOOD) {
@@ -61,50 +67,69 @@ pub fn objects(view: View, x: usize, y: usize, scale: f32, image: bool) -> (Vec<
     all.splice(0..0, main);
     if let Some(first) = all.first() {
         let mut field = Field::new(view, first.middle(&view), 25);
-        found.extend(all.iter_mut().map(|i| {
-            i.mask.tighten(&view);
-            Object {
-                cut: matte(&mut field, &i.mask, image),
-                size: i.size,
-            }
+        found.extend(all.iter().map(|i| Object {
+            cut: matte(&mut field, &i.mask, image),
+            size: i.size,
         }));
     }
     let mut pick = pick.then_some(0);
     // 干净的界面图上再补几层大块的面；带噪声的画面算起来慢，没找到时才用。
-    let again = pick.is_none() || Field::near(view, x, y).smooth.noise == 0;
-    // 点在字的边缘上，那里的颜色谁也不像，改从旁边的底色出发。
-    let spot = Bounds {
-        x0: x,
-        y0: y,
-        x1: x + 1,
-        y1: y + 1,
-    };
-    let start = || {
-        Selector::click(view, x, y)
-            .filter(|s| !s.is_backdrop())
-            .or_else(|| Selector::around(view, spot))
-    };
-    if let Some(mut s) = again.then(start).flatten() {
-        for _ in 0..=WIDER {
+    let again = flake.is_none() && (pick.is_none() || Field::near(view, x, y).smooth.noise == 0);
+    if let Some(mut s) = again.then(|| Selector::foreground(view, x, y)).flatten() {
+        for depth in 0..=WIDER {
             if s.is_backdrop() || view.stopped() {
                 break;
             }
             let clear = s.is_clear();
             let cut = s.cutout(view, image);
             let size = cut.alpha.iter().filter(|&&a| a > 127).count();
-            if pick.is_none() && clear {
+            // 两块紧贴的矩形也会被外圈包成一个，点选先取其中一块，滚轮仍能取整条。
+            let tile = depth == 0
+                && pick.is_some()
+                && cut.contains(x as i32, y as i32)
+                && is_tile(&found[0].cut, s.bounds(view), size);
+            if clear && (pick.is_none() || tile) {
                 pick = Some(found.len());
             }
             found.push(Object { cut, size });
-            if !s.grow(view) {
+            if depth == WIDER || !s.grow(view) {
                 break;
             }
         }
+    }
+    if let Some(cut) = flake {
+        let size = cut.alpha.iter().filter(|&&a| a > 127).count();
+        pick = Some(found.len());
+        found.push(Object { cut, size });
     }
     if found.is_empty() {
         return (found, 0);
     }
     nest(found, pick.unwrap_or(0))
+}
+
+/// 只拆长条中三边对齐、面积相近的实心矩形，避免把多色图标或细装饰线当作独立按钮。
+fn is_tile(outer: &Cutout, b: Bounds, size: usize) -> bool {
+    let (w, h) = (outer.width - 2, outer.height - 2);
+    if outer.soft || w.max(h) < 2 * w.min(h) || size != (b.x1 - b.x0) * (b.y1 - b.y0) {
+        return false;
+    }
+    if size * 3 < w * h || size * 3 > w * h * 2 {
+        return false;
+    }
+    let (x, y) = ((outer.x + 1) as usize, (outer.y + 1) as usize);
+    let aligned = if w > h {
+        b.y0 == y && b.y1 == y + h && (b.x0 == x || b.x1 == x + w)
+    } else {
+        b.x0 == x && b.x1 == x + w && (b.y0 == y || b.y1 == y + h)
+    };
+    aligned
+        && outer
+            .alpha
+            .chunks_exact(outer.width)
+            .skip(1)
+            .take(h)
+            .all(|row| row[1..=w].iter().all(|&a| a > 127))
 }
 
 /// 以 `pick` 为准，只留层层相套又看得出差别的。
@@ -131,7 +156,10 @@ fn nest(all: Vec<Object>, pick: usize) -> (Vec<Object>, usize) {
 
 impl Object {
     /// 基本包住 `inner`，而且明显更大。
-    fn covers(&self, inner: &Self) -> bool {
+    pub fn covers(&self, inner: &Self) -> bool {
+        if inner.size * 100 >= self.size * 88 {
+            return false;
+        }
         let (o, i) = (&self.cut, &inner.cut);
         let (mut shared, mut all) = (0, 0);
         for (y, row) in i.alpha.chunks_exact(i.width).enumerate() {
@@ -144,7 +172,7 @@ impl Object {
                 shared += (on && o.alpha[yy as usize * o.width + xx as usize] > 127) as usize;
             }
         }
-        inner.size * 100 < self.size * 88 && shared * 100 >= all * 92
+        shared * 100 >= all * 92
     }
 }
 
