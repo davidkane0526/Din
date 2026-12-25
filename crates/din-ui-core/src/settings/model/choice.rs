@@ -268,9 +268,14 @@ impl SettingsModel {
                 ChoiceEffect::saved(tr!("水印不透明度已保存", "Watermark opacity saved"))
             }
             DropdownId::OcrEngine => {
-                let &(k, _) = OCR_OPTIONS.get(idx)?;
+                let (k, _) = *ocr_options(&self.plugins).get(idx)?;
                 self.config.ocr_engine = k.to_string();
                 ChoiceEffect::saved(tr!("OCR 引擎已保存", "OCR engine saved"))
+            }
+            DropdownId::TranslateEngine => {
+                let (k, _) = *translate_options(&self.plugins).get(idx)?;
+                self.config.translate_engine = k.to_string();
+                ChoiceEffect::saved(tr!("翻译方式已保存", "Translation engine saved"))
             }
             DropdownId::AiProtocol => {
                 let &(k, _) = AI_PROTOCOL_OPTIONS.get(idx)?;

@@ -294,25 +294,6 @@ impl AnnotationCanvas {
         }
     }
 
-    /// 加入几圈首尾相接的轮廓，选中其中最大的一圈供继续编辑。
-    pub fn push_rings(&mut self, rings: Vec<Ring>) {
-        self.redo_stack.clear();
-        let mut most = 0;
-        for (points, controls) in rings {
-            if points.len() > most {
-                most = points.len();
-                self.last_drawn_index = Some(self.items.len());
-            }
-            self.items.push(Annotation::Polyline {
-                points,
-                controls,
-                color: self.color,
-                thickness: self.thickness,
-                line_style: self.line_style,
-            });
-        }
-    }
-
     pub fn cancel_polyline(&mut self) -> bool {
         self.polyline_draft.take().is_some()
     }

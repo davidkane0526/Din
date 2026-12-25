@@ -7,7 +7,7 @@ use super::*;
 use crate::record::hud::is_modifier_vk;
 use crate::update::UpdateCheckResult;
 use din_core::hotkey::format_hotkey;
-use din_core::{tr, trf, PhysicalRect, MAX_EXTRA_CAPTURE_HOTKEYS};
+use din_core::{tr, trf, PhysicalRect, Plugin, MAX_EXTRA_CAPTURE_HOTKEYS};
 
 /// 录制快捷键时一次按键的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +70,8 @@ pub struct SettingsModel {
     pub dragging_slider: Option<DropdownId>,
     pub slider_last_idx: Option<usize>,
     pub hits: Vec<HitItem>,
+    /// 装好的识别与翻译插件，由宿主在打开「文字识别」页时更新。
+    pub plugins: Vec<Plugin>,
 }
 
 impl SettingsModel {
@@ -109,6 +111,7 @@ impl SettingsModel {
             dragging_slider: Default::default(),
             slider_last_idx: Default::default(),
             hits: Default::default(),
+            plugins: Default::default(),
         }
     }
 

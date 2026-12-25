@@ -19,7 +19,7 @@ mod qr;
 mod size_editor;
 mod smart;
 mod snap;
-pub(crate) mod trace;
+mod trace;
 mod types;
 mod wheel;
 

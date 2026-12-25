@@ -23,7 +23,7 @@ pub fn escape_json(s: &str) -> String {
 pub enum JsonVal {
     Null,
     Bool,
-    Number,
+    Number(f64),
     Str(String),
     Array(Vec<JsonVal>),
     Object(Vec<(String, JsonVal)>),
@@ -40,6 +40,13 @@ impl JsonVal {
     pub fn as_str(&self) -> Option<&str> {
         match self {
             JsonVal::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_i32(&self) -> Option<i32> {
+        match self {
+            JsonVal::Number(n) => Some(n.round() as i32),
             _ => None,
         }
     }
@@ -85,8 +92,10 @@ impl<'a> MiniJson<'a> {
             b'f' => self.consume_lit(b"false").then_some(JsonVal::Bool),
             b'n' => self.consume_lit(b"null").then_some(JsonVal::Null),
             b'-' | b'0'..=b'9' => {
+                let from = self.pos;
                 self.consume_number();
-                Some(JsonVal::Number)
+                let text = std::str::from_utf8(&self.bytes[from..self.pos]).ok()?;
+                Some(JsonVal::Number(text.parse().unwrap_or(0.0)))
             }
             _ => None,
         }

@@ -1,7 +1,7 @@
 //! 设置页各下拉、滑杆与分段控件的可选档位。
 
 use crate::update::UpdateChannel;
-use din_core::Tr;
+use din_core::{Plugin, PluginKind, Tr};
 
 use crate::config::AppConfig;
 
@@ -363,3 +363,25 @@ pub const OCR_OPTIONS: [(&str, Tr); 4] = [
     ("pp_ocr", Tr("PP-OCR 离线引擎", "PP-OCR offline engine")),
     ("ai", Tr("AI 多模态 OCR", "AI vision OCR")),
 ];
+
+const TRANSLATE_OPTIONS: [(&str, Tr); 1] = [("", Tr("自动（在线或 AI）", "Automatic (web or AI)"))];
+
+/// 内置的几个，后面接上装好的插件。
+fn with_plugins<'a>(
+    built_in: &[(&'a str, Tr)],
+    plugins: &'a [Plugin],
+    kind: PluginKind,
+) -> Vec<(&'a str, &'a str)> {
+    let own = built_in.iter().map(|(k, l)| (*k, l.text()));
+    let more = plugins.iter().filter(|p| p.kind == kind);
+    own.chain(more.map(|p| (p.key.as_str(), p.name())))
+        .collect()
+}
+
+pub fn ocr_options(plugins: &[Plugin]) -> Vec<(&str, &str)> {
+    with_plugins(&OCR_OPTIONS, plugins, PluginKind::Ocr)
+}
+
+pub fn translate_options(plugins: &[Plugin]) -> Vec<(&str, &str)> {
+    with_plugins(&TRANSLATE_OPTIONS, plugins, PluginKind::Translate)
+}

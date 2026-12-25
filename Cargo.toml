@@ -49,7 +49,7 @@ debug = false
 incremental = false
 
 # PNG 编解码热点保留速度优化（opt-level=s），其余热点包 opt-level=z 压体积
-# （din.exe 硬上限 2 MiB + 64 KB 且要留余量，CI 有体积门禁），其余模块优先压减体积
+# （din.exe 硬上限 2.5 MiB 且要留余量，CI 有体积门禁），其余模块优先压减体积
 [profile.release.package.png]
 opt-level = "s"
 

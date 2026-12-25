@@ -59,12 +59,14 @@ pub enum OcrProviderKind {
     PpOcr,
     /// 多模态 AI 视觉模型 OCR（支持 OpenAI 兼容接口）
     AiVision,
+    /// 用户装的插件
+    Plugin,
 }
 
 /// 统一 OCR 引擎抽象接口，便于后续在设置中心动态切换与扩展实现。
 pub trait OcrEngine: Send + Sync {
     fn kind(&self) -> OcrProviderKind;
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     fn is_available(&self) -> bool;
     fn recognize(&self, frame: &CapturedFrame) -> Result<OcrResult, OcrError>;
 }

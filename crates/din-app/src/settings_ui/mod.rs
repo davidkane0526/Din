@@ -272,6 +272,10 @@ fn render_settings(st: &mut SettingsState, hdc: HDC) {
     st.bgra.resize((w as usize) * (h as usize) * 4, 0);
     let translucent = st.material.is_translucent();
     let (material_status, material_ok) = st.material.status_brief();
+    // 下拉框展开时不能换，不然点到的不是看到的那一项。
+    if st.ui.tab == SettingsTab::Ocr && st.ui.open_dropdown.is_none() {
+        st.ui.plugins = din_core::find_plugins(&AppConfig::plugins_dir());
+    }
     let env = RenderEnv {
         translucent,
         material_status: &material_status,

@@ -162,6 +162,13 @@ pub(crate) fn matte(f: &mut Field, m: &Mask, image: bool) -> Cutout {
 }
 
 impl Cutout {
+    /// 画面上的这一点在不在选区里。
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        let (x, y) = (x - self.x, y - self.y);
+        let inside = x >= 0 && y >= 0 && x < self.width as i32 && y < self.height as i32;
+        inside && self.alpha[y as usize * self.width + x as usize] > 127
+    }
+
     /// 裁掉多余的透明边，只留 1 px 给轮廓跟踪用。
     fn trim(&mut self) {
         let w = self.width;

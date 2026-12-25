@@ -33,6 +33,7 @@ use self::system::render_system_tab;
 use super::controls::PageCtx;
 use super::{ActiveHotkeys, HotkeyTarget, SettingsTab};
 use crate::config::AppConfig;
+use din_core::Plugin;
 
 /// 当前 OCR 引擎能不能用，由宿主探测。
 #[derive(Debug, Clone, Copy, Default)]
@@ -58,6 +59,7 @@ pub struct TabView<'a> {
     pub update_anim: super::UpdateAnim,
     pub update_status: Option<&'a (bool, String, Option<String>)>,
     pub ocr: OcrEngineStatus,
+    pub plugins: &'a [Plugin],
     /// 一行短状态 + 是否正常。
     pub material_status: (&'a str, bool),
     pub version: &'a str,

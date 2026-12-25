@@ -1,4 +1,4 @@
-use super::{CaptureOutcome, CaptureSession, Keep, SnapWindow};
+use super::{CaptureOutcome, CaptureSession, DragMode, Keep, SnapWindow, StyleWidget};
 use crate::canvas::{is_ring, Annotation, ToolKind};
 use din_core::{CapturedFrame, MonitorInfo, PhysicalPoint, PhysicalRect, SnapElement};
 
@@ -435,26 +435,68 @@ fn trace_tool_draws_the_edge_of_the_clicked_object() {
 }
 
 #[test]
-pub(super) fn clicking_the_traced_object_again_moves_outward() {
+fn scrolling_moves_the_new_outline_between_layers() {
     let mut s = tracing(PhysicalRect::new(20, 20, 350, 250));
     click(&mut s, DISC.0, DISC.1);
+    // 还没算完就滚，不能误调粗细。
+    let thickness = s.canvas.thickness;
+    s.handle_wheel(1);
     finish(&mut s);
+    let inner = rings(&s);
+    s.handle_wheel(1);
+    let outer = rings(&s);
+    assert_eq!(outer.len(), 1, "换成外面一层，不是再加一圈");
+    assert!(near(around(&outer[0]), CARD), "{outer:?}");
+    // 到头了：保持原样，粗细也不变。
+    s.handle_wheel(1);
+    assert_eq!(rings(&s), outer);
+    s.handle_wheel(-1);
+    assert_eq!(rings(&s), inner);
+    assert_eq!(s.canvas.thickness, thickness);
+    // 停在样式条上时滚轮仍调粗细。
+    s.hovered_style = Some(StyleWidget::ActiveSwatch);
+    s.handle_wheel(1);
+    assert_eq!(rings(&s), inner);
+    assert!(s.canvas.thickness > thickness);
+}
+
+#[test]
+fn each_click_adds_an_outline_in_another_color() {
+    let mut s = tracing(PhysicalRect::new(20, 20, 350, 250));
+    // 不等前一个算完就点下一个，两个都要有。
     click(&mut s, DISC.0, DISC.1);
-    let traced = rings(&s);
-    assert_eq!(traced.len(), 1, "换成外面一层，不是再加一圈");
-    assert!(near(around(&traced[0]), CARD), "{traced:?}");
-    // 外面只剩背景：保持原样，以后还能再点。
-    for _ in 0..2 {
-        click(&mut s, DISC.0, DISC.1);
-        assert_eq!(rings(&s), traced);
-    }
-    // 点别的物体是另加一圈。
-    s.canvas.undo();
-    click(&mut s, DISC.0, DISC.1);
-    finish(&mut s);
     click(&mut s, 220, 60);
     finish(&mut s);
+    finish(&mut s);
     assert_eq!(rings(&s).len(), 2);
+    let colors: Vec<_> = s.canvas.items.iter().map(|i| i.color()).collect();
+    assert_eq!(colors[0], Some(s.canvas.color));
+    assert_ne!(colors[0], colors[1]);
+    // 再点第一个只是选中它，滚轮调的就是它。
+    click(&mut s, DISC.0, DISC.1);
+    finish(&mut s);
+    assert_eq!(rings(&s).len(), 2);
+    s.handle_wheel(1);
+    assert!(near(around(&rings(&s)[0]), CARD));
+    assert_eq!(s.canvas.items[0].color(), colors[0]);
+}
+
+#[test]
+fn dragging_across_objects_outlines_them_as_one() {
+    let mut s = tracing(PhysicalRect::new(20, 20, 350, 250));
+    let to = PhysicalPoint::new(CARD.x + 8, DISC.1);
+    s.on_mouse_move(PhysicalPoint::new(DISC.0, DISC.1));
+    s.on_left_down(PhysicalPoint::new(DISC.0, DISC.1));
+    for x in (to.x..DISC.0).rev().step_by(5) {
+        s.on_mouse_move(PhysicalPoint::new(x, to.y));
+    }
+    assert!(s.canvas.draft.is_some(), "松开前看得到路径");
+    s.on_left_up(to);
+    assert!(s.canvas.draft.is_none());
+    finish(&mut s);
+    let traced = rings(&s);
+    assert_eq!(traced.len(), 1);
+    assert!(near(around(&traced[0]), CARD), "{traced:?}");
 }
 
 /// 按钮这样的矮物体，点在离边十来个像素的地方也算点里面，不是抓线。
@@ -464,7 +506,9 @@ fn small_objects_can_be_clicked_twice() {
     click(&mut s, DISC.0, DISC.1);
     finish(&mut s);
     click(&mut s, DISC.0 + 3, DISC.1 - DISC.2 + 9);
-    assert!(near(around(&rings(&s)[0]), CARD));
+    assert!(matches!(s.drag, DragMode::Idle));
+    finish(&mut s);
+    assert_eq!(rings(&s).len(), 1, "同一个物体不重复描");
 }
 
 /// 描的线贴着选区两边时没有余地可拖，不能因此崩溃。

@@ -7,7 +7,7 @@ use self::shapes::{
 };
 use super::state::{
     ActiveDraft, BoardMode, DrawItem, DrawShapeKind, LaserStroke, ScreenDrawState, TextDraft,
-    LASER_LIFETIME_MS,
+    HIGHLIGHTER_WIDTH, LASER_LIFETIME_MS,
 };
 use crate::text::rasterize_text_mask;
 use din_core::{PhysicalPoint, Rgba};
@@ -118,8 +118,9 @@ pub fn composite_dynamic_frame(
         match draft {
             ActiveDraft::Pen(pts) => draw_polyline(&mut buf, pts, color, thickness),
             ActiveDraft::Highlighter(pts) => {
-                draw_highlighter(&mut buf, pts, color, thickness * 2.6)
+                draw_highlighter(&mut buf, pts, color, thickness * HIGHLIGHTER_WIDTH)
             }
+            ActiveDraft::Trace(pts) => draw_highlighter(&mut buf, pts, color, 10.0 * state.scale),
             ActiveDraft::Shape { kind, start, end } => match kind {
                 DrawShapeKind::Line => {
                     draw_capsule(&mut buf, *start, *end, color, thickness, color.a)

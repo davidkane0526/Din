@@ -1,0 +1,7 @@
+# 需要 Python 和正在运行的 Ollama。换模型改 args 的最后一项。
+name = "Ollama 本机翻译"
+name_en = "Ollama (local)"
+kind = "translate"
+run = "python"
+args = ["main.py", "{to}", "qwen2.5:7b"]
+timeout = 120

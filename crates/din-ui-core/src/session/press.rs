@@ -127,6 +127,7 @@ impl CaptureSession {
             .is_some_and(ToolKind::makes_polyline);
         if lines && !self.canvas.is_drawing_polyline() {
             if let Some(hit) = self.hit_active_polyline(pt) {
+                self.focus_trace();
                 match hit {
                     PolylineHit::Vertex(index) => {
                         let closed = self.canvas.active_polyline().is_some_and(is_ring);
@@ -146,6 +147,7 @@ impl CaptureSession {
                 return;
             }
             if self.canvas.select_polyline_at(pt) {
+                self.focus_trace();
                 if let Some((pts, ctrls)) = self.canvas.active_polyline_with_controls() {
                     self.polyline_drag_origin = pts.to_vec();
                     self.polyline_drag_controls = ctrls.to_vec();
@@ -174,7 +176,8 @@ impl CaptureSession {
                     self.canvas.click_polyline_point(pt, self.shift_down);
                     self.drag = DragMode::Drawing { anchor: pt };
                 } else if self.canvas.active_tool == Some(ToolKind::Trace) {
-                    self.trace_click(pt);
+                    self.trace_press(pt);
+                    self.drag = DragMode::Drawing { anchor: pt };
                 } else if self.canvas.active_tool.is_some() {
                     self.canvas.begin_draw(pt);
                     self.drag = DragMode::Drawing { anchor: pt };
@@ -197,6 +200,7 @@ impl CaptureSession {
                 };
                 self.clear_qr();
                 self.stop_smart();
+                self.smart.tracer.cancel();
                 self.forget_keep();
                 self.selection = None;
                 self.hovered_snap = snap_candidate;

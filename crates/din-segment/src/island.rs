@@ -38,7 +38,7 @@ struct Flood {
 }
 
 /// 半径 `r` 的圆形邻域里取最大（或最小）值。
-fn spread(v: &[u8], w: usize, h: usize, r: usize, max: bool) -> Vec<u8> {
+pub(crate) fn spread(v: &[u8], w: usize, h: usize, r: usize, max: bool) -> Vec<u8> {
     if r == 0 {
         return v.to_vec();
     }

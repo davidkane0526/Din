@@ -9,8 +9,8 @@ pub use self::trace::{TraceJob, TraceResult};
 use self::types::MAX_UNDO_DEPTH;
 pub use self::types::{
     ActiveDraft, BoardMode, DockOrientation, DrawItem, DrawShapeKind, DrawTool, LaserPoint,
-    LaserStroke, SpotlightState, TextDraft, DRAW_COLORS, HIGHLIGHTER_ALPHA, LASER_LIFETIME_MS,
-    SPOTLIGHT_DIM_ALPHA, STROKE_WIDTHS,
+    LaserStroke, SpotlightState, TextDraft, DRAW_COLORS, HIGHLIGHTER_ALPHA, HIGHLIGHTER_WIDTH,
+    LASER_LIFETIME_MS, LASER_WIDTH, SPOTLIGHT_DIM_ALPHA, STROKE_WIDTHS,
 };
 use din_core::{PhysicalPoint, PhysicalRect, Rgba};
 
@@ -39,7 +39,7 @@ pub struct ScreenDrawState {
     pub static_dirty: bool,
     erasing: bool,
     trace: TraceState,
-    /// 描边没有结果时要给用户看的提示，由宿主取走。
+    /// 描边要给用户看的提示，由宿主取走。
     pub trace_hint: Option<&'static str>,
 }
 
@@ -149,6 +149,7 @@ impl ScreenDrawState {
             if let Some(td) = self.text_draft.as_mut() {
                 td.color = DRAW_COLORS[idx];
             }
+            self.restyle_trace();
         }
     }
 
@@ -157,7 +158,8 @@ impl ScreenDrawState {
         if idx >= DRAW_COLORS.len() {
             return;
         }
-        if self.color_idx == idx {
+        // 描边自动换过颜色，再点当前色是把它改回来，不是隐藏。
+        if self.color_idx == idx && !self.restyle_trace() {
             self.toggle_color_layer(idx);
         } else {
             self.select_color(idx);
@@ -188,6 +190,7 @@ impl ScreenDrawState {
             if let Some(td) = self.text_draft.as_mut() {
                 td.font_size = font_size;
             }
+            self.restyle_trace();
         }
     }
 

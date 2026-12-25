@@ -11,6 +11,7 @@ mod manager;
 mod missing;
 #[cfg(windows)]
 pub mod mmmojo_ocr;
+mod plugin;
 mod pp_ocr;
 mod qr;
 mod translate;
@@ -24,6 +25,7 @@ pub use local_ocr::{
     detect_local_ocr_paths, prewarm_local_ocr_detection, DetectedLocalOcr, LocalOcrEngine,
 };
 pub use manager::OcrManager;
+pub use plugin::{PluginOcr, PluginTranslator};
 pub use pp_ocr::{PpOcrConfig, PpOcrEngine};
 pub use qr::decode_qr_bgra;
 pub use translate::{

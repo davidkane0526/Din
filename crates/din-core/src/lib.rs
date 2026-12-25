@@ -12,6 +12,7 @@ pub mod material;
 pub mod ocr;
 pub mod order;
 pub mod platform;
+pub mod plugin;
 pub mod record;
 pub mod snap;
 pub mod translate;
@@ -35,6 +36,7 @@ pub use material::{BlendPolicy, GlassEdge, GlassStyle, MaterialKind};
 pub use ocr::{OcrEngine, OcrError, OcrLine, OcrProviderKind, OcrResult, OcrWord};
 pub use order::insert_by_key;
 pub use platform::{HotkeyBackend, RegionCapture, ScreenCapture, Tray};
+pub use plugin::{find_plugins, Plugin, PluginKind, PLUGIN_PREFIX};
 pub use record::{AudioSource, RecordEncoder, RecordFormat};
 pub use snap::{is_coarse_hit, SnapElement, SnapReport, SnapUpdate, SnapWindow};
 pub use translate::{

@@ -138,6 +138,7 @@ pub enum DropdownId {
     WatermarkAngle,
     WatermarkOpacity,
     OcrEngine,
+    TranslateEngine,
     AiProtocol,
 }
 
@@ -224,6 +225,7 @@ pub enum ControlId {
     ImportConfig,
     ExportLog,
     OpenConfigDir,
+    OpenPluginsDir,
     OpenSaveDir,
     OpenRepository,
     AutoDetectLocalOcr,

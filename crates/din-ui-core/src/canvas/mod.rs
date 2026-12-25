@@ -83,7 +83,7 @@ pub struct AnnotationCanvas {
     pub mosaic_brush_size: u32,
     pub eraser_mode: StrokeMode,
     pub eraser_size: u32,
-    last_drawn_index: Option<usize>,
+    pub(crate) last_drawn_index: Option<usize>,
 }
 
 impl Default for AnnotationCanvas {

@@ -75,6 +75,10 @@ impl AppConfig {
             escape_toml(&self.ocr_engine)
         ));
         out.push_str(&format!(
+            "translate_engine = \"{}\"\n",
+            escape_toml(&self.translate_engine)
+        ));
+        out.push_str(&format!(
             "ocr_fallback_windows = {}\n",
             self.ocr_fallback_windows
         ));

@@ -16,7 +16,7 @@ mod view;
 
 pub use edges::trace;
 pub use matte::Cutout;
-pub use object::{objects, Object};
+pub use object::{merge, objects, Object};
 pub use outline::Pt;
 pub use selector::Selector;
 pub use view::{Bounds, View};

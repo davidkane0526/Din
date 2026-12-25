@@ -168,6 +168,7 @@ pub unsafe fn on_left_up(ctx: &WindowCtx, lparam: LPARAM) -> LRESULT {
     let prev_drag = shared.session.drag;
     shared.session.shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
     shared.session.on_left_up(pt);
+    shared.run_smart_job();
     if let Some(outcome) = shared.session.finish_quick_copy_if_ready() {
         shared.finish(outcome);
         return LRESULT(0);

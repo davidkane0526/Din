@@ -26,7 +26,7 @@ use din_ui_core::settings::{
     ActiveHotkeys, OcrEngineStatus, RenderEnv, SettingsModel, SettingsTab,
 };
 use din_ui_core::theme::ThemeMode;
-use din_ui_core::translate::TranslateModel;
+use din_ui_core::translate::{preferred_size, TranslateModel};
 
 use crate::canvas::{save_png, Canvas};
 use crate::desktop::{DemoScreen, DESKTOP, WINDOW};
@@ -236,7 +236,8 @@ fn translate() -> Canvas {
         bounds: PhysicalRect::new(0, 0, 480, 280),
         bgra: [250, 248, 246, 255].repeat(480 * 280),
     };
-    let mut model = TranslateModel::new(frame, 1.0, 880, 480);
+    let (w, h) = preferred_size(&frame, 1.0);
+    let mut model = TranslateModel::new(frame, 1.0, w, h);
     model.ocr_loading = false;
     model.lines = vec![OcrLine {
         text: "Hello Din".into(),
@@ -244,9 +245,9 @@ fn translate() -> Canvas {
         bounds: PhysicalRect::new(40, 40, 160, 28),
     }];
     model.source_full_text = "Hello Din".into();
-    model.show_translation_pane = true;
+    model.show_translation = true;
     model.full_translated = "你好 Din".into();
-    let mut canvas = Canvas::new(880, 480, 1.0);
+    let mut canvas = Canvas::new(w, h, 1.0);
     let texts = model.render(canvas.pixels_mut(), false);
     canvas.draw_texts(&texts);
     canvas
@@ -303,8 +304,9 @@ mod tests {
         }
 
         let mut moved = translate();
-        // 底栏右下角的“隐藏原文”按钮。
-        let (x, y, w, h) = (765, 420, 104, 56);
+        // 底栏右下角的“复制”按钮。
+        let (w, h) = (92, 40);
+        let (x, y) = (moved.width - w - 4, moved.height - h - 2);
         for row in y..y + h {
             let line = ((row * moved.width + x) * 4) as usize;
             let len = (w * 4) as usize;

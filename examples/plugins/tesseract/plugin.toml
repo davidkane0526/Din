@@ -1,0 +1,5 @@
+# 需要先装 Tesseract 和中文语言包。没装在默认位置的话，改下面的路径。
+name = "Tesseract"
+kind = "ocr"
+run = 'C:\Program Files\Tesseract-OCR\tesseract.exe'
+args = ["{image}", "stdout", "-l", "chi_sim+eng"]

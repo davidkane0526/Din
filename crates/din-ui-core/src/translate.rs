@@ -4,21 +4,22 @@ use din_core::{tr, trf, CapturedFrame, OcrLine, PhysicalPoint, PhysicalRect, Rgb
 
 use crate::appearance::active_palette;
 use crate::controls::{
-    button_width, draw_modern_button_themed, draw_panel_card_themed, ButtonStyle, ButtonVariant,
+    button_width, draw_modern_button_themed, draw_toolbar_button_bg_themed,
+    toolbar_icon_color_themed, ButtonStyle, ButtonVariant,
 };
+use crate::icons::{draw_eye_icon, draw_toolbar_icon_sized, ui_icon_box_px};
+use crate::session::ToolbarAction;
 use crate::surface::Surface;
-use crate::text::{TextAlign, TextRun, TextStyle};
-use crate::theme::{PanelTheme, ACCENT, DANGER};
-use crate::widgets::fit_width;
+use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
+use crate::theme::{PanelTheme, ToolbarTheme, UiPalette, ACCENT, DANGER};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BtnId {
-    CopySelection,
-    ToggleTranslate,
+    Copy,
+    ShowSource,
+    ShowTranslation,
     ToggleOverlay,
-    ToggleCompare,
-    CardCopySource,
-    CardCopyTrans,
+    ToggleText,
 }
 
 #[derive(Clone, Copy)]
@@ -52,42 +53,42 @@ pub fn map_img_to_client(
     )
 }
 
-pub fn blit_scaled_frame(
-    dst: &mut [u8],
-    dst_w: usize,
-    dst_h: usize,
-    frame: &CapturedFrame,
-    rc: PhysicalRect,
-) {
-    let sw = frame.width() as usize;
-    let sh = frame.height() as usize;
-    let dw = rc.width as usize;
-    let dh = rc.height as usize;
-    if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
-        return;
-    }
-    for y in 0..dh {
-        let py = rc.y + y as i32;
-        if py < 0 || py >= dst_h as i32 {
-            continue;
-        }
-        let sy = (y * sh / dh).min(sh - 1);
-        let src_row = sy * sw * 4;
-        let dst_row = py as usize * dst_w * 4;
-        for x in 0..dw {
-            let px = rc.x + x as i32;
-            if px < 0 || px >= dst_w as i32 {
-                continue;
-            }
-            let sx = (x * sw / dw).min(sw - 1);
-            let s_off = src_row + sx * 4;
-            let d_off = dst_row + px as usize * 4;
-            dst[d_off] = frame.bgra[s_off];
-            dst[d_off + 1] = frame.bgra[s_off + 1];
-            dst[d_off + 2] = frame.bgra[s_off + 2];
-            dst[d_off + 3] = 255;
-        }
-    }
+/// 四周与各块之间的留白、底栏高度（DIP）。
+const PAD: f32 = 12.0;
+const BAR: f32 = 44.0;
+
+/// 图片明显偏宽时文字放在下面，否则放在右边。
+fn is_wide(w: u32, h: u32) -> bool {
+    w * 5 >= h * 6
+}
+
+/// 窗口内容最小能缩到多大；英文按钮更宽。
+pub fn min_size(scale: f32) -> (i32, i32) {
+    let w = if din_core::is_english() { 520.0 } else { 400.0 };
+    ((w * scale).round() as i32, (260.0 * scale).round() as i32)
+}
+
+/// 按图片大小定窗口内容的大小：小图小窗，大图缩小显示。
+pub fn preferred_size(frame: &CapturedFrame, scale: f32) -> (i32, i32) {
+    let px = |v: f32| (v * scale).round() as i32;
+    let (fw, fh) = (frame.width().max(1), frame.height().max(1));
+    let (w, h) = fit(fw, fh, px(620.0), px(400.0));
+    let (w, h) = if is_wide(fw, fh) {
+        (w, h + px(PAD + 150.0))
+    } else {
+        (w + px(PAD + 280.0), h)
+    };
+    let (min_w, min_h) = min_size(scale);
+    let (w, h) = (w + px(PAD * 2.0), h + px(PAD * 2.0 + BAR));
+    (w.max(min_w), h.max(min_h))
+}
+
+/// 放进给定范围后的大小，只缩小不放大。
+fn fit(w: u32, h: u32, max_w: i32, max_h: i32) -> (i32, i32) {
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let ratio = (max_w as f32 / w).min(max_h as f32 / h).min(1.0);
+    let size = |v: f32| ((v * ratio).round() as i32).max(1);
+    (size(w), size(h))
 }
 
 /// 窗口内容的全部状态，不含窗口句柄与编辑框。
@@ -107,12 +108,17 @@ pub struct TranslateModel {
     pub drag_current: Option<PhysicalPoint>,
     pub hovered_word: Option<usize>,
     pub hovered_btn: Option<BtnId>,
-    pub show_compare_pane: bool,
-    pub show_translation_pane: bool,
+    /// 是否显示文字框。
+    pub show_text: bool,
+    /// 文字框里是译文还是原文。
+    pub show_translation: bool,
     pub show_translation_overlay: bool,
     pub source_full_text: String,
     pub full_translated: String,
     pub line_translations: Vec<String>,
+    pub trans_error: Option<String>,
+    /// 缩小后的图片，大小不变就不用重算。
+    scaled: Option<(i32, i32, Vec<u8>)>,
     pub toast: Option<&'static str>,
     pub btns: Vec<BtnHit>,
 }
@@ -135,12 +141,14 @@ impl TranslateModel {
             drag_current: None,
             hovered_word: None,
             hovered_btn: None,
-            show_compare_pane: true,
-            show_translation_pane: false,
+            show_text: true,
+            show_translation: false,
             show_translation_overlay: false,
             source_full_text: String::new(),
             full_translated: String::new(),
             line_translations: Vec::new(),
+            trans_error: None,
+            scaled: None,
             toast: None,
             btns: Vec::with_capacity(8),
         }
@@ -218,390 +226,508 @@ impl TranslateModel {
         self.selected_words.fill(true);
     }
 
-    /// 纯几何计算右侧「原文 / 译文对照栏」布局（译文默认隐藏，开启时再一分为二）。
-    pub fn compute_compare_layout(&self) -> Option<(i32, PhysicalRect, Option<PhysicalRect>)> {
-        if !self.show_compare_pane {
-            return None;
-        }
-        let s = self.scale;
-        let footer_h = (64.0 * s).round() as i32;
-        let pane_w = ((self.width as f32 * 0.38).round() as i32)
-            .clamp((280.0 * s).round() as i32, (420.0 * s).round() as i32);
-        let pane_x = (self.width - pane_w).max(200);
-        let pad = (14.0 * s).round() as i32;
-        let gap = (12.0 * s).round() as i32;
-        let card_w = (pane_w - pad * 2).max(120);
-        let full_h = (self.height - footer_h - pad * 2).max(160);
+    fn has_text(&self) -> bool {
+        !self.source_full_text.trim().is_empty()
+    }
 
-        if !self.show_translation_pane {
-            let card1 = PhysicalRect::new(pane_x + pad, pad, card_w as u32, full_h as u32);
-            return Some((pane_x, card1, None));
-        }
+    /// 识别结果带位置时才能把译文盖在图上。
+    fn can_overlay(&self) -> bool {
+        self.lines
+            .iter()
+            .any(|l| l.bounds.width > 0 && l.bounds.height > 0)
+    }
 
-        let avail_h = (full_h - gap).max(160);
-        let card_h = avail_h / 2;
-        let card1 = PhysicalRect::new(pane_x + pad, pad, card_w as u32, card_h as u32);
-        let card2 = PhysicalRect::new(
-            pane_x + pad,
-            pad + card_h + gap,
-            card_w as u32,
-            (avail_h - card_h) as u32,
-        );
-        Some((pane_x, card1, Some(card2)))
+    /// 「复制」会得到什么：图上选中的字优先，否则是文字框里正显示的那一份。
+    pub fn copy_text(&self) -> (String, &'static str) {
+        if self.has_selection() {
+            let done = tr!("已复制选中文字", "Selected text copied");
+            return (self.selected_text(), done);
+        }
+        if self.show_text && self.show_translation {
+            let done = tr!("已复制译文", "Translation copied");
+            return (self.full_translated.clone(), done);
+        }
+        let done = tr!("已复制原文", "Original text copied");
+        (self.source_full_text.clone(), done)
+    }
+
+    /// 文字框里的内容，没有结果时是提示。
+    pub fn text_content(&self) -> String {
+        if self.ocr_loading {
+            return tr!("正在识别图中文字...", "Reading the text in the image...").into();
+        }
+        if let Some(e) = &self.ocr_error {
+            return trf!(
+                "识别失败：{e}\n\n可以在「设置中心 → 文字识别」打开「失败时回退到 Windows OCR」，或者换一个引擎。",
+                "Recognition failed: {e}\n\nIn \"Settings → Text recognition\", turn on \"Fall back to Windows OCR on failure\" or choose another engine."
+            );
+        }
+        if !self.has_text() {
+            return tr!(
+                "没有认出文字。框大一点，或者换一处更清晰的地方再试。",
+                "No text found. Try a larger selection or an area with clearer text."
+            )
+            .into();
+        }
+        if !self.show_translation {
+            return self.source_full_text.clone();
+        }
+        match &self.trans_error {
+            Some(e) => trf!("翻译失败：{e}", "Translation failed: {e}"),
+            None if self.full_translated.is_empty() => tr!("正在翻译...", "Translating...").into(),
+            None => self.full_translated.clone(),
+        }
+    }
+
+    /// 图片与文字框的位置。右边和下面都试一遍，取图片能显示得更大的那种。
+    fn layout(&self) -> (PhysicalRect, Option<PhysicalRect>) {
+        let s = PanelTheme::for_scale(self.scale).scale;
+        let px = |v: f32| (v * s).round() as i32;
+        let pad = px(PAD);
+        let (fw, fh) = (self.frame.width(), self.frame.height());
+        let w = (self.width - pad * 2).max(1);
+        let h = (self.height - px(BAR) - pad * 2).max(1);
+        let rect = |x, y, w: i32, h: i32| {
+            PhysicalRect::new(pad + x, pad + y, w.max(1) as u32, h.max(1) as u32)
+        };
+        if !self.show_text {
+            let (iw, ih) = fit(fw, fh, w, h);
+            return (rect((w - iw) / 2, (h - ih) / 2, iw, ih), None);
+        }
+        let text_w = px(200.0).max(w * 3 / 10);
+        let text_h = px(96.0).max(h / 4);
+        let right = fit(fw, fh, (w - pad - text_w).max(1), h);
+        let below = fit(fw, fh, w, (h - pad - text_h).max(1));
+        if right.0 > below.0 || (right.0 == below.0 && !is_wide(fw, fh)) {
+            let (iw, ih) = right;
+            let x = iw + pad;
+            return (rect(0, (h - ih) / 2, iw, ih), Some(rect(x, 0, w - x, h)));
+        }
+        let (iw, ih) = below;
+        let y = ih + pad;
+        (rect((w - iw) / 2, 0, iw, ih), Some(rect(0, y, w, h - y)))
+    }
+
+    /// 文字框里放字的区域，隐藏时为空。
+    pub fn text_area(&self) -> Option<PhysicalRect> {
+        let (_, card) = self.layout();
+        let card = card?;
+        let inset = (10.0 * PanelTheme::for_scale(self.scale).scale).round() as i32;
+        Some(PhysicalRect::new(
+            card.x + inset,
+            card.y + inset,
+            (card.width as i32 - inset * 2).max(1) as u32,
+            (card.height as i32 - inset * 2).max(1) as u32,
+        ))
+    }
+
+    fn blit_image(&mut self, dst: &mut [u8]) {
+        let r = self.img_rect;
+        let (w, h) = (r.width as i32, r.height as i32);
+        let (fw, fh) = (self.frame.width(), self.frame.height());
+        if fw == 0 || fh == 0 {
+            return;
+        }
+        let full = (w as u32, h as u32) == (fw, fh);
+        if !full && !matches!(&self.scaled, Some((a, b, _)) if (*a, *b) == (w, h)) {
+            let small = shrink(&self.frame, w as usize, h as usize);
+            self.scaled = Some((w, h, small));
+        }
+        let src = match &self.scaled {
+            Some((_, _, small)) if !full => small,
+            _ => &self.frame.bgra,
+        };
+        let cols = w.min(self.width - r.x).max(0) as usize * 4;
+        for y in 0..h.min(self.height - r.y).max(0) {
+            let from = (y * w) as usize * 4;
+            let to = ((r.y + y) * self.width + r.x) as usize * 4;
+            dst[to..to + cols].copy_from_slice(&src[from..from + cols]);
+            for px in dst[to..to + cols].as_chunks_mut::<4>().0 {
+                px[3] = 255;
+            }
+        }
     }
 
     /// 画整个窗口并更新图片位置与按钮命中区，返回待绘文字。`bgra` 须为窗口大小。
     pub fn render(&mut self, bgra: &mut [u8], translucent: bool) -> Vec<TextRun> {
-        let w = self.width;
-        let h = self.height;
-        let pt = PanelTheme::for_scale(self.scale);
-        let s = pt.scale;
+        let (w, h) = (self.width, self.height);
+        let s = PanelTheme::for_scale(self.scale).scale;
         let palette = active_palette(translucent);
-        let footer_h = (64.0 * s).round() as i32;
-        let pad = (16.0 * s).round() as i32;
-        let compare_layout = self.compute_compare_layout();
-        let left_area_w = compare_layout.map(|(px, _, _)| px).unwrap_or(w);
-        let stage_w = (left_area_w - pad * 2).max(60);
-        let stage_h = (h - footer_h - pad * 2).max(60);
-
-        let fw = self.frame.width().max(1) as f32;
-        let fh = self.frame.height().max(1) as f32;
-        let ratio = (stage_w as f32 / fw).min(stage_h as f32 / fh).min(1.0);
-        let draw_w = ((fw * ratio).round() as i32).max(1);
-        let draw_h = ((fh * ratio).round() as i32).max(1);
-        let img_x = pad + (stage_w - draw_w) / 2;
-        let img_y = pad + (stage_h - draw_h) / 2;
-        self.img_rect = PhysicalRect::new(img_x, img_y, draw_w as u32, draw_h as u32);
-
+        let (img, card) = self.layout();
+        self.img_rect = img;
         self.btns.clear();
-        let mut texts = Vec::with_capacity(40);
+        let mut texts = Vec::with_capacity(16);
 
-        // 1. 铺底画布与左侧原图
         {
-            let mut surface = if translucent {
-                let mut surf = Surface::new_premultiplied(w as usize, h as usize, bgra);
-                surf.clear_transparent();
-                surf
-            } else {
-                Surface::new(w as usize, h as usize, bgra)
-            };
+            let mut surface = canvas(bgra, w, h, translucent);
+            if translucent {
+                surface.clear_transparent();
+            }
             surface.fill_rect(0, 0, w, h, palette.canvas_bg);
-            surface.draw_soft_shadow(self.img_rect, 6.0 * s, (3.0 * s).round() as i32);
+            surface.draw_soft_shadow(img, 4.0 * s, (3.0 * s).round() as i32);
         }
-        blit_scaled_frame(bgra, w as usize, h as usize, &self.frame, self.img_rect);
+        self.blit_image(bgra);
 
-        // 2. 叠加原图文字选中高亮 / 右侧对照栏卡片 / 底部现代操作栏
-        let img_rect = self.img_rect;
-        let frame_w = self.frame.width();
-        let frame_h = self.frame.height();
-        let has_sel = self.has_selection();
-        {
-            let mut surface = if translucent {
-                Surface::new_premultiplied(w as usize, h as usize, bgra)
-            } else {
-                Surface::new(w as usize, h as usize, bgra)
-            };
-            surface.stroke_rounded_rect(img_rect, 2.0, 1.0, palette.border);
-
-            if self.show_translation_overlay && !self.full_translated.is_empty() {
-                let has_line_boxes = self
-                    .lines
-                    .iter()
-                    .any(|l| l.bounds.width > 0 && l.bounds.height > 0);
-                if has_line_boxes && self.line_translations.len() == self.lines.len() {
-                    for (line, trans) in self.lines.iter().zip(&self.line_translations) {
-                        let cr = map_img_to_client(img_rect, frame_w, frame_h, line.bounds);
-                        let box_rc = PhysicalRect::new(
-                            cr.x - 3,
-                            cr.y - 2,
-                            (cr.width + 6).max(40),
-                            (cr.height + 4).max((22.0 * s).round() as u32),
-                        );
-                        surface.fill_rounded_rect(box_rc, 4.0 * s, palette.card_elevated_bg);
-                        surface.stroke_rounded_rect(box_rc, 4.0 * s, 1.0, palette.border);
-                        texts.push(TextRun {
-                            x: box_rc.x + 4,
-                            y: box_rc.y,
-                            width: (box_rc.width as i32 - 8).max(20),
-                            height: box_rc.height as i32,
-                            text: trans.clone(),
-                            style: TextStyle::UiSemibold,
-                            align: TextAlign::LeftEllipsis,
-                            color: palette.text_primary,
-                        });
-                    }
-                }
-            } else {
-                for (i, w_item) in self.words.iter().enumerate() {
-                    let cr = map_img_to_client(img_rect, frame_w, frame_h, w_item.img_bounds);
-                    let is_sel = self.selected_words.get(i).copied().unwrap_or(false);
-                    let is_hov = self.hovered_word == Some(i);
-                    if is_sel {
-                        surface.fill_rounded_rect(cr, 3.0 * s, Rgba::new(0x25, 0x89, 0xFF, 0x62));
-                    } else if is_hov {
-                        surface.fill_rounded_rect(cr, 3.0 * s, Rgba::new(0x25, 0x89, 0xFF, 0x22));
-                        surface.stroke_rounded_rect(
-                            cr,
-                            3.0 * s,
-                            1.0,
-                            Rgba::new(0x25, 0x89, 0xFF, 0x88),
-                        );
-                    }
-                }
-                if let (Some(a), Some(b)) = (self.drag_anchor, self.drag_current) {
-                    let drag_rc = PhysicalRect::from_points(a, b);
-                    if drag_rc.width > 3 || drag_rc.height > 3 {
-                        surface.stroke_rounded_rect(drag_rc, 2.0, 1.0, ACCENT);
-                    }
-                }
-            }
-
-            // 右侧「原文 / 译文对照栏」圆角卡片外框（译文默认不显示）
-            if let Some((pane_x, card1, card2_opt)) = compare_layout {
-                surface.fill_rect(pane_x, 0, 1, h - footer_h, palette.border);
-                let hdr_h = (34.0 * s).round() as i32;
-                let mini_w = button_width(54.0, &[tr!("复制", "Copy")], s);
-                let mini_h = (24.0 * s).round() as i32;
-
-                let mut cards = vec![(
-                    card1,
-                    tr!("识别原文", "Original text"),
-                    BtnId::CardCopySource,
-                    !self.source_full_text.trim().is_empty(),
-                )];
-                if let Some(card2) = card2_opt {
-                    cards.push((
-                        card2,
-                        tr!("翻译结果", "Translation"),
-                        BtnId::CardCopyTrans,
-                        !self.full_translated.trim().is_empty(),
-                    ));
-                }
-                for (card, title, btn_id, enabled) in cards {
-                    draw_panel_card_themed(&mut surface, card, pt, &palette);
-                    surface.fill_rect(
-                        card.x + (10.0 * s).round() as i32,
-                        card.y + hdr_h,
-                        (card.width as i32 - (20.0 * s).round() as i32).max(20),
-                        1,
-                        palette.border,
-                    );
-                    texts.push(TextRun {
-                        x: card.x + (12.0 * s).round() as i32,
-                        y: card.y,
-                        width: (card.width as i32 - mini_w - (28.0 * s).round() as i32).max(60),
-                        height: hdr_h,
-                        text: title.into(),
-                        style: TextStyle::UiBodySemibold,
-                        align: TextAlign::Left,
-                        color: palette.text_primary,
-                    });
-                    let brc = PhysicalRect::new(
-                        card.right() - (10.0 * s).round() as i32 - mini_w,
-                        card.y + (hdr_h - mini_h) / 2,
-                        mini_w as u32,
-                        mini_h as u32,
-                    );
-                    draw_modern_button_themed(
-                        &mut surface,
-                        brc,
-                        tr!("复制", "Copy"),
-                        ButtonStyle {
-                            variant: ButtonVariant::Secondary,
-                            hovered: self.hovered_btn == Some(btn_id),
-                            disabled: !enabled,
-                        },
-                        pt,
-                        &palette,
-                        &mut texts,
-                    );
-                    self.btns.push(BtnHit {
-                        id: btn_id,
-                        rect: brc,
-                    });
-                }
-            }
-
-            // 底部统一操作栏
-            let fy = h - footer_h;
-            surface.replace_rect(0, fy, w, footer_h, palette.header_bg);
-            surface.fill_rect(0, fy, w, 1, palette.border);
-
-            let b_gap = (8.0 * s).round() as i32;
-            let by = fy + (footer_h - pt.btn_h) / 2;
-            let has_words = !self.words.is_empty() || !self.source_full_text.trim().is_empty();
-
-            let copy_labels = [
-                tr!("复制选中", "Copy selected"),
-                tr!("复制全文", "Copy all"),
-            ];
-            let trans_labels = [
-                tr!("隐藏译文", "Hide translation"),
-                tr!("显示译文", "Show translation"),
-            ];
-            let ovl_labels = [
-                tr!("原图选字", "Select on image"),
-                tr!("译文覆盖", "Overlay"),
-            ];
-            let cmp_labels = [
-                tr!("隐藏原文", "Hide original"),
-                tr!("显示原文", "Show original"),
-            ];
-            let cmp_w = button_width(94.0, &cmp_labels, s);
-            let ovl_w = button_width(94.0, &ovl_labels, s);
-            let trans_w = button_width(92.0, &trans_labels, s);
-            let copy_w = button_width(102.0, &copy_labels, s);
-
-            let cmp_rc = PhysicalRect::new(w - pad - cmp_w, by, cmp_w as u32, pt.btn_h as u32);
-            let ovl_rc =
-                PhysicalRect::new(cmp_rc.x - b_gap - ovl_w, by, ovl_w as u32, pt.btn_h as u32);
-            let trans_rc = PhysicalRect::new(
-                ovl_rc.x - b_gap - trans_w,
-                by,
-                trans_w as u32,
-                pt.btn_h as u32,
-            );
-            let copy_rc = PhysicalRect::new(
-                trans_rc.x - b_gap - copy_w,
-                by,
-                copy_w as u32,
-                pt.btn_h as u32,
-            );
-
-            let copy_label = copy_labels[usize::from(!has_sel)];
-            let trans_label = trans_labels[usize::from(!self.show_translation_pane)];
-            let ovl_label = ovl_labels[usize::from(!self.show_translation_overlay)];
-            let cmp_label = cmp_labels[usize::from(!self.show_compare_pane)];
-
-            draw_modern_button_themed(
-                &mut surface,
-                copy_rc,
-                copy_label,
-                ButtonStyle {
-                    variant: ButtonVariant::Primary,
-                    hovered: self.hovered_btn == Some(BtnId::CopySelection),
-                    disabled: !has_words,
-                },
-                pt,
-                &palette,
-                &mut texts,
-            );
-            draw_modern_button_themed(
-                &mut surface,
-                trans_rc,
-                trans_label,
-                ButtonStyle {
-                    variant: ButtonVariant::Secondary,
-                    hovered: self.hovered_btn == Some(BtnId::ToggleTranslate),
-                    disabled: !has_words,
-                },
-                pt,
-                &palette,
-                &mut texts,
-            );
-            draw_modern_button_themed(
-                &mut surface,
-                ovl_rc,
-                ovl_label,
-                ButtonStyle {
-                    variant: ButtonVariant::Secondary,
-                    hovered: self.hovered_btn == Some(BtnId::ToggleOverlay),
-                    disabled: !has_words,
-                },
-                pt,
-                &palette,
-                &mut texts,
-            );
-            draw_modern_button_themed(
-                &mut surface,
-                cmp_rc,
-                cmp_label,
-                ButtonStyle {
-                    variant: ButtonVariant::Secondary,
-                    hovered: self.hovered_btn == Some(BtnId::ToggleCompare),
-                    disabled: false,
-                },
-                pt,
-                &palette,
-                &mut texts,
-            );
-
-            self.btns.push(BtnHit {
-                id: BtnId::CopySelection,
-                rect: copy_rc,
-            });
-            self.btns.push(BtnHit {
-                id: BtnId::ToggleTranslate,
-                rect: trans_rc,
-            });
-            self.btns.push(BtnHit {
-                id: BtnId::ToggleOverlay,
-                rect: ovl_rc,
-            });
-            self.btns.push(BtnHit {
-                id: BtnId::ToggleCompare,
-                rect: cmp_rc,
-            });
-
-            // 左侧状态 / 错误原因 / 复制成功 Toast
-            if let Some(toast) = self.toast {
-                let toast = format!("✓ {toast}");
-                let tw = fit_width(
-                    (156.0 * s).round() as i32,
-                    &[&toast],
-                    TextStyle::UiCaption,
-                    20.0,
-                    s,
-                );
-                let th = (28.0 * s).round() as i32;
-                let tr = PhysicalRect::new(pad, fy + (footer_h - th) / 2, tw as u32, th as u32);
-                surface.fill_rounded_rect(tr, th as f32 * 0.5, palette.success_soft);
-                texts.push(TextRun {
-                    x: tr.x,
-                    y: tr.y,
-                    width: tw,
-                    height: th,
-                    text: toast,
-                    style: TextStyle::UiCaption,
-                    align: TextAlign::Center,
-                    color: palette.success_text,
-                });
-            } else {
-                let (status, color) = if self.ocr_loading {
-                    (
-                        tr!("正在识别图中文字...", "Reading the text in the image...").to_string(),
-                        palette.text_hint,
-                    )
-                } else if let Some(err) = &self.ocr_error {
-                    (trf!("识别失败：{err}", "Recognition failed: {err}"), DANGER)
-                } else if self.lines.is_empty() {
-                    (
-                        tr!("未在截图中识别到文字", "No text found in the screenshot").to_string(),
-                        palette.text_hint,
-                    )
-                } else {
-                    (
-                        trf!(
-                            "已识别 {} 行 · 左侧原图拖拽划选或右侧直接复制",
-                            "{} lines found · Drag to select",
-                            self.lines.len()
-                        ),
-                        palette.text_hint,
-                    )
-                };
-                texts.push(TextRun {
-                    x: pad,
-                    y: fy,
-                    width: (copy_rc.x - pad - (12.0 * s).round() as i32).max(60),
-                    height: footer_h,
-                    text: status,
-                    style: TextStyle::UiCaption,
-                    align: TextAlign::LeftEllipsis,
-                    color,
-                });
-            }
+        let mut surface = canvas(bgra, w, h, translucent);
+        surface.stroke_rounded_rect(img, 2.0, 1.0, palette.border);
+        self.draw_marks(&mut surface, s, &palette, &mut texts);
+        if let Some(card) = card {
+            // 与系统文本框同色，看起来是一整块。
+            let [r, g, b, _] = palette.edit_bg_colorref.to_le_bytes();
+            surface.fill_rounded_rect(card, 8.0 * s, Rgba::new(r, g, b, 255));
+            surface.stroke_rounded_rect(card, 8.0 * s, 1.0, palette.border);
         }
-
+        self.draw_bar(&mut surface, s, &palette, &mut texts);
         texts
+    }
+
+    /// 图上的选字高亮，或者盖在原处的译文。
+    fn draw_marks(
+        &self,
+        surface: &mut Surface<'_>,
+        s: f32,
+        palette: &UiPalette,
+        texts: &mut Vec<TextRun>,
+    ) {
+        if self.show_translation_overlay && self.overlay_fits() {
+            for (line, trans) in self.lines.iter().zip(&self.line_translations) {
+                if line.bounds.width == 0 {
+                    continue;
+                }
+                let r = self.img_to_client(line.bounds);
+                let r = PhysicalRect::new(
+                    r.x - 3,
+                    r.y - 2,
+                    (r.width + 6).max(40),
+                    (r.height + 4).max((22.0 * s).round() as u32),
+                );
+                surface.fill_rounded_rect(r, 4.0 * s, palette.card_elevated_bg);
+                surface.stroke_rounded_rect(r, 4.0 * s, 1.0, palette.border);
+                texts.push(TextRun {
+                    x: r.x + 4,
+                    y: r.y,
+                    width: (r.width as i32 - 8).max(20),
+                    height: r.height as i32,
+                    text: trans.clone(),
+                    style: TextStyle::UiSemibold,
+                    align: TextAlign::LeftEllipsis,
+                    color: palette.text_primary,
+                });
+            }
+            return;
+        }
+        let blue = |a| Rgba::new(ACCENT.r, ACCENT.g, ACCENT.b, a);
+        for (i, word) in self.words.iter().enumerate() {
+            let selected = self.selected_words.get(i).copied().unwrap_or(false);
+            if selected || self.hovered_word == Some(i) {
+                let r = self.img_to_client(word.img_bounds);
+                surface.fill_rounded_rect(r, 3.0 * s, blue(if selected { 0x62 } else { 0x22 }));
+            }
+        }
+        if let (Some(a), Some(b)) = (self.drag_anchor, self.drag_current) {
+            let drag = PhysicalRect::from_points(a, b);
+            if drag.width > 3 || drag.height > 3 {
+                surface.stroke_rounded_rect(drag, 2.0, 1.0, ACCENT);
+            }
+        }
+    }
+
+    /// 译文逐行对得上，能盖到原处。
+    fn overlay_fits(&self) -> bool {
+        !self.full_translated.is_empty() && self.line_translations.len() == self.lines.len()
+    }
+
+    /// 底栏：原文 / 译文、两个图标开关、状态、复制。
+    fn draw_bar(
+        &mut self,
+        surface: &mut Surface<'_>,
+        s: f32,
+        palette: &UiPalette,
+        texts: &mut Vec<TextRun>,
+    ) {
+        let px = |v: f32| (v * s).round() as i32;
+        let (w, bar, pad) = (self.width, px(BAR), px(PAD));
+        let top = self.height - bar;
+        surface.replace_rect(0, top, w, bar, palette.header_bg);
+        surface.fill_rect(0, top, w, 1, palette.border);
+        let size = px(28.0);
+        let y = top + (bar - size) / 2;
+        let ready = self.has_text();
+
+        // 原文 / 译文
+        let tabs = [
+            (BtnId::ShowSource, tr!("原文", "Original"), false),
+            (BtnId::ShowTranslation, tr!("译文", "Translation"), true),
+        ];
+        let inset = px(2.0);
+        let widths = tabs.map(|(_, label, _)| {
+            measure_text_width(label, TextStyle::UiBodySemibold, s).ceil() as i32 + px(20.0)
+        });
+        let track = PhysicalRect::new(
+            pad,
+            y,
+            (widths[0] + widths[1] + inset * 2) as u32,
+            size as u32,
+        );
+        surface.fill_rounded_rect(track, 7.0 * s, palette.key_bg);
+        surface.stroke_rounded_rect(track, 7.0 * s, 1.0, palette.border);
+        let mut x = pad + inset;
+        for ((id, label, translation), tab_w) in tabs.into_iter().zip(widths) {
+            let r = PhysicalRect::new(x, y + inset, tab_w as u32, (size - inset * 2) as u32);
+            let active = self.show_text && self.show_translation == translation;
+            if active {
+                surface.fill_rounded_rect(r, 5.0 * s, palette.card_elevated_bg);
+                surface.stroke_rounded_rect(r, 5.0 * s, 1.0, palette.border);
+            } else if ready && self.hovered_btn == Some(id) {
+                surface.fill_rounded_rect(r, 5.0 * s, palette.hover);
+            }
+            texts.push(TextRun {
+                x: r.x,
+                y: r.y,
+                width: tab_w,
+                height: r.height as i32,
+                text: label.into(),
+                style: if active {
+                    TextStyle::UiBodySemibold
+                } else {
+                    TextStyle::UiBody
+                },
+                align: TextAlign::Center,
+                color: if active {
+                    palette.text_primary
+                } else if ready {
+                    palette.text_muted
+                } else {
+                    palette.icon_disabled
+                },
+            });
+            if ready {
+                self.btns.push(BtnHit { id, rect: r });
+            }
+            x += tab_w;
+        }
+        x += inset + px(8.0);
+
+        // 图标开关
+        let toggles = [
+            (
+                BtnId::ToggleOverlay,
+                self.show_translation_overlay,
+                self.can_overlay(),
+            ),
+            (BtnId::ToggleText, false, true),
+        ];
+        for (id, active, enabled) in toggles {
+            let r = PhysicalRect::new(x, y, size as u32, size as u32);
+            let hovered = self.hovered_btn == Some(id);
+            let theme = ToolbarTheme::for_scale(self.scale);
+            draw_toolbar_button_bg_themed(surface, r, active, hovered, !enabled, theme, palette);
+            let color = toolbar_icon_color_themed(active, !enabled, palette);
+            let (cx, cy) = (
+                r.x as f32 + r.width as f32 * 0.5,
+                r.y as f32 + r.height as f32 * 0.5,
+            );
+            if id == BtnId::ToggleOverlay {
+                let icon = ToolbarAction::Translate;
+                draw_toolbar_icon_sized(surface, icon, cx, cy, ui_icon_box_px(s), color);
+            } else {
+                draw_eye_icon(surface, cx, cy, s, self.show_text, color);
+            }
+            if enabled {
+                self.btns.push(BtnHit { id, rect: r });
+            }
+            x += size + px(2.0);
+        }
+        x += px(8.0);
+
+        // 复制
+        let labels = [tr!("复制选中", "Copy selected"), tr!("复制", "Copy")];
+        let copy_w = button_width(76.0, &labels, s);
+        let copy = PhysicalRect::new(w - pad - copy_w, y, copy_w as u32, size as u32);
+        let enabled = !self.copy_text().0.trim().is_empty();
+        draw_modern_button_themed(
+            surface,
+            copy,
+            labels[usize::from(!self.has_selection())],
+            ButtonStyle {
+                variant: ButtonVariant::Primary,
+                hovered: self.hovered_btn == Some(BtnId::Copy),
+                disabled: !enabled,
+            },
+            PanelTheme::for_scale(self.scale),
+            palette,
+            texts,
+        );
+        if enabled {
+            let id = BtnId::Copy;
+            self.btns.push(BtnHit { id, rect: copy });
+        }
+
+        let (text, color) = self.status(palette);
+        texts.push(TextRun {
+            x,
+            y: top,
+            width: (copy.x - x - px(8.0)).max(20),
+            height: bar,
+            text,
+            style: TextStyle::UiCaption,
+            align: TextAlign::LeftEllipsis,
+            color,
+        });
+    }
+
+    /// 底栏中间的一句话：停在图标上时说明它做什么，其余时候说当前状态。
+    fn status(&self, palette: &UiPalette) -> (String, Rgba) {
+        let hint = |text: &str| (text.to_string(), palette.text_hint);
+        match self.hovered_btn {
+            Some(BtnId::ToggleOverlay) if self.show_translation_overlay => {
+                return hint(tr!("收起图上的译文", "Remove from image"));
+            }
+            Some(BtnId::ToggleOverlay) => {
+                return hint(tr!("把译文盖在图上", "Show on the image"));
+            }
+            Some(BtnId::ToggleText) if self.show_text => {
+                return hint(tr!("只看图片", "Image only"));
+            }
+            Some(BtnId::ToggleText) => return hint(tr!("显示文字", "Show text")),
+            _ => {}
+        }
+        if let Some(toast) = self.toast {
+            return (format!("✓ {toast}"), palette.success_text);
+        }
+        if self.ocr_loading {
+            return hint(tr!("识别中...", "Reading..."));
+        }
+        if self.ocr_error.is_some() {
+            return (tr!("识别失败", "Recognition failed").into(), DANGER);
+        }
+        if self.show_translation_overlay && !self.overlay_fits() {
+            if self.trans_loading {
+                return hint(tr!("正在翻译...", "Translating..."));
+            }
+            let text = if self.trans_error.is_some() {
+                tr!("翻译失败", "Translation failed")
+            } else {
+                tr!("译文行数对不上，盖不到图上", "Lines don't match the image")
+            };
+            return (text.into(), DANGER);
+        }
+        if !self.has_text() {
+            return hint(tr!("没有认出文字", "No text found"));
+        }
+        if self.words.is_empty() || self.show_translation_overlay {
+            return (
+                trf!("{} 行", "{} lines", self.lines.len()),
+                palette.text_hint,
+            );
+        }
+        (
+            trf!(
+                "{} 行 · 可在图上划选",
+                "{} lines · Drag to select",
+                self.lines.len()
+            ),
+            palette.text_hint,
+        )
+    }
+}
+
+/// 缩小图片，每个点取它盖住的那一片的平均，字才不会缺笔画。
+fn shrink(frame: &CapturedFrame, w: usize, h: usize) -> Vec<u8> {
+    let (fw, fh) = (frame.width() as usize, frame.height() as usize);
+    let span = |i: usize, from: usize, to: usize| {
+        let start = i * from / to;
+        start..((i + 1) * from).div_ceil(to).clamp(start + 1, from)
+    };
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let rows = span(y, fh, h);
+        for x in 0..w {
+            let cols = span(x, fw, w);
+            let n = (rows.len() * cols.len()) as u32;
+            let mut sum = [0u32; 4];
+            for row in rows.clone() {
+                let line = &frame.bgra[(row * fw + cols.start) * 4..][..cols.len() * 4];
+                for px in line.as_chunks::<4>().0 {
+                    for (total, c) in sum.iter_mut().zip(px) {
+                        *total += u32::from(*c);
+                    }
+                }
+            }
+            out.extend(sum.map(|c| (c / n) as u8));
+        }
+    }
+    out
+}
+
+fn canvas(bgra: &mut [u8], w: i32, h: i32, translucent: bool) -> Surface<'_> {
+    if translucent {
+        Surface::new_premultiplied(w as usize, h as usize, bgra)
+    } else {
+        Surface::new(w as usize, h as usize, bgra)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(w: u32, h: u32, scale: f32) -> TranslateModel {
+        let frame = CapturedFrame {
+            transparent: false,
+            bounds: PhysicalRect::new(0, 0, w, h),
+            bgra: vec![200; (w * h * 4) as usize],
+        };
+        let (cw, ch) = preferred_size(&frame, scale);
+        let mut m = TranslateModel::new(frame, scale, cw, ch);
+        m.ocr_loading = false;
+        m.lines = vec![OcrLine {
+            text: "hi".into(),
+            bounds: PhysicalRect::new(0, 0, w, h),
+            words: Vec::new(),
+        }];
+        m.source_full_text = "hi".into();
+        m
+    }
+
+    #[test]
+    fn nothing_overlaps_at_any_size() {
+        for (w, h) in [(20, 12), (560, 320), (300, 700), (2400, 300), (900, 1600)] {
+            for scale in [1.0, 1.5] {
+                let mut m = model(w, h, scale);
+                let least = min_size(scale);
+                for (cw, ch) in [(m.width, m.height), least, (least.0 * 3, least.1)] {
+                    (m.width, m.height) = (cw, ch);
+                    m.render(&mut vec![0; (cw * ch * 4) as usize], false);
+                    let text = m.layout().1.unwrap();
+                    let bar = (BAR * scale).round() as i32;
+                    let body = PhysicalRect::new(0, 0, cw as u32, (ch - bar) as u32);
+                    assert_eq!(m.img_rect.intersect(&text), None);
+                    assert_eq!(m.img_rect.intersect(&body), Some(m.img_rect));
+                    assert_eq!(text.intersect(&body), Some(text));
+                    assert_eq!(m.btns.len(), 5);
+                    for (i, a) in m.btns.iter().enumerate() {
+                        let apart = |b: &BtnHit| a.rect.intersect(&b.rect).is_none();
+                        assert!(m.btns[..i].iter().all(apart), "{w}×{h}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn copy_follows_what_is_on_screen() {
+        let mut m = model(100, 40, 1.0);
+        assert_eq!(m.copy_text().0, "hi");
+        m.show_translation = true;
+        assert_eq!(m.copy_text().0, "", "还没有译文");
+        m.trans_error = Some("断网".into());
+        assert_eq!(m.copy_text().0, "", "报错不能当译文复制");
+        assert!(m.text_content().contains("断网"));
+        m.trans_error = None;
+        m.full_translated = "你好".into();
+        assert_eq!(m.copy_text().0, "你好");
+        m.show_text = false;
+        assert_eq!(m.copy_text().0, "hi");
     }
 }

@@ -4,7 +4,8 @@
 //! 再从点中的颜色往外长（[`Selector`]），大块的面和显微图里的薄片靠它。两边的结果合成一串。
 
 use crate::field::Field;
-use crate::island::{best, islands, Island};
+use crate::island::{best, islands, spread, Island};
+use crate::mask::{Mask, PAD};
 use crate::matte::{matte, Cutout};
 use crate::selector::Selector;
 use crate::view::{Bounds, View};
@@ -145,4 +146,44 @@ impl Object {
         }
         inner.size * 100 < self.size * 88 && shared * 100 >= all * 92
     }
+}
+
+/// 合并后算同一个物体的缝隙有多宽，按 100% 缩放算。
+const GAP: f32 = 2.0;
+
+/// 把几个物体并成一个：相邻处的细缝和中间的洞都填上，只剩外面一圈。
+pub fn merge(view: View, parts: &[&Cutout], scale: f32) -> Option<Cutout> {
+    let gap = (GAP * scale).round().max(1.0) as usize;
+    let pad = (PAD + gap) as i32;
+    let x0 = parts.iter().map(|c| c.x).min()? - pad;
+    let y0 = parts.iter().map(|c| c.y).min()? - pad;
+    let x1 = parts.iter().map(|c| c.x + c.width as i32).max()? + pad;
+    let y1 = parts.iter().map(|c| c.y + c.height as i32).max()? + pad;
+    let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    let mut data = vec![0u8; w * h];
+    for c in parts {
+        for (y, row) in c.alpha.chunks_exact(c.width).enumerate() {
+            let at = ((c.y - y0) as usize + y) * w + (c.x - x0) as usize;
+            for (to, &a) in data[at..].iter_mut().zip(row) {
+                *to |= (a > 127) as u8;
+            }
+        }
+    }
+    let data = spread(&spread(&data, w, h, gap, true), w, h, gap, false);
+    let mut mask = Mask {
+        x: x0,
+        y: y0,
+        width: w,
+        height: h,
+        data,
+    };
+    mask.fill_holes();
+    let on = |v: i32, max: usize| v.clamp(0, max as i32) as usize;
+    let near = Bounds {
+        x0: on(x0, view.width),
+        y0: on(y0, view.height),
+        x1: on(x1, view.width),
+        y1: on(y1, view.height),
+    };
+    Some(matte(&mut Field::new(view, near, 25), &mask, false))
 }

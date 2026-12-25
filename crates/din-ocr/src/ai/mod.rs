@@ -1,6 +1,6 @@
 //! 大模型接口：三种协议的请求、响应与视觉识别引擎，识别和翻译共用。
 
-mod json;
+pub(crate) mod json;
 mod request;
 mod response;
 #[cfg(test)]

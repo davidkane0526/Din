@@ -137,6 +137,11 @@ impl AppConfig {
             .unwrap_or_else(|_| Self::default_app_data_dir())
     }
 
+    /// 识别与翻译插件放在这里，每个一个文件夹。
+    pub fn plugins_dir() -> PathBuf {
+        Self::app_data_dir().join("plugins")
+    }
+
     /// 判断当前是否正在使用自定义配置与数据目录。
     pub fn is_custom_data_dir() -> bool {
         normalize_dir_key(&Self::app_data_dir()) != normalize_dir_key(&Self::default_app_data_dir())

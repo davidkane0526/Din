@@ -47,7 +47,7 @@ impl OcrManager {
             if !fallback.is_available() {
                 return None;
             }
-            Some((fallback.name(), fallback.recognize(f)))
+            Some((fallback.name().to_string(), fallback.recognize(f)))
         })
     }
 
@@ -57,7 +57,7 @@ impl OcrManager {
         try_system: F,
     ) -> Result<(OcrResult, String), OcrError>
     where
-        F: FnOnce(&CapturedFrame) -> Option<(&'static str, Result<OcrResult, OcrError>)>,
+        F: FnOnce(&CapturedFrame) -> Option<(String, Result<OcrResult, OcrError>)>,
     {
         if frame.width() == 0 || frame.height() == 0 || frame.bgra.is_empty() {
             return Err(OcrError::InvalidImage(
@@ -182,7 +182,7 @@ mod tests {
         let (res, provider) = mgr_with_fb
             .recognize_with_fallback(&frame, |_| {
                 Some((
-                    "Windows 原生 OCR",
+                    "Windows 原生 OCR".into(),
                     Ok(OcrResult {
                         lines: vec![OcrLine {
                             text: "ok".into(),

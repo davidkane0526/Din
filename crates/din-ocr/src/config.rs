@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use din_core::{OcrEngine, OcrProviderKind};
+use din_core::{OcrEngine, OcrProviderKind, Plugin};
 
-use crate::{AiVisionOcrConfig, AiVisionOcrEngine, PpOcrConfig, PpOcrEngine};
+use crate::{AiVisionOcrConfig, AiVisionOcrEngine, PluginOcr, PpOcrConfig, PpOcrEngine};
 
 #[derive(Debug, Clone, Default)]
 pub struct LocalOcrConfig {
@@ -32,6 +32,10 @@ pub struct OcrConfig {
     pub system: SystemOcrConfig,
     pub pp_ocr: PpOcrConfig,
     pub ai_vision: AiVisionOcrConfig,
+    /// 选中的识别插件。
+    pub plugin: Option<Plugin>,
+    /// 选中的翻译插件，没选就用在线翻译。
+    pub translator: Option<Plugin>,
 }
 
 impl Default for OcrConfig {
@@ -43,6 +47,8 @@ impl Default for OcrConfig {
             system: SystemOcrConfig::default(),
             pp_ocr: PpOcrConfig::default(),
             ai_vision: AiVisionOcrConfig::default(),
+            plugin: None,
+            translator: None,
         }
     }
 }
@@ -54,6 +60,7 @@ pub fn create_engine(config: &OcrConfig) -> Box<dyn OcrEngine> {
         OcrProviderKind::SystemNative => system_engine(&config.system),
         OcrProviderKind::PpOcr => Box::new(PpOcrEngine::new(config.pp_ocr.clone())),
         OcrProviderKind::AiVision => Box::new(AiVisionOcrEngine::new(config.ai_vision.clone())),
+        OcrProviderKind::Plugin => Box::new(PluginOcr(config.plugin.clone())),
     }
 }
 

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use din_core::{find_plugins, PluginKind, PLUGIN_PREFIX};
 use din_ocr::{
     AiApiProtocol, AiVisionOcrConfig, LocalOcrConfig, OcrConfig, OcrProviderKind, PpOcrConfig,
     SystemOcrConfig,
@@ -13,7 +14,13 @@ pub fn ocr_config(config: &AppConfig) -> OcrConfig {
         "windows" => OcrProviderKind::SystemNative,
         "pp_ocr" => OcrProviderKind::PpOcr,
         "ai" => OcrProviderKind::AiVision,
+        key if key.starts_with(PLUGIN_PREFIX) => OcrProviderKind::Plugin,
         _ => OcrProviderKind::LocalOcr,
+    };
+    let plugins = find_plugins(&AppConfig::plugins_dir());
+    let plugin = |kind, key: &str| {
+        let mut all = plugins.iter();
+        all.find(|p| p.kind == kind && p.key == key).cloned()
     };
     let opt_path = |s: &str| {
         let trimmed = s.trim();
@@ -40,5 +47,7 @@ pub fn ocr_config(config: &AppConfig) -> OcrConfig {
             model: config.ai_ocr_model.trim().to_string(),
             ..AiVisionOcrConfig::default()
         },
+        plugin: plugin(PluginKind::Ocr, &config.ocr_engine),
+        translator: plugin(PluginKind::Translate, &config.translate_engine),
     }
 }

@@ -3,7 +3,7 @@
 use super::smart_tests::{click, finish, near, rings, tracing, CARD, DISC, DISC_RECT};
 use super::{CaptureOutcome, CaptureSession, Keep, StylePopover, StyleWidget};
 use super::{ToolbarAction, ToolbarMenu};
-use crate::canvas::{is_ring, ArrowStyle, LineStyle, ShapeKind, StrokeMode, ToolKind};
+use crate::canvas::{is_ring, Annotation, ArrowStyle, LineStyle, ShapeKind, StrokeMode, ToolKind};
 use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
 
 const ROOM: PhysicalRect = PhysicalRect::new(20, 20, 350, 250);
@@ -90,7 +90,7 @@ fn the_kept_part_follows_the_lines() {
     assert_eq!(s.selection, Some(ROOM), "没有线了就是整张");
     click(&mut s, DISC.0, DISC.1);
     finish(&mut s);
-    click(&mut s, DISC.0, DISC.1);
+    s.handle_wheel(1);
     assert!(s.selection.unwrap().width > CARD.width, "换到外面的卡片");
 }
 
@@ -120,8 +120,15 @@ fn holes_stay_open_and_slanted_edges_are_smooth() {
     let p = PhysicalPoint::new;
     let outer = vec![p(60, 50), p(160, 50), p(110, 150), p(60, 50)];
     let hole = vec![p(100, 70), p(110, 90), p(120, 70), p(100, 70)];
-    let rings = [outer, hole].map(|r| (r.clone(), vec![None; r.len() - 1]));
-    s.canvas.push_rings(rings.to_vec());
+    s.canvas
+        .items
+        .extend([outer, hole].map(|points| Annotation::Polyline {
+            controls: vec![None; points.len() - 1],
+            points,
+            color: s.canvas.color,
+            thickness: s.canvas.thickness,
+            line_style: LineStyle::Solid,
+        }));
     s.set_keep(Keep::Object);
     let image = pinned(&mut s);
     assert_eq!(alpha(&image, 80, 60), 255);
