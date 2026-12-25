@@ -1,8 +1,9 @@
 //! 在画面里找出点中或滑过的物体，换成可以画的轮廓。
 
 use din_core::{PhysicalPoint, PhysicalRect};
-use din_segment::{merge, objects, Cutout, Object, View};
+use din_segment::{merge, Cutout, Object, View};
 
+use super::sweep::along;
 use crate::canvas::Ring;
 
 /// 画在什么范围里，按多大的屏幕缩放取顶点。
@@ -30,28 +31,17 @@ impl Outline {
     pub fn same(&self, other: &Self) -> bool {
         let (a, b) = (self.bounds, other.bounds);
         let near = |a: i32, b: i32| (a - b).abs() <= 3;
-        near(a.x, b.x)
+        self.rings.len() == other.rings.len()
+            && near(a.x, b.x)
             && near(a.y, b.y)
             && near(a.right(), b.right())
             && near(a.bottom(), b.bottom())
     }
 }
 
-/// 滑动时最多认几处，一次同时算几处。
-const MOST: usize = 12;
-const AT_ONCE: usize = 3;
-
 /// `path` 只有一点是点选，多于一点就把滑过的物体并成一个。`frame` 是画面在桌面上的位置。
 pub fn find(view: View, frame: PhysicalRect, path: &[PhysicalPoint], limit: Limit) -> Found {
     let mut parts = along(view, frame, path, limit);
-    // 滑出物体时会带上整片底色，有别的可选就不要它。
-    let spans = |(o, best): &(Vec<Object>, usize)| {
-        let c = &o[*best].cut;
-        c.width * 100 >= frame.width as usize * 95 || c.height * 100 >= frame.height as usize * 95
-    };
-    if !parts.iter().all(spans) {
-        parts.retain(|p| !spans(p));
-    }
     let mut cuts = Vec::new();
     let mut level = 0;
     if parts.len() == 1 {
@@ -84,55 +74,15 @@ pub fn find(view: View, frame: PhysicalRect, path: &[PhysicalPoint], limit: Limi
     found
 }
 
-/// 沿路取点，已经包在找到的物体里的不再算。
-fn along(
-    view: View,
-    frame: PhysicalRect,
-    path: &[PhysicalPoint],
-    limit: Limit,
-) -> Vec<(Vec<Object>, usize)> {
-    let scale = limit.scale;
-    let mut seeds: Vec<(i32, i32)> = Vec::new();
-    let inside = |p: &&PhysicalPoint| frame.contains(**p) && limit.clip.contains(**p);
-    for p in path.iter().filter(inside) {
-        let at = (p.x - frame.x, p.y - frame.y);
-        let step = (8.0 * scale) as i32;
-        let far = |s: &(i32, i32)| (s.0 - at.0).abs().max((s.1 - at.1).abs()) >= step;
-        if seeds.last().is_none_or(far) {
-            seeds.push(at);
-        }
-    }
-    let mut parts: Vec<(Vec<Object>, usize)> = Vec::new();
-    let mut tried = 0;
-    while !seeds.is_empty() && tried < MOST {
-        // 一批取散开的几处，挨着的多半是同一个物体。
-        let gap = seeds.len().div_ceil(AT_ONCE);
-        let batch: Vec<(i32, i32)> = seeds.iter().step_by(gap).copied().collect();
-        tried += batch.len();
-        seeds.retain(|s| !batch.contains(s));
-        let look = |(x, y): (i32, i32)| objects(view, x as usize, y as usize, scale, false);
-        let new = std::thread::scope(|s| {
-            let rest: Vec<_> = batch[1..]
-                .iter()
-                .map(|&p| s.spawn(move || look(p)))
-                .collect();
-            let first = look(batch[0]);
-            let rest = rest.into_iter().filter_map(|t| t.join().ok());
-            std::iter::once(first).chain(rest).collect::<Vec<_>>()
-        });
-        parts.extend(new.into_iter().filter(|(o, _)| !o.is_empty()));
-        seeds.retain(|&(x, y)| !parts.iter().any(|(o, best)| o[*best].cut.contains(x, y)));
-    }
-    parts
-}
-
 /// 描出一层物体的边缘，全在范围外面时返回 `None`。
 fn outline(mut c: Cutout, frame: PhysicalRect, limit: Limit) -> Option<Outline> {
-    for (i, a) in c.alpha.iter_mut().enumerate() {
-        let x = frame.x + c.x + (i % c.width) as i32;
-        let y = frame.y + c.y + (i / c.width) as i32;
-        if !limit.clip.contains(PhysicalPoint::new(x, y)) {
-            *a = 0;
+    if limit.clip != frame {
+        for (i, a) in c.alpha.iter_mut().enumerate() {
+            let x = frame.x + c.x + (i % c.width) as i32;
+            let y = frame.y + c.y + (i / c.width) as i32;
+            if !limit.clip.contains(PhysicalPoint::new(x, y)) {
+                *a = 0;
+            }
         }
     }
     let to_px = |v: f32, from: i32, len: u32| from + (v.round() as i32).clamp(0, len as i32 - 1);

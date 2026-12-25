@@ -99,9 +99,19 @@ impl ScreenDrawState {
     pub(super) fn trace_drag(&mut self, pt: PhysicalPoint) -> bool {
         let more = self.trace.tracer.drag(pt);
         if more {
-            self.draft = Some(ActiveDraft::Trace(self.trace.tracer.path().to_vec()));
+            if let Some(ActiveDraft::Trace(path)) = &mut self.draft {
+                path.push(pt);
+            }
         }
         more
+    }
+
+    /// 系统可能合并移动消息，快速划过时甚至只会收到按下和松开。
+    pub fn end_pointer_at(&mut self, pt: PhysicalPoint) -> bool {
+        if matches!(self.draft, Some(ActiveDraft::Trace(_))) {
+            self.trace.tracer.drag(pt);
+        }
+        self.end_pointer()
     }
 
     pub(super) fn trace_release(&mut self) {

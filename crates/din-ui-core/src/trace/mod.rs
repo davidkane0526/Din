@@ -9,6 +9,7 @@
 //! [`Tracer::next`] 取出一次计算，后台跑 [`find`]，结果交给 [`Tracer::add`]。
 
 mod find;
+mod sweep;
 #[cfg(test)]
 mod tests;
 
@@ -87,7 +88,7 @@ impl Tracer {
 
     /// 返回路径有没有变长。
     pub fn drag(&mut self, pt: PhysicalPoint) -> bool {
-        let far = |p: &PhysicalPoint| (p.x - pt.x).abs().max((p.y - pt.y).abs()) >= 4;
+        let far = |p: &PhysicalPoint| (p.x - pt.x).abs().max((p.y - pt.y).abs()) >= 2;
         let more = self.path.last().is_some_and(far);
         if more {
             self.path.push(pt);
@@ -106,11 +107,13 @@ impl Tracer {
         let Some(&from) = path.first() else {
             return;
         };
-        let reach = (8.0 * scale) as i32;
-        if path
-            .iter()
-            .all(|p| (p.x - from.x).abs().max((p.y - from.y).abs()) < reach)
-        {
+        // 高分屏也能短扫过相邻颜色。曾经滑出去再滑回原点仍然算拖动。
+        let reach = (6.0 * scale).clamp(6.0, 8.0);
+        if path.iter().all(|p| {
+            let dx = (p.x - from.x) as f32;
+            let dy = (p.y - from.y) as f32;
+            dx * dx + dy * dy < reach * reach
+        }) {
             path.truncate(1);
         }
         self.waiting.push_back(path);
@@ -118,7 +121,10 @@ impl Tracer {
 
     /// 轮到算的下一个；上一个还没回来时先等着。
     pub fn next(&mut self) -> Option<Vec<PhysicalPoint>> {
-        self.waiting.pop_front_if(|_| !self.running)
+        if self.running {
+            return None;
+        }
+        self.waiting.pop_front()
     }
 
     /// 换了工具：没画出来的不要了，画好的也不再跟着滚轮变。

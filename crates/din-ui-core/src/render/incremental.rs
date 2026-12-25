@@ -538,9 +538,9 @@ pub fn render_monitor_incremental_with_external_panels(
     for &r in &to_raw[..to_raw_len] {
         copy_rect_from_snapshot(dst_bgra, session, cache, w, r);
     }
-    for i in 0..LAYER_COUNT {
-        if redraw[i] {
-            for &r in &state.prev_rects[i] {
+    for (&needs_redraw, rects) in redraw.iter().zip(&state.prev_rects) {
+        if needs_redraw {
+            for &r in rects {
                 restore_base_rect(dst_bgra, session, cache, w, curr_highlight, r);
             }
         }

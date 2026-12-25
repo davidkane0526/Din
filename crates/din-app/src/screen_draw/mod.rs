@@ -1,6 +1,7 @@
 //! Epic Pen 风格桌面悬浮画笔图标与竖向展开工具坞宿主模块。
 
 mod canvas;
+mod cursor;
 mod dock;
 mod toolbar;
 

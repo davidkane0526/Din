@@ -47,6 +47,75 @@ fn sweep(from: i32, to: i32) -> Vec<(i32, i32)> {
 }
 
 #[test]
+fn a_fast_sweep_samples_the_middle_in_both_directions() {
+    for path in [[(60, 120), (170, 120)], [(170, 120), (60, 120)]] {
+        let f = found(&path, FRAME);
+        assert!(close(span(&f), (40, 194)), "{:?}", span(&f));
+        assert_eq!(f.outlines[f.level].rings.len(), 1);
+    }
+}
+
+#[test]
+fn touching_colors_stop_at_the_last_color_crossed() {
+    let mut px = picture();
+    for row in px.chunks_exact_mut(360 * 4).skip(80).take(80) {
+        for x in [90, 142] {
+            row.copy_within((x - 2) * 4..x * 4, x * 4);
+        }
+    }
+    let path = [70, 120].map(|x| PhysicalPoint::new(x, 120));
+    let limit = Limit {
+        clip: FRAME,
+        scale: 1.0,
+    };
+    let f = find(View::new(&px, 360, 240).unwrap(), FRAME, &path, limit);
+    assert!(close(span(&f), (40, 144)), "{:?}", span(&f));
+    assert_eq!(f.outlines[f.level].rings.len(), 1);
+}
+
+#[test]
+fn a_sweep_skips_the_image_border_even_when_it_starts_on_it() {
+    let mut px = picture();
+    for (i, p) in px.chunks_exact_mut(4).enumerate() {
+        if (15..245).contains(&(i % 360)) && (45..195).contains(&(i / 360)) && p[0] == 250 {
+            p[..3].fill(200);
+        }
+    }
+    let path = [30, 220].map(|x| PhysicalPoint::new(x, 120));
+    let limit = Limit {
+        clip: FRAME,
+        scale: 1.0,
+    };
+    let f = find(View::new(&px, 360, 240).unwrap(), FRAME, &path, limit);
+    assert!(close(span(&f), (40, 194)), "{:?}", span(&f));
+    assert_eq!(f.outlines[f.level].rings.len(), 1);
+}
+
+#[test]
+fn a_nearly_full_screen_rectangle_alone_is_not_a_target() {
+    let mut px = vec![255; 360 * 240 * 4];
+    for (i, p) in px.chunks_exact_mut(4).enumerate() {
+        if (4..356).contains(&(i % 360)) && (4..236).contains(&(i / 360)) {
+            p[..3].fill(150);
+        }
+    }
+    let path = [40, 310].map(|x| PhysicalPoint::new(x, 130));
+    let limit = Limit {
+        clip: FRAME,
+        scale: 1.0,
+    };
+    for len in [1, 2] {
+        let f = find(
+            View::new(&px, 360, 240).unwrap(),
+            FRAME,
+            &path[..len],
+            limit,
+        );
+        assert!(f.outlines.is_empty());
+    }
+}
+
+#[test]
 fn a_sweep_joins_touching_blocks_into_one_ring() {
     let f = found(&sweep(60, 170), FRAME);
     let line = &f.outlines[f.level];

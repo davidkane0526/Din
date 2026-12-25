@@ -125,9 +125,9 @@ fn veil_outside_cut(
                 continue;
             }
             let i = ((y - origin.1) as usize * dst_width_px + (x - origin.0) as usize) * 4;
-            for c in i..i + 3 {
-                let (raw, veil) = (dst[c] as u32, cache.veiled_bgra[c] as u32);
-                dst[c] = ((raw * a + veil * (255 - a)) / 255) as u8;
+            let veil = &cache.veiled_bgra[i..i + 3];
+            for (channel, &veiled) in dst[i..i + 3].iter_mut().zip(veil) {
+                *channel = ((*channel as u32 * a + veiled as u32 * (255 - a)) / 255) as u8;
             }
         }
     }

@@ -1,6 +1,9 @@
 //! 屏幕画笔预乘 BGRA 光栅化与动态合成引擎（适配 `UpdateLayeredWindow` + `AC_SRC_ALPHA`）。
 
+mod cursor;
 mod shapes;
+
+pub use cursor::trace_cursor;
 
 use self::shapes::{
     draw_arrow, draw_capsule, draw_ellipse, draw_highlighter, draw_polyline, draw_rect,
@@ -120,7 +123,13 @@ pub fn composite_dynamic_frame(
             ActiveDraft::Highlighter(pts) => {
                 draw_highlighter(&mut buf, pts, color, thickness * HIGHLIGHTER_WIDTH)
             }
-            ActiveDraft::Trace(pts) => draw_highlighter(&mut buf, pts, color, 10.0 * state.scale),
+            // 取样轨迹保持细而清晰，不为长距离扫选分配整块荧光笔遮罩。
+            ActiveDraft::Trace(pts) => draw_polyline(
+                &mut buf,
+                pts,
+                Rgba::new(0, 144, 255, 164),
+                3.0 * state.scale,
+            ),
             ActiveDraft::Shape { kind, start, end } => match kind {
                 DrawShapeKind::Line => {
                     draw_capsule(&mut buf, *start, *end, color, thickness, color.a)

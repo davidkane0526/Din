@@ -1,5 +1,6 @@
 //! 画布窗口。
 
+use super::cursor::{TraceCursor, FRAME_MS};
 use super::toolbar::{cursor_in_toolbar_rect, on_dock_wheel, point_in_toolbar_rect, run_command};
 use super::{
     current_local_cursor, ensure_classes_registered, ensure_topmost_order, is_key_down,
@@ -25,16 +26,16 @@ use windows::Win32::UI::Input::Ime::{
     ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow, CFS_POINT, COMPOSITIONFORM,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_SHIFT,
+    GetCapture, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongW, GetWindowRect, KillTimer,
-    LoadCursorW, PostMessageW, SetCursor, SetTimer, SetWindowLongW, SetWindowPos, GWL_EXSTYLE,
-    HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IDC_IBEAM, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, WM_CHAR, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    LoadCursorW, PostMessageW, SetCursor, SetTimer, SetWindowLongW, SetWindowPos, WindowFromPoint,
+    GWL_EXSTYLE, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IDC_IBEAM, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_CHAR, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 pub struct CanvasLayerBuffer {
@@ -103,7 +104,8 @@ pub struct CanvasHost {
     pub hwnd: HWND,
     pub layer: CanvasLayerBuffer,
     pub static_bgra: Vec<u8>,
-    pub timer_running: bool,
+    timer_ms: u32,
+    trace_cursor: Option<TraceCursor>,
     /// 后台描好的结果，等画布线程来取。
     traced: Arc<Mutex<Vec<TraceResult>>>,
 }
@@ -136,7 +138,8 @@ pub fn create_canvas_host(bounds: PhysicalRect) -> Option<CanvasHost> {
         hwnd,
         layer,
         static_bgra: vec![0u8; byte_len],
-        timer_running: false,
+        timer_ms: 0,
+        trace_cursor: None,
         traced: Arc::default(),
     })
 }
@@ -209,7 +212,7 @@ fn show_trace_hint() {
 pub fn destroy_canvas_host(canvas: Option<CanvasHost>) {
     if let Some(ch) = canvas {
         unsafe {
-            if ch.timer_running {
+            if ch.timer_ms != 0 {
                 let _ = KillTimer(ch.hwnd, TIMER_ANIM);
             }
             let _ = DestroyWindow(ch.hwnd);
@@ -266,23 +269,66 @@ pub fn sync_canvas_click_through(canvas_hwnd: HWND, toolbar_hwnd: HWND, click_th
 
 pub fn sync_anim_timer() {
     let action = with_session(|st| {
-        let need = st.ui.needs_animation();
+        let trace = !st.ui.state.click_through && st.ui.state.tool == DrawTool::Trace;
+        let interval = if st.ui.needs_animation() {
+            ANIM_INTERVAL_MS
+        } else if trace {
+            FRAME_MS
+        } else {
+            0
+        };
         let canvas = st.canvas.as_mut()?;
-        if need == canvas.timer_running {
+        let changed = trace != canvas.trace_cursor.is_some();
+        if changed {
+            canvas.trace_cursor = trace.then(|| TraceCursor::new(st.ui.state.scale));
+        }
+        if !changed && interval == canvas.timer_ms {
             return None;
         }
-        canvas.timer_running = need;
-        Some((canvas.hwnd, need))
+        canvas.timer_ms = interval;
+        Some((canvas.hwnd, interval, changed))
     });
-    if let Some((hwnd, start)) = action.flatten() {
+    if let Some((hwnd, interval, changed)) = action.flatten() {
         unsafe {
-            if start {
-                let _ = SetTimer(hwnd, TIMER_ANIM, ANIM_INTERVAL_MS, None);
+            if interval > 0 {
+                let _ = SetTimer(hwnd, TIMER_ANIM, interval, None);
             } else {
                 let _ = KillTimer(hwnd, TIMER_ANIM);
             }
+            // 快捷键切换工具时鼠标可能没动。命中测试会重入窗口过程，须在会话借用之外做。
+            if changed {
+                let p = super::cursor_pos();
+                if WindowFromPoint(POINT { x: p.x, y: p.y }) == hwnd {
+                    apply_canvas_cursor();
+                }
+            }
         }
     }
+}
+
+fn apply_canvas_cursor() -> bool {
+    let toolbar = cursor_in_toolbar_rect();
+    let (id, custom) = with_session(|st| {
+        if toolbar || st.ui.state.click_through {
+            return (IDC_ARROW, None);
+        }
+        match st.ui.state.tool {
+            DrawTool::Text => (IDC_IBEAM, None),
+            DrawTool::Trace => {
+                let cursor = st.canvas.as_ref().and_then(|c| c.trace_cursor.as_ref());
+                (IDC_CROSS, cursor.and_then(|c| c.frame(st.now_ms())))
+            }
+            _ => (IDC_CROSS, None),
+        }
+    })
+    .unwrap_or((IDC_ARROW, None));
+    unsafe {
+        if let Some(cur) = custom.or_else(|| LoadCursorW(None, id).ok()) {
+            SetCursor(cur);
+            return true;
+        }
+    }
+    false
 }
 
 pub unsafe extern "system" fn canvas_wnd_proc(
@@ -304,36 +350,23 @@ pub unsafe extern "system" fn canvas_wnd_proc(
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
         }
-        WM_SETCURSOR => {
-            let tool = with_session(|st| (st.ui.state.click_through, st.ui.state.tool));
-            let id = match tool {
-                _ if cursor_in_toolbar_rect() => IDC_ARROW,
-                Some((false, DrawTool::Text)) => IDC_IBEAM,
-                Some((false, _)) => IDC_CROSS,
-                _ => IDC_ARROW,
-            };
-            if let Ok(cur) = LoadCursorW(None, id) {
-                SetCursor(cur);
-                return LRESULT(1);
-            }
-            DefWindowProcW(hwnd, msg, wparam, lparam)
-        }
+        WM_SETCURSOR if apply_canvas_cursor() => LRESULT(1),
         WM_LBUTTONDOWN => {
-            if cursor_in_toolbar_rect() {
-                return LRESULT(0);
-            }
+            // 命中测试已经让过工具坞。按消息里的位置起笔，别再查此刻的鼠标位置。
+            let _ = SetCapture(hwnd);
+            let _ = SetFocus(hwnd);
             with_session(|st| {
                 let now_ms = st.now_ms();
                 st.ui.state.begin_pointer(mouse_point(lparam), now_ms);
-                st.redraw_all();
+                if st.ui.state.tool != DrawTool::Trace {
+                    st.redraw_all();
+                }
             });
-            let _ = SetCapture(hwnd);
-            let _ = SetFocus(hwnd);
             sync_anim_timer();
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            if cursor_in_toolbar_rect() {
+            if GetCapture() != hwnd && cursor_in_toolbar_rect() {
                 if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
                     SetCursor(cur);
                 }
@@ -355,12 +388,13 @@ pub unsafe extern "system" fn canvas_wnd_proc(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let _ = ReleaseCapture();
-            with_session(|st| {
-                if st.ui.state.end_pointer() {
-                    st.redraw_all();
-                }
-            });
+            let redraw = with_session(|st| st.ui.state.end_pointer_at(mouse_point(lparam)));
+            if GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
+            if redraw == Some(true) {
+                with_session(|st| st.redraw_all());
+            }
             run_trace_job(hwnd);
             sync_anim_timer();
             LRESULT(0)
@@ -453,6 +487,9 @@ pub unsafe extern "system" fn canvas_wnd_proc(
             with_session(|st| {
                 let cursor = current_local_cursor(st.ui.state.bounds);
                 let now_ms = st.now_ms();
+                if let Some(dot) = st.canvas.as_ref().and_then(|c| c.trace_cursor.as_ref()) {
+                    dot.tick(now_ms);
+                }
                 if st.ui.tick(now_ms, cursor) {
                     st.present_canvas();
                 }

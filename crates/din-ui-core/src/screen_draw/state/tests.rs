@@ -246,6 +246,27 @@ fn tracing() -> ScreenDrawState {
 }
 
 #[test]
+fn trace_fast_drag_uses_button_up_even_without_a_move_message() {
+    let mut st = tracing();
+    st.scale = 2.0;
+    let mut frame = desktop(st.bounds);
+    // 原方块右侧再放一块，按下、松开仅相隔 10 个物理像素。
+    for row in frame.bgra.chunks_exact_mut(400 * 4).skip(120).take(80) {
+        for p in row[202 * 4..242 * 4].chunks_exact_mut(4) {
+            p.copy_from_slice(&[30, 130, 240, 255]);
+        }
+    }
+    st.begin_pointer(PhysicalPoint::new(196, 160), 0);
+    assert!(st.end_pointer_at(PhysicalPoint::new(206, 160)));
+    let job = st.take_trace_job().unwrap();
+    st.finish_trace(job.run(|| Some(frame)));
+    assert_eq!(st.items.len(), 1);
+    let (a, b) = traced_span(&st);
+    assert!((a - 120).abs() <= 3 && (b - 242).abs() <= 3, "{a}..{b}");
+    assert!(st.undo() && st.items.is_empty() && !st.can_undo());
+}
+
+#[test]
 fn trace_outlines_the_object_then_the_next_larger_one() {
     let near = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= 2 && (a.1 - b.1).abs() <= 2;
     let mut st = tracing();
