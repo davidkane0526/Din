@@ -1,18 +1,17 @@
 //! 翻译窗口的消息。
 
-use super::job::{set_ocr_texts, to_crlf, trigger_translation_if_needed, OcrPayload, TransPayload};
+use super::job::{set_title, trigger_translation_if_needed, OcrPayload, TransPayload};
 use super::{
     render_translate_win, TranslateWinState, ACTIVE_TRANSLATE_COUNT, OPEN_TRANSLATE_HWNDS,
     WM_OCR_DONE, WM_TRANS_READY,
 };
 use crate::floating_ui::{apply_cursor, mouse_point, track_mouse_leave, CursorKind, WM_MOUSELEAVE};
 use crate::material_host::active_palette;
-use din_core::tr;
 use din_platform::write_text_to_clipboard;
-use din_ui_core::translate::{BtnId, SelectableWord};
+use din_ui_core::caption::caption_height;
+use din_ui_core::translate::{min_size, BtnId, SelectableWord};
 use std::sync::atomic::Ordering;
-use windows::core::HSTRING;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, DeleteObject, EndPaint, GetStockObject, InvalidateRect, SetBkColor, SetTextColor,
     HDC, PAINTSTRUCT, WHITE_BRUSH,
@@ -21,10 +20,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowTextW,
-    GWLP_USERDATA, HTCLIENT, MINMAXINFO, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
-    WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SIZE,
+    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_USERDATA, HTCLIENT,
+    MINMAXINFO, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_PRINTCLIENT,
+    WM_SETCURSOR, WM_SIZE,
 };
 
 pub unsafe extern "system" fn translate_wnd_proc(
@@ -58,10 +57,9 @@ pub unsafe extern "system" fn translate_wnd_proc(
             if !ptr.is_null() {
                 let st = &*ptr;
                 let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
-                // 英文的底部按钮更宽，窗口最窄时也要给左侧状态留出位置。
-                let min_w = if din_core::is_english() { 780.0 } else { 660.0 };
-                mmi.ptMinTrackSize.x = (min_w * st.ui.scale).round() as i32;
-                mmi.ptMinTrackSize.y = (400.0 * st.ui.scale).round() as i32;
+                let (w, h) = min_size(st.ui.scale);
+                mmi.ptMinTrackSize.x = w;
+                mmi.ptMinTrackSize.y = h + caption_height(st.ui.scale);
             }
             LRESULT(0)
         }
@@ -75,7 +73,7 @@ pub unsafe extern "system" fn translate_wnd_proc(
                     st.ui.height = nh;
                     st.material
                         .on_resize(nw as u32, nh as u32, 96.0 * st.ui.scale);
-                    st.sync_compare_edits();
+                    st.sync_edit();
                     let _ = InvalidateRect(hwnd, None, false);
                 }
             }
@@ -88,12 +86,15 @@ pub unsafe extern "system" fn translate_wnd_proc(
                 if !ptr.is_null() {
                     let st = &mut *ptr;
                     st.ui.trans_loading = false;
-                    st.ui.full_translated = tp.full_translated;
+                    match tp.full_translated {
+                        Ok(text) => st.ui.full_translated = text,
+                        Err(e) => st.ui.trans_error = Some(e),
+                    }
                     st.ui.line_translations = tp.line_translations;
-                    let _ = SetWindowTextW(
-                        st.trans_edit,
-                        &HSTRING::from(to_crlf(&st.ui.full_translated)),
-                    );
+                    // 正看着原文时不动它，免得滚动位置跳回开头。
+                    if st.ui.show_translation {
+                        st.sync_text();
+                    }
                     let _ = InvalidateRect(hwnd, None, false);
                 }
             }
@@ -120,20 +121,10 @@ pub unsafe extern "system" fn translate_wnd_proc(
             if !ptr.is_null() {
                 let st = &mut *ptr;
                 st.tracking = false;
-                let prev_btn = st.ui.hovered_btn.take();
-                let prev_word = st.ui.hovered_word.take();
-                if prev_word.is_some() {
+                let btn = st.ui.hovered_btn.take().is_some();
+                let word = st.ui.hovered_word.take().is_some();
+                if btn || word {
                     let _ = InvalidateRect(hwnd, None, false);
-                } else if let Some(btn_id) = prev_btn {
-                    if let Some(hit) = st.ui.btns.iter().find(|b| b.id == btn_id) {
-                        let rc = RECT {
-                            left: hit.rect.x - 2,
-                            top: hit.rect.y - 2,
-                            right: hit.rect.right() + 2,
-                            bottom: hit.rect.bottom() + 2,
-                        };
-                        crate::glass_host::invalidate_content_rect(hwnd, rc);
-                    }
                 }
             }
             LRESULT(0)
@@ -193,15 +184,8 @@ pub unsafe extern "system" fn translate_wnd_proc(
                 if vk == VK_ESCAPE.0 {
                     let _ = DestroyWindow(hwnd);
                 } else if ctrl_down && vk == b'C' as u16 {
-                    let text = st.ui.selected_text();
-                    if !text.trim().is_empty() && write_text_to_clipboard(&text).is_ok() {
-                        st.ui.toast = Some(if st.ui.has_selection() {
-                            tr!("已复制选中文字", "Selected text copied")
-                        } else {
-                            tr!("已复制全部原文", "All original text copied")
-                        });
-                        let _ = InvalidateRect(hwnd, None, false);
-                    }
+                    copy(st);
+                    let _ = InvalidateRect(hwnd, None, false);
                 } else if ctrl_down && vk == b'A' as u16 {
                     st.ui.show_translation_overlay = false;
                     st.ui.select_all();
@@ -263,7 +247,8 @@ pub unsafe fn on_ocr_done(ptr: *mut TranslateWinState, hwnd: HWND, lparam: LPARA
                 }
                 Err(e) => st.ui.ocr_error = Some(e),
             }
-            set_ocr_texts(hwnd, st);
+            set_title(hwnd, st);
+            st.sync_text();
             let _ = InvalidateRect(hwnd, None, false);
         }
     }
@@ -296,26 +281,10 @@ pub unsafe fn on_mouse_move(ptr: *mut TranslateWinState, hwnd: HWND, lparam: LPA
                 None
             };
             if next_btn != st.ui.hovered_btn || next_word != st.ui.hovered_word {
-                let prev_btn = st.ui.hovered_btn;
-                let word_changed = next_word != st.ui.hovered_word;
+                // 底栏会说明停在哪个按钮上，跟着重画。
                 st.ui.hovered_btn = next_btn;
                 st.ui.hovered_word = next_word;
-                if word_changed {
-                    let _ = InvalidateRect(hwnd, None, false);
-                } else {
-                    // 仅按钮悬停态变化时局部重绘按钮区域，不重刷文字与原图，彻底消除闪烁
-                    for target_id in [prev_btn, next_btn].into_iter().flatten() {
-                        if let Some(hit) = st.ui.btns.iter().find(|b| b.id == target_id) {
-                            let rc = RECT {
-                                left: hit.rect.x - 2,
-                                top: hit.rect.y - 2,
-                                right: hit.rect.right() + 2,
-                                bottom: hit.rect.bottom() + 2,
-                            };
-                            crate::glass_host::invalidate_content_rect(hwnd, rc);
-                        }
-                    }
-                }
+                let _ = InvalidateRect(hwnd, None, false);
             }
         }
     }
@@ -334,55 +303,26 @@ pub unsafe fn on_left_down(ptr: *mut TranslateWinState, hwnd: HWND, lparam: LPAR
             .find(|b| b.rect.contains(pt))
             .map(|b| b.id)
         {
+            st.ui.toast = None;
             match btn {
-                BtnId::CopySelection => {
-                    let text = st.ui.selected_text();
-                    if !text.trim().is_empty() && write_text_to_clipboard(&text).is_ok() {
-                        st.ui.toast = Some(if st.ui.has_selection() {
-                            tr!("已复制选中文字", "Selected text copied")
-                        } else {
-                            tr!("已复制全部原文", "All original text copied")
-                        });
+                BtnId::Copy => copy(st),
+                BtnId::ShowSource | BtnId::ShowTranslation => {
+                    st.ui.show_text = true;
+                    st.ui.show_translation = btn == BtnId::ShowTranslation;
+                    if st.ui.show_translation {
+                        trigger_translation_if_needed(hwnd, st);
                     }
-                }
-                BtnId::CardCopySource => {
-                    if !st.ui.source_full_text.trim().is_empty()
-                        && write_text_to_clipboard(&st.ui.source_full_text).is_ok()
-                    {
-                        st.ui.toast = Some(tr!("已复制识别原文", "Original text copied"));
-                    }
-                }
-                BtnId::ToggleTranslate => {
-                    if !st.ui.source_full_text.trim().is_empty() {
-                        st.ui.show_translation_pane = !st.ui.show_translation_pane;
-                        if st.ui.show_translation_pane {
-                            st.ui.show_compare_pane = true;
-                            trigger_translation_if_needed(hwnd, st);
-                        }
-                        st.sync_compare_edits();
-                        st.ui.toast = None;
-                    }
-                }
-                BtnId::CardCopyTrans => {
-                    if !st.ui.full_translated.trim().is_empty()
-                        && write_text_to_clipboard(&st.ui.full_translated).is_ok()
-                    {
-                        st.ui.toast = Some(tr!("已复制翻译结果", "Translation copied"));
-                    }
+                    st.sync_text();
                 }
                 BtnId::ToggleOverlay => {
-                    if !st.ui.source_full_text.trim().is_empty() {
-                        st.ui.show_translation_overlay = !st.ui.show_translation_overlay;
-                        if st.ui.show_translation_overlay {
-                            trigger_translation_if_needed(hwnd, st);
-                        }
-                        st.ui.toast = None;
+                    st.ui.show_translation_overlay = !st.ui.show_translation_overlay;
+                    if st.ui.show_translation_overlay {
+                        trigger_translation_if_needed(hwnd, st);
                     }
                 }
-                BtnId::ToggleCompare => {
-                    st.ui.show_compare_pane = !st.ui.show_compare_pane;
-                    st.sync_compare_edits();
-                    st.ui.toast = None;
+                BtnId::ToggleText => {
+                    st.ui.show_text = !st.ui.show_text;
+                    st.sync_edit();
                 }
             }
             let _ = InvalidateRect(hwnd, None, false);
@@ -397,4 +337,12 @@ pub unsafe fn on_left_down(ptr: *mut TranslateWinState, hwnd: HWND, lparam: LPAR
         }
     }
     LRESULT(0)
+}
+
+/// 复制选中的字，没选就复制文字框里那一份。
+fn copy(st: &mut TranslateWinState) {
+    let (text, done) = st.ui.copy_text();
+    if !text.trim().is_empty() && write_text_to_clipboard(&text).is_ok() {
+        st.ui.toast = Some(done);
+    }
 }

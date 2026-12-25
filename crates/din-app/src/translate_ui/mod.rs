@@ -1,7 +1,7 @@
 mod job;
 mod window;
 
-use self::job::{set_ocr_texts, OcrPayload};
+use self::job::{set_title, to_crlf, OcrPayload};
 use self::window::translate_wnd_proc;
 use crate::floating_ui::Win32Window;
 use crate::floating_ui::{apply_window_app_icon, blit_surface_with_texts_mode};
@@ -10,12 +10,13 @@ use crate::text::FontSet;
 use din_core::CapturedFrame;
 use din_ocr::{OcrConfig, OcrManager};
 use din_platform::{PlatformError, SurfaceRole};
-use din_ui_core::translate::TranslateModel;
+use din_ui_core::caption::caption_height;
+use din_ui_core::translate::{preferred_size, TranslateModel};
 use din_ui_core::window::FloatingWindow;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
-use windows::core::w;
+use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateFontW, CreateSolidBrush, DeleteObject, InvalidateRect, CLEARTYPE_QUALITY,
@@ -23,13 +24,17 @@ use windows::Win32::Graphics::Gdi::{
     HFONT, OUT_DEFAULT_PRECIS,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{ShowScrollBar, EM_GETLINECOUNT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, PostMessageW,
-    RegisterClassW, SendMessageW, SetWindowLongPtrW, ShowWindow, CS_DBLCLKS, CS_HREDRAW,
-    CS_VREDRAW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_USERDATA, SM_CXSCREEN, SM_CYSCREEN,
-    SW_HIDE, SW_SHOW, WM_SETFONT, WM_USER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowTextW, ShowWindow, CS_DBLCLKS,
+    CS_HREDRAW, CS_VREDRAW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_USERDATA, SB_VERT,
+    SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, WM_SETFONT, WM_USER, WNDCLASSW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
+
+/// 文字框的字号。
+const EDIT_FONT_DIP: f32 = 14.0;
 
 const WM_OCR_DONE: u32 = WM_USER + 41;
 const WM_TRANS_READY: u32 = WM_USER + 42;
@@ -59,17 +64,15 @@ pub fn refresh_material_if_open() {
                 if !old.is_invalid() {
                     let _ = DeleteObject(old);
                 }
-                apply_edit_theme(st.source_edit, st.material.is_translucent());
-                apply_edit_theme(st.trans_edit, st.material.is_translucent());
-                let _ = InvalidateRect(st.source_edit, None, true);
-                let _ = InvalidateRect(st.trans_edit, None, true);
+                apply_edit_theme(st.edit, st.material.is_translucent());
+                let _ = InvalidateRect(st.edit, None, true);
                 let _ = InvalidateRect(hwnd, None, false);
             }
         }
     }
 }
 
-/// 界面语言切换后更新窗口标题与两侧文本框里的提示；识别、翻译出来的内容不动。
+/// 界面语言切换后更新窗口标题与文字框里的提示；识别、翻译出来的内容不动。
 pub fn refresh_language_if_open() {
     let hwnds: Vec<HWND> = OPEN_TRANSLATE_HWNDS.with(|list| list.borrow().clone());
     for hwnd in hwnds {
@@ -82,29 +85,30 @@ pub fn refresh_language_if_open() {
             st.ui.toast = None;
             // 引擎名是识别时的语言，切换后不再显示，免得标题里两种语言混着。
             st.provider.clear();
-            if !st.ui.ocr_loading {
-                set_ocr_texts(hwnd, st);
-            }
+            set_title(hwnd, st);
+            st.sync_text();
         }
     }
 }
 
-/// 界面快照脚本用：展开译文一栏（不发起翻译）。
+/// 界面快照脚本用：换到译文（不发起翻译）。
 #[cfg(feature = "ui-snapshots")]
 pub fn debug_show_translation() {
     for hwnd in OPEN_TRANSLATE_HWNDS.with(|list| list.borrow().clone()) {
         unsafe {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TranslateWinState;
             if !ptr.is_null() {
-                (*ptr).ui.show_translation_pane = true;
-                (*ptr).sync_compare_edits();
+                (*ptr).ui.show_translation = true;
+                (*ptr).ui.full_translated =
+                    "Din 截取你的屏幕\n把截图钉在最前面\n读出图片里的文字".into();
+                (*ptr).sync_text();
                 let _ = InvalidateRect(hwnd, None, false);
             }
         }
     }
 }
 
-/// 界面快照脚本用：原文、译文两个文本框在屏幕上的位置，不含滚动条。
+/// 界面快照脚本用：文字框在屏幕上的位置，不含滚动条。
 #[cfg(feature = "ui-snapshots")]
 pub fn debug_text_areas() -> Vec<(&'static str, din_core::PhysicalRect)> {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
@@ -115,14 +119,12 @@ pub fn debug_text_areas() -> Vec<(&'static str, din_core::PhysicalRect)> {
             let Some(st) = ptr.as_ref() else {
                 continue;
             };
-            for (name, edit) in [("source", st.source_edit), ("translation", st.trans_edit)] {
-                let mut rc = RECT::default();
-                if GetWindowRect(edit, &mut rc).is_ok() {
-                    let bar = (20.0 * st.ui.scale) as i32;
-                    let w = (rc.right - rc.left - bar).max(1) as u32;
-                    let h = (rc.bottom - rc.top).max(1) as u32;
-                    out.push((name, din_core::PhysicalRect::new(rc.left, rc.top, w, h)));
-                }
+            let mut rc = RECT::default();
+            if GetWindowRect(st.edit, &mut rc).is_ok() {
+                let bar = (20.0 * st.ui.scale) as i32;
+                let w = (rc.right - rc.left - bar).max(1) as u32;
+                let h = (rc.bottom - rc.top).max(1) as u32;
+                out.push(("text", din_core::PhysicalRect::new(rc.left, rc.top, w, h)));
             }
         }
     }
@@ -155,8 +157,7 @@ struct TranslateWinState {
     edit_bg_brush: HBRUSH,
     fonts: FontSet,
     edit_font: HFONT,
-    source_edit: HWND,
-    trans_edit: HWND,
+    edit: HWND,
     bgra: Vec<u8>,
     ocr_config: OcrConfig,
     provider: String,
@@ -165,44 +166,34 @@ struct TranslateWinState {
 }
 
 impl TranslateWinState {
-    /// 仅在窗口初始化、尺寸变化或切换对照/译文开关时同步无边框编辑框位置。
-    fn sync_compare_edits(&self) {
-        let Some((_, card1, card2_opt)) = self.ui.compute_compare_layout() else {
-            unsafe {
-                let _ = ShowWindow(self.source_edit, SW_HIDE);
-                let _ = ShowWindow(self.trans_edit, SW_HIDE);
-            }
-            return;
-        };
-        let s = self.ui.scale;
-        let hdr_h = (36.0 * s).round() as i32;
-        let inner_pad = (12.0 * s).round() as i32;
+    /// 文字框里换成该显示的内容。
+    fn sync_text(&self) {
+        let text = HSTRING::from(to_crlf(&self.ui.text_content()));
         unsafe {
-            crate::glass_host::move_child(
-                self.source_edit,
-                card1.x + inner_pad,
-                card1.y + hdr_h,
-                (card1.width as i32 - inner_pad * 2).max(40),
-                (card1.height as i32 - hdr_h - inner_pad).max(30),
-            );
-            let _ = ShowWindow(self.source_edit, SW_SHOW);
-            if let Some(card2) = card2_opt {
-                crate::glass_host::move_child(
-                    self.trans_edit,
-                    card2.x + inner_pad,
-                    card2.y + hdr_h,
-                    (card2.width as i32 - inner_pad * 2).max(40),
-                    (card2.height as i32 - hdr_h - inner_pad).max(30),
-                );
-                let _ = ShowWindow(self.trans_edit, SW_SHOW);
-            } else {
-                let _ = ShowWindow(self.trans_edit, SW_HIDE);
-            }
+            let _ = SetWindowTextW(self.edit, &text);
+        }
+        self.sync_edit();
+    }
+
+    /// 把文字框摆到该在的位置；放得下时不显示滚动条。
+    fn sync_edit(&self) {
+        unsafe {
+            let Some(r) = self.ui.text_area() else {
+                let _ = ShowWindow(self.edit, SW_HIDE);
+                return;
+            };
+            let (w, h) = (r.width as i32, r.height as i32);
+            crate::glass_host::move_child(self.edit, r.x, r.y, w, h);
+            let _ = ShowScrollBar(self.edit, SB_VERT, false);
+            let lines = SendMessageW(self.edit, EM_GETLINECOUNT, WPARAM(0), LPARAM(0)).0 as i32;
+            let line_h = (EDIT_FONT_DIP * self.ui.scale * 1.36).ceil() as i32;
+            let _ = ShowScrollBar(self.edit, SB_VERT, lines * line_h > h);
+            let _ = ShowWindow(self.edit, SW_SHOW);
         }
     }
 }
 
-/// 打开「左：原图划选复制 / 右：原文与译文对照栏」双栏交互浮窗。
+/// 打开识别与翻译窗口：图上可以划选，旁边是原文或译文。
 pub fn spawn_translate_window(
     frame: CapturedFrame,
     ocr_config: OcrConfig,
@@ -224,16 +215,10 @@ pub fn spawn_translate_window(
     let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     let scale = Win32Window(HWND::default()).scale_factor();
-    let footer_h = (64.0 * scale).round() as i32;
-    let compare_w = (330.0 * scale).round() as i32;
-    let pad = (20.0 * scale).round() as i32;
-    let max_w = ((sx as f32 * 0.86).round() as i32).max(760);
-    let max_h = ((sy as f32 * 0.82).round() as i32).max(460);
-    let min_w = (820.0 * scale).round() as i32;
-    let min_h = (480.0 * scale).round() as i32;
-
-    let want_w = (frame.width() as i32 + compare_w + pad * 2 + 24).clamp(min_w, max_w);
-    let want_h = (frame.height() as i32 + pad * 2 + footer_h + 44).clamp(min_h, max_h);
+    // 自绘标题栏占掉窗口最上面一条。
+    let (want_w, want_h) = preferred_size(&frame, scale);
+    let want_w = want_w.min((sx as f32 * 0.86) as i32);
+    let want_h = (want_h + caption_height(scale)).min((sy as f32 * 0.82) as i32);
     let x = ((sx - want_w) / 2).max(16);
     let y = ((sy - want_h) / 2).max(16);
 
@@ -241,10 +226,7 @@ pub fn spawn_translate_window(
         CreateWindowExW(
             WS_EX_TOPMOST,
             class_name,
-            trw!(
-                "Din 文字识别与翻译 · 识别中...",
-                "Din text recognition and translation · Reading..."
-            ),
+            trw!("文字识别", "Text recognition"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x,
             y,
@@ -268,7 +250,7 @@ pub fn spawn_translate_window(
 
     let edit_font = unsafe {
         CreateFontW(
-            -(14.5 * scale).round() as i32,
+            -(EDIT_FONT_DIP * scale).round() as i32,
             0,
             0,
             0,
@@ -291,11 +273,11 @@ pub fn spawn_translate_window(
             (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32,
         );
 
-    let (source_edit, trans_edit) = unsafe {
-        let e1 = CreateWindowExW(
+    let edit = unsafe {
+        let edit = CreateWindowExW(
             Default::default(),
             w!("EDIT"),
-            trw!("正在识别图中文字...", "Reading the text in the image..."),
+            w!(""),
             edit_style,
             0,
             0,
@@ -306,48 +288,30 @@ pub fn spawn_translate_window(
             hinstance,
             None,
         )?;
-        let e2 = CreateWindowExW(
-            Default::default(),
-            w!("EDIT"),
-            trw!("等待翻译...", "Waiting to translate..."),
-            edit_style,
-            0,
-            0,
-            100,
-            100,
-            hwnd,
-            None,
-            hinstance,
-            None,
-        )?;
-        SendMessageW(e1, WM_SETFONT, WPARAM(edit_font.0 as usize), LPARAM(1));
-        SendMessageW(e2, WM_SETFONT, WPARAM(edit_font.0 as usize), LPARAM(1));
+        SendMessageW(edit, WM_SETFONT, WPARAM(edit_font.0 as usize), LPARAM(1));
         // 宿主切到分层透明叠加层后，系统 EDIT 的 GDI 像素需回写 Alpha 才不会被材质"透穿"。
-        crate::glass_host::install_opaque_child(e1);
-        crate::glass_host::install_opaque_child(e2);
-        (e1, e2)
+        crate::glass_host::install_opaque_child(edit);
+        edit
     };
 
     let frame_for_ocr = frame.clone();
     let ocr_config_for_thread = ocr_config.clone();
     let material = WindowMaterial::new_panel(hwnd, SurfaceRole::MainPanel);
     let edit_bg_brush = create_edit_bg_brush(material.is_translucent());
-    apply_edit_theme(source_edit, material.is_translucent());
-    apply_edit_theme(trans_edit, material.is_translucent());
+    apply_edit_theme(edit, material.is_translucent());
     let state = Box::new(TranslateWinState {
         material,
         edit_bg_brush,
         fonts: FontSet::new(scale),
         edit_font,
-        source_edit,
-        trans_edit,
+        edit,
         bgra: vec![0u8; (cw as usize) * (ch as usize) * 4],
         ocr_config,
         provider: String::new(),
         tracking: false,
         ui: TranslateModel::new(frame, scale, cw, ch),
     });
-    state.sync_compare_edits();
+    state.sync_text();
 
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);

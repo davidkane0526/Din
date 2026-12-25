@@ -109,6 +109,7 @@ pub fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         status_text,
         engine_ready || is_native_direct,
     );
+    ctx.draw_row_divider(ry, pt.row_h);
     ry += pt.row_h;
 
     let translate_label = label(translate_options(view.plugins), &cfg.translate_engine);

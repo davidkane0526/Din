@@ -175,19 +175,6 @@ pub(crate) fn move_child(child: HWND, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
-/// 按内容坐标请求局部重绘。
-pub(crate) fn invalidate_content_rect(hwnd: HWND, rc: RECT) {
-    let top = content_top(hwnd);
-    let rc = RECT {
-        top: rc.top + top,
-        bottom: rc.bottom + top,
-        ..rc
-    };
-    unsafe {
-        let _ = InvalidateRect(hwnd, Some(&rc), false);
-    }
-}
-
 /// 立即落地面板的窗口形态，伴生玻璃模式下还会在窗口显示之前提交一次完整画面。
 ///
 /// 面板首次打开时调用：先隐藏创建、设好状态与材质，再调用本函数，最后显示。这样窗口一出现

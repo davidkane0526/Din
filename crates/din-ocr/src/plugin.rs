@@ -1,5 +1,6 @@
 //! 运行插件：每次识别或翻译启动一次插件程序，用完即退出，不常驻内存。
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -40,7 +41,11 @@ impl OcrEngine for PluginOcr {
     }
 
     fn is_available(&self) -> bool {
-        self.0.is_some()
+        // 只写了命令名的要到运行时才知道有没有；写了完整路径的先看文件在不在。
+        self.0.as_ref().is_some_and(|p| {
+            let run = Path::new(&p.run);
+            !run.is_absolute() || run.is_file()
+        })
     }
 
     fn recognize(&self, frame: &CapturedFrame) -> Result<OcrResult, OcrError> {
