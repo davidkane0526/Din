@@ -1,6 +1,6 @@
 use super::types::{BoardMode, DockOrientation, DrawItem, DrawShapeKind, DrawTool};
 use super::ScreenDrawState;
-use din_core::{PhysicalPoint, PhysicalRect};
+use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
 fn test_bounds() -> PhysicalRect {
     PhysicalRect::new(0, 0, 1920, 1080)
 }
@@ -199,4 +199,101 @@ fn select_size_and_ink_visibility_work() {
     st.toggle_ink_visible();
     assert!(st.ink_visible);
     assert!(st.has_persistent_visual());
+}
+
+/// 白底上一个蓝色方块，外面套一张灰色卡片。
+fn desktop(bounds: PhysicalRect) -> CapturedFrame {
+    let mut bgra = Vec::new();
+    for y in 0..bounds.height as i32 {
+        for x in 0..bounds.width as i32 {
+            let inside = |a: i32, b: i32| (a..b).contains(&x) && (a..b).contains(&y);
+            bgra.extend(if inside(120, 200) {
+                [230, 120, 40, 255]
+            } else if inside(60, 260) {
+                [200, 200, 200, 255]
+            } else {
+                [255, 255, 255, 255]
+            });
+        }
+    }
+    CapturedFrame::new(bounds, bgra).unwrap()
+}
+
+/// 点一下并等后台算完，返回提示。
+fn trace_at(st: &mut ScreenDrawState, x: i32, y: i32) -> Option<&'static str> {
+    st.begin_pointer(PhysicalPoint::new(x, y), 0);
+    st.end_pointer();
+    let bounds = st.bounds;
+    if let Some(job) = st.take_trace_job() {
+        st.finish_trace(job.run(|| Some(desktop(bounds))));
+    }
+    st.trace_hint.take()
+}
+
+fn traced_span(st: &ScreenDrawState) -> (i32, i32) {
+    let Some(DrawItem::Pen { points, .. }) = st.items.last() else {
+        panic!("expected an outline");
+    };
+    let xs = points.iter().map(|p| p.x);
+    (xs.clone().min().unwrap(), xs.max().unwrap())
+}
+
+/// 副屏不在原点，画布坐标仍从 0 开始。
+fn tracing() -> ScreenDrawState {
+    let mut st = ScreenDrawState::new(PhysicalRect::new(-400, 100, 400, 320), 1.0);
+    st.select_tool(DrawTool::Trace);
+    st
+}
+
+#[test]
+fn trace_outlines_the_object_then_the_next_larger_one() {
+    let near = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= 2 && (a.1 - b.1).abs() <= 2;
+    let mut st = tracing();
+    assert_eq!(trace_at(&mut st, 160, 160), None);
+    assert_eq!(st.items.len(), 1);
+    assert!(near(traced_span(&st), (120, 200)), "{:?}", traced_span(&st));
+
+    assert_eq!(trace_at(&mut st, 160, 160), None);
+    assert_eq!(st.items.len(), 1);
+    assert!(near(traced_span(&st), (60, 260)), "{:?}", traced_span(&st));
+
+    // 外面只剩背景：给出提示，已经画好的不动。
+    assert!(trace_at(&mut st, 160, 160).is_some());
+    assert_eq!(st.items.len(), 1);
+
+    // 换过层也只算一步。
+    assert!(st.undo());
+    assert!(st.items.is_empty());
+    assert!(!st.can_undo());
+}
+
+#[test]
+fn trace_reports_empty_background_and_drops_late_results() {
+    let mut st = tracing();
+    assert!(trace_at(&mut st, 10, 10).is_some());
+    assert!(st.items.is_empty() && !st.can_undo());
+
+    st.begin_pointer(PhysicalPoint::new(160, 160), 0);
+    let job = st.take_trace_job().unwrap();
+    st.select_tool(DrawTool::Pen);
+    st.select_tool(DrawTool::Trace);
+    let late = job.run(|| Some(desktop(PhysicalRect::new(0, 0, 400, 320))));
+    st.finish_trace(late);
+    assert_eq!(st.trace_hint, None);
+    assert!(st.items.is_empty());
+}
+
+#[test]
+fn trace_on_a_board_uses_the_drawing_instead_of_the_desktop() {
+    let mut st = tracing();
+    st.set_board(BoardMode::Whiteboard);
+    st.select_shape_kind(DrawShapeKind::Rect);
+    st.begin_pointer(PhysicalPoint::new(100, 100), 0);
+    st.move_pointer(PhysicalPoint::new(300, 250), false, 1);
+    st.end_pointer();
+    st.select_tool(DrawTool::Trace);
+    st.begin_pointer(PhysicalPoint::new(200, 180), 0);
+    let result = st.take_trace_job().unwrap().run(|| panic!("no capture"));
+    st.finish_trace(result);
+    assert!(st.items.len() > 1);
 }

@@ -91,6 +91,7 @@ pub enum DrawTool {
     Pen,
     Highlighter,
     Laser,
+    Trace,
     Shape,
     Text,
     Eraser,

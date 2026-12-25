@@ -37,6 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const WM_DOCK_LAYOUT_CHANGED: u32 = WM_USER + 143;
+/// 描边算完了。
+const WM_TRACE_READY: u32 = WM_USER + 145;
 const CANVAS_CLASS: PCWSTR = w!("Din.ScreenDrawCanvasWindow");
 const TOOLBAR_CLASS: PCWSTR = w!("Din.ScreenDrawToolbarWindow");
 static REGISTER_CLASSES: Once = Once::new();

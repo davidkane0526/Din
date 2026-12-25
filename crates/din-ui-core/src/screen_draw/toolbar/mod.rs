@@ -79,8 +79,30 @@ pub fn toolbar_tooltip_spec(
             ),
             &["1"],
         ),
-        ToolbarBtn::Tool(DrawTool::Highlighter) => (tr!("荧光笔", "Highlighter"), &["2"]),
-        ToolbarBtn::Tool(DrawTool::Laser) => (tr!("激光渐隐笔", "Fading laser pen"), &["3"]),
+        ToolbarBtn::Marker => {
+            toolbar_tooltip_spec(ToolbarBtn::Tool(state.marker), state, expanded, orientation)
+        }
+        ToolbarBtn::Tool(DrawTool::Highlighter) => (
+            tr!(
+                "荧光笔（滚轮或再点换成激光渐隐笔）",
+                "Highlighter (scroll or click again for the laser pen)"
+            ),
+            &["2"],
+        ),
+        ToolbarBtn::Tool(DrawTool::Laser) => (
+            tr!(
+                "激光渐隐笔（滚轮或再点换成荧光笔）",
+                "Fading laser pen (scroll or click again for the highlighter)"
+            ),
+            &["3"],
+        ),
+        ToolbarBtn::Tool(DrawTool::Trace) => (
+            tr!(
+                "描边：点一下物体画出边缘，再点换到外面一层",
+                "Outline: click an object, click again for the next larger one"
+            ),
+            &["7"],
+        ),
         ToolbarBtn::Tool(DrawTool::Shape) => match state.shape_kind {
             DrawShapeKind::Line => (
                 tr!(
@@ -394,7 +416,12 @@ pub fn render_toolbar_themed(
                 );
             }
             _ => {
-                let active = match btn {
+                // 共用的按钮画成当前那支笔。
+                let shown = match btn {
+                    ToolbarBtn::Marker => ToolbarBtn::Tool(state.marker),
+                    _ => btn,
+                };
+                let active = match shown {
                     ToolbarBtn::ClickThrough => state.click_through,
                     ToolbarBtn::Tool(tool) => !state.click_through && state.tool == tool,
                     ToolbarBtn::BoardCycle => state.board != BoardMode::Transparent,
@@ -426,7 +453,27 @@ pub fn render_toolbar_themed(
                 let cx = hit.rect.x as f32 + hit.rect.width as f32 * 0.5;
                 let cy = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
 
-                match btn {
+                // 右下角的小三角表示这一格里不止一种。
+                if matches!(btn, ToolbarBtn::Marker | ToolbarBtn::Tool(DrawTool::Shape)) {
+                    let rx = hit.rect.right() as f32 - 3.5 * s;
+                    let by = hit.rect.bottom() as f32 - 3.5 * s;
+                    let tri_s = 4.2 * s;
+                    let corner_col = if active {
+                        palette.dock_accent
+                    } else {
+                        palette.text_muted
+                    };
+                    fill_triangle_aa(
+                        &mut surface,
+                        (rx, by),
+                        (rx - tri_s, by),
+                        (rx, by - tri_s),
+                        0.35 * s,
+                        corner_col,
+                    );
+                }
+
+                match shown {
                     ToolbarBtn::ClickThrough => {
                         draw_cursor_pointer_icon(&mut surface, cx, cy, box_px, color)
                     }
@@ -444,51 +491,39 @@ pub fn render_toolbar_themed(
                     ToolbarBtn::Tool(DrawTool::Laser) => {
                         draw_laser_icon(&mut surface, cx, cy, box_px, color)
                     }
-                    ToolbarBtn::Tool(DrawTool::Shape) => {
-                        match state.shape_kind {
-                            DrawShapeKind::Line => {
-                                draw_line_icon(&mut surface, cx, cy, box_px, color)
-                            }
-                            DrawShapeKind::Arrow => draw_toolbar_icon_sized(
-                                &mut surface,
-                                ToolbarAction::Tool(ToolKind::Arrow),
-                                cx,
-                                cy,
-                                box_px,
-                                color,
-                            ),
-                            DrawShapeKind::Circle => {
-                                draw_shape_ellipse_icon(&mut surface, cx, cy, s * 0.88, color)
-                            }
-                            DrawShapeKind::Ellipse => {
-                                draw_oval_icon(&mut surface, cx, cy, box_px, color)
-                            }
-                            DrawShapeKind::Rect => draw_toolbar_icon_sized(
-                                &mut surface,
-                                ToolbarAction::Tool(ToolKind::Shape),
-                                cx,
-                                cy,
-                                box_px,
-                                color,
-                            ),
-                        }
-                        let rx = hit.rect.right() as f32 - 3.5 * s;
-                        let by = hit.rect.bottom() as f32 - 3.5 * s;
-                        let tri_s = 4.2 * s;
-                        let corner_col = if active {
-                            palette.dock_accent
-                        } else {
-                            palette.text_muted
-                        };
-                        fill_triangle_aa(
+                    ToolbarBtn::Tool(DrawTool::Trace) => draw_toolbar_icon_sized(
+                        &mut surface,
+                        ToolbarAction::Tool(ToolKind::Trace),
+                        cx,
+                        cy,
+                        box_px,
+                        color,
+                    ),
+                    ToolbarBtn::Tool(DrawTool::Shape) => match state.shape_kind {
+                        DrawShapeKind::Line => draw_line_icon(&mut surface, cx, cy, box_px, color),
+                        DrawShapeKind::Arrow => draw_toolbar_icon_sized(
                             &mut surface,
-                            (rx, by),
-                            (rx - tri_s, by),
-                            (rx, by - tri_s),
-                            0.35 * s,
-                            corner_col,
-                        );
-                    }
+                            ToolbarAction::Tool(ToolKind::Arrow),
+                            cx,
+                            cy,
+                            box_px,
+                            color,
+                        ),
+                        DrawShapeKind::Circle => {
+                            draw_shape_ellipse_icon(&mut surface, cx, cy, s * 0.88, color)
+                        }
+                        DrawShapeKind::Ellipse => {
+                            draw_oval_icon(&mut surface, cx, cy, box_px, color)
+                        }
+                        DrawShapeKind::Rect => draw_toolbar_icon_sized(
+                            &mut surface,
+                            ToolbarAction::Tool(ToolKind::Shape),
+                            cx,
+                            cy,
+                            box_px,
+                            color,
+                        ),
+                    },
                     ToolbarBtn::Tool(DrawTool::Text) => draw_toolbar_icon_sized(
                         &mut surface,
                         ToolbarAction::Tool(ToolKind::Text),
@@ -532,6 +567,7 @@ pub fn render_toolbar_themed(
                     ),
                     ToolbarBtn::ToggleExpand
                     | ToolbarBtn::ToggleOrientation
+                    | ToolbarBtn::Marker
                     | ToolbarBtn::Size(_)
                     | ToolbarBtn::Color(_) => {}
                 }

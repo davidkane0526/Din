@@ -170,7 +170,7 @@ fn wheel_steps_through_drop_downs() {
     assert_eq!(s.canvas.arrow_style, first);
     assert_eq!(s.canvas.thickness, thickness, "不再顺带改粗细");
     // 展开着也能滚，滚到头停住，菜单不收起。
-    s.canvas.select_tool(ToolKind::Trace);
+    s.select_arrow_group_tool(ToolKind::Trace);
     s.on_mouse_move(PhysicalPoint::new(30, 30));
     s.style_popover = StylePopover::LineStyle;
     for _ in 0..9 {
@@ -197,6 +197,9 @@ fn wheel_switches_grouped_tools() {
     s.arrow_group_tool = ToolKind::Arrow;
     assert!(s.handle_wheel(-1));
     assert_eq!(s.canvas.active_tool, Some(ToolKind::Polyline));
+    assert!(s.handle_wheel(-1));
+    assert_eq!(s.canvas.active_tool, Some(ToolKind::Trace));
+    assert_eq!(s.arrow_group_tool, ToolKind::Trace);
     assert!(!s.handle_wheel(-1), "到头就停");
     s.toolbar_menu = ToolbarMenu::TextGroup;
     assert!(s.handle_wheel(-1));

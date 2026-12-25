@@ -64,10 +64,10 @@ impl CaptureSession {
 
     /// 鼠标停在下拉控件上，或者下拉正展开着：滚一格换一个选项，菜单不收起。都不是时返回 `None`。
     fn wheel_option(&mut self, delta: i32) -> Option<bool> {
-        use ToolKind::{Arrow, Polyline, Shape, Text, Watermark};
+        use ToolKind::{Arrow, Polyline, Shape, Text, Trace, Watermark};
         let menu = match (self.toolbar_menu, self.hovered_action) {
             (ToolbarMenu::None, Some(action)) => match action {
-                ToolbarAction::ToggleArrowMenu | ToolbarAction::Tool(Arrow | Polyline) => {
+                ToolbarAction::ToggleArrowMenu | ToolbarAction::Tool(Arrow | Polyline | Trace) => {
                     ToolbarMenu::ArrowGroup
                 }
                 ToolbarAction::ToggleTextMenu | ToolbarAction::Tool(Text | Watermark) => {
@@ -82,7 +82,7 @@ impl CaptureSession {
         let open = self.toolbar_menu;
         match menu {
             ToolbarMenu::ArrowGroup => {
-                let tool = step_option(&[Arrow, Polyline], self.arrow_group_tool, delta);
+                let tool = step_option(&[Arrow, Polyline, Trace], self.arrow_group_tool, delta);
                 self.select_arrow_group_tool(tool);
             }
             ToolbarMenu::TextGroup => {

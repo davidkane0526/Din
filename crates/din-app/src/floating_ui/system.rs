@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, GetWindowRect, LoadCursorW, LoadImageW, SendMessageW, SetCursor,
     SetWindowDisplayAffinity, HTCAPTION, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, IDC_IBEAM,
     IDC_SIZEALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CYICON,
-    SM_CYSCREEN, SM_CYSMICON, WDA_EXCLUDEFROMCAPTURE, WM_NCLBUTTONDOWN, WM_SETICON,
+    SM_CYSCREEN, SM_CYSMICON, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCLBUTTONDOWN, WM_SETICON,
 };
 
 #[repr(C)]
@@ -73,6 +73,13 @@ pub(crate) fn exclude_window_from_capture(hwnd: HWND) -> bool {
         return false;
     }
     unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok() }
+}
+
+/// 截图和录屏重新能拍到这个窗口，与 [`exclude_window_from_capture`] 相反。
+pub(crate) fn include_window_in_capture(hwnd: HWND) {
+    unsafe {
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
+    }
 }
 
 pub fn screen_size() -> (i32, i32) {

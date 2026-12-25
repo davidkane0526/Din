@@ -154,6 +154,7 @@ impl ScreenDrawState {
                 });
                 self.active_laser = Some(self.laser_strokes.len() - 1);
             }
+            DrawTool::Trace => self.trace_click(pt),
             DrawTool::Shape => {
                 self.draft = Some(ActiveDraft::Shape {
                     kind: self.shape_kind,

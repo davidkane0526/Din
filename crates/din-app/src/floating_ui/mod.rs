@@ -11,8 +11,8 @@ pub(crate) use self::layered::{
     blit_surface_with_texts_mode, render_popover_menu_layered, Win32Window,
 };
 pub(crate) use self::system::{
-    apply_cursor, apply_window_app_icon, begin_window_drag, mouse_point, track_mouse_leave,
-    CursorKind,
+    apply_cursor, apply_window_app_icon, begin_window_drag, exclude_window_from_capture,
+    include_window_in_capture, mouse_point, track_mouse_leave, CursorKind,
 };
 use self::system::{screen_size, window_rect};
 pub(crate) use self::tooltip::FloatingTooltip;
