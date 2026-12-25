@@ -251,8 +251,8 @@ fn trace_fast_drag_uses_button_up_even_without_a_move_message() {
     st.scale = 2.0;
     let mut frame = desktop(st.bounds);
     // 原方块右侧再放一块，按下、松开仅相隔 10 个物理像素。
-    for row in frame.bgra.chunks_exact_mut(400 * 4).skip(120).take(80) {
-        for p in row[202 * 4..242 * 4].chunks_exact_mut(4) {
+    for row in &mut frame.bgra.as_chunks_mut::<{ 400 * 4 }>().0[120..200] {
+        for p in row[202 * 4..242 * 4].as_chunks_mut::<4>().0 {
             p.copy_from_slice(&[30, 130, 240, 255]);
         }
     }

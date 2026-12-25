@@ -68,7 +68,7 @@ fn samples(
     seeds
 }
 
-/// 同时铺满四角才算整幅底色。横贯屏幕的窄条、贴边物体和紧贴选区的圆都保留。
+/// 同时铺满四角才算整幅底色。横贯屏幕的窄条、贴边物体和紧贴选区的物体都保留。
 fn backdrop(c: &Cutout, frame: PhysicalRect, clip: PhysicalRect, sweep: bool) -> bool {
     let Some(r) = frame.intersect(&clip) else {
         return true;
@@ -82,7 +82,14 @@ fn backdrop(c: &Cutout, frame: PhysicalRect, clip: PhysicalRect, sweep: bool) ->
                 .all(|yy| c.contains(xx, yy))
         })
     };
-    corners(x, y, w, h, w / 16, h / 16)
+    let (fw, fh) = (frame.width as i32, frame.height as i32);
+    // 先按物体选好再描边时，选区就是物体的外框，四角也会铺满。没怎么伸出选区的不算底色。
+    let hugs = c.x + 1 >= x - 4
+        && c.y + 1 >= y - 4
+        && c.x + c.width as i32 - 1 <= x + w + 4
+        && c.y + c.height as i32 - 1 <= y + h + 4;
+    corners(0, 0, fw, fh, fw / 16, fh / 16)
+        || (!hugs && corners(x, y, w, h, w / 16, h / 16))
         // 拖动时也不让占去大半画面的矩形底板把上面的颜色吞掉。
         || (sweep && c.width * c.height * 2 > frame.width as usize * frame.height as usize
             && corners(c.x, c.y, c.width as i32, c.height as i32, 3, 3))

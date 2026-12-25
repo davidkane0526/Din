@@ -58,7 +58,7 @@ fn a_fast_sweep_samples_the_middle_in_both_directions() {
 #[test]
 fn touching_colors_stop_at_the_last_color_crossed() {
     let mut px = picture();
-    for row in px.chunks_exact_mut(360 * 4).skip(80).take(80) {
+    for row in &mut px.as_chunks_mut::<{ 360 * 4 }>().0[80..160] {
         for x in [90, 142] {
             row.copy_within((x - 2) * 4..x * 4, x * 4);
         }
@@ -76,7 +76,7 @@ fn touching_colors_stop_at_the_last_color_crossed() {
 #[test]
 fn a_sweep_skips_the_image_border_even_when_it_starts_on_it() {
     let mut px = picture();
-    for (i, p) in px.chunks_exact_mut(4).enumerate() {
+    for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         if (15..245).contains(&(i % 360)) && (45..195).contains(&(i / 360)) && p[0] == 250 {
             p[..3].fill(200);
         }
@@ -94,7 +94,7 @@ fn a_sweep_skips_the_image_border_even_when_it_starts_on_it() {
 #[test]
 fn a_nearly_full_screen_rectangle_alone_is_not_a_target() {
     let mut px = vec![255; 360 * 240 * 4];
-    for (i, p) in px.chunks_exact_mut(4).enumerate() {
+    for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         if (4..356).contains(&(i % 360)) && (4..236).contains(&(i / 360)) {
             p[..3].fill(150);
         }
@@ -129,6 +129,26 @@ fn a_sweep_over_a_gap_ignores_the_background() {
     let f = found(&sweep(170, 290), FRAME);
     assert_eq!(f.outlines[f.level].rings.len(), 2);
     assert!(close(span(&f), (144, 320)), "{:?}", span(&f));
+}
+
+/// 先按物体选好再描边时，选区和物体一样大，不能把物体当成底色。
+#[test]
+fn an_object_that_fills_the_selection_is_not_the_background() {
+    let block = PhysicalRect::new(40, 80, 50, 80);
+    for grow in -2..=3 {
+        let clip = PhysicalRect::from_ltrb(
+            block.x - grow,
+            block.y - grow,
+            block.right() + grow,
+            block.bottom() + grow,
+        );
+        let f = found(&[(60, 120)], clip);
+        assert_eq!(f.outlines.len(), 1, "选区外扩 {grow}");
+        assert!(close(span(&f), (40, 90)), "{:?}", span(&f));
+    }
+    // 选区整个落在色块里面，四周看不到边，仍算底色。
+    let f = found(&[(65, 120)], PhysicalRect::new(50, 95, 30, 50));
+    assert!(f.outlines.is_empty());
 }
 
 /// 滑出选区的部分不算。

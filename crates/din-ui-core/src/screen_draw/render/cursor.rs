@@ -56,9 +56,15 @@ mod tests {
                 ] {
                     assert_eq!(&pixels[pos..pos + 4], &[255, 233, 100, 255]);
                 }
-                assert!(pixels.chunks_exact(4).eq(pixels.chunks_exact(4).rev()));
+                let points = pixels.as_chunks::<4>().0;
+                assert!(points.iter().eq(points.iter().rev()));
                 let radius = &pixels[center..center + size.div_ceil(2) * 4];
-                assert!(radius.chunks_exact(4).map(|p| p[3]).rev().is_sorted());
+                assert!(radius
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .rev()
+                    .is_sorted_by_key(|p| p[3]));
             }
         }
     }
