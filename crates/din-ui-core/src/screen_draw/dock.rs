@@ -174,6 +174,7 @@ impl DockModel {
         self.state.commit_text();
         self.state.draft = None;
         self.state.laser_strokes.clear();
+        self.state.cancel_trace();
         self.state.board = BoardMode::Transparent;
         self.state.click_through = true;
         self.state.spotlight.enabled = false;
@@ -375,6 +376,7 @@ impl DockModel {
                 }
             }
             ToolbarBtn::Tool(DrawTool::Shape) => state.activate_or_cycle_shape(),
+            ToolbarBtn::Marker => state.activate_or_swap_marker(),
             ToolbarBtn::Tool(tool) => state.select_tool(tool),
             ToolbarBtn::Size(idx) => state.select_size(idx),
             ToolbarBtn::Color(idx) => state.select_or_toggle_color(idx),
@@ -405,7 +407,7 @@ impl DockModel {
         }
     }
 
-    /// 滚轮停在工具坞的按钮上：图形和画板按钮换选项，粗细按钮换粗细。返回是否有变化。
+    /// 滚轮停在工具坞的按钮上：图形、荧光笔 / 激光渐隐笔和画板按钮换选项，粗细按钮换粗细。返回是否有变化。
     pub fn wheel_button(&mut self, up: bool) -> bool {
         let delta = if up { 1 } else { -1 };
         let s = &mut self.state;
@@ -413,6 +415,10 @@ impl DockModel {
         match self.hovered {
             Some(ToolbarBtn::Tool(DrawTool::Shape)) => {
                 s.select_shape_kind(step_option(&DrawShapeKind::ALL, s.shape_kind, delta));
+            }
+            Some(ToolbarBtn::Marker) => {
+                let pens = [DrawTool::Highlighter, DrawTool::Laser];
+                s.select_tool(step_option(&pens, s.marker, delta));
             }
             Some(ToolbarBtn::BoardCycle) => {
                 s.set_board(step_option(&BoardMode::ALL, s.board, delta));
@@ -469,6 +475,7 @@ impl DockModel {
             0x34 => DockCommand::Press(ToolbarBtn::Tool(DrawTool::Shape)),
             0x35 => tool(DrawTool::Text),
             0x36 => tool(DrawTool::Eraser),
+            0x37 => tool(DrawTool::Trace),
             0x42 => DockCommand::Press(ToolbarBtn::BoardCycle),
             0x48 => DockCommand::Press(ToolbarBtn::ToggleInkVisible),
             0x53 => DockCommand::Press(ToolbarBtn::Spotlight),
@@ -622,6 +629,34 @@ mod tests {
         assert_eq!(m.state.size_idx, 0);
         m.hovered = Some(ToolbarBtn::Clear);
         assert!(!m.wheel_button(true));
+    }
+
+    #[test]
+    fn highlighter_and_laser_share_one_button() {
+        for orientation in [DockOrientation::Vertical, DockOrientation::Horizontal] {
+            let mut m = dock(orientation);
+            m.expand(rect_at(&m, m.initial_pos()));
+            let r = m.layout.rect_of(ToolbarBtn::Marker).unwrap();
+            let at = PhysicalPoint::new(r.x + 3, r.y + 3);
+            let press = |m: &mut DockModel, btn| m.apply_button(btn, PhysicalPoint::default());
+
+            // 第一下只是选中，再点才换。
+            press(&mut m, ToolbarBtn::Marker);
+            assert_eq!(m.state.tool, DrawTool::Highlighter);
+            press(&mut m, ToolbarBtn::Marker);
+            assert_eq!(m.state.tool, DrawTool::Laser);
+            // 换去别的工具再回来，还是上次那支。
+            press(&mut m, ToolbarBtn::Tool(DrawTool::Trace));
+            press(&mut m, ToolbarBtn::Marker);
+            assert_eq!(m.state.tool, DrawTool::Laser);
+
+            m.hover(at);
+            assert!(m.wheel_button(true));
+            assert_eq!(m.state.tool, DrawTool::Highlighter);
+            assert!(!m.wheel_button(true), "到头就停");
+            assert!(m.wheel_button(false));
+            assert_eq!(m.state.tool, DrawTool::Laser);
+        }
     }
 
     #[test]

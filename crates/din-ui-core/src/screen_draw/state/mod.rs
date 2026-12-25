@@ -1,8 +1,11 @@
 //! 屏幕画笔（Epic Pen）纯状态机与数据结构。
 
 mod pointer;
+mod trace;
 mod types;
 
+use self::trace::TraceState;
+pub use self::trace::{TraceJob, TraceResult};
 use self::types::MAX_UNDO_DEPTH;
 pub use self::types::{
     ActiveDraft, BoardMode, DockOrientation, DrawItem, DrawShapeKind, DrawTool, LaserPoint,
@@ -15,6 +18,8 @@ pub struct ScreenDrawState {
     pub bounds: PhysicalRect,
     pub scale: f32,
     pub tool: DrawTool,
+    /// 荧光笔和激光渐隐笔共用一个按钮，这里记住按钮上是哪一支。
+    pub marker: DrawTool,
     pub shape_kind: DrawShapeKind,
     pub board: BoardMode,
     pub click_through: bool,
@@ -33,6 +38,9 @@ pub struct ScreenDrawState {
     pub text_draft: Option<TextDraft>,
     pub static_dirty: bool,
     erasing: bool,
+    trace: TraceState,
+    /// 描边没有结果时要给用户看的提示，由宿主取走。
+    pub trace_hint: Option<&'static str>,
 }
 
 impl ScreenDrawState {
@@ -43,6 +51,7 @@ impl ScreenDrawState {
             bounds,
             scale,
             tool: DrawTool::Pen,
+            marker: DrawTool::Highlighter,
             shape_kind: DrawShapeKind::Line,
             board: BoardMode::Transparent,
             click_through: false,
@@ -65,6 +74,8 @@ impl ScreenDrawState {
             text_draft: None,
             static_dirty: true,
             erasing: false,
+            trace: TraceState::default(),
+            trace_hint: None,
         }
     }
 
@@ -90,11 +101,25 @@ impl ScreenDrawState {
         self.draft = None;
         self.active_laser = None;
         self.erasing = false;
+        self.cancel_trace();
         self.tool = tool;
+        if matches!(tool, DrawTool::Highlighter | DrawTool::Laser) {
+            self.marker = tool;
+        }
         if self.click_through {
             self.click_through = false;
             self.static_dirty = true;
         }
+    }
+
+    /// 荧光笔 / 激光渐隐笔按钮：先换到按钮上那支，已经在用就换成另一支。
+    pub fn activate_or_swap_marker(&mut self) {
+        let active = !self.click_through && self.tool == self.marker;
+        self.select_tool(match self.marker {
+            DrawTool::Highlighter if active => DrawTool::Laser,
+            DrawTool::Laser if active => DrawTool::Highlighter,
+            marker => marker,
+        });
     }
 
     pub fn select_shape_kind(&mut self, kind: DrawShapeKind) {
@@ -190,6 +215,7 @@ impl ScreenDrawState {
         self.draft = None;
         self.active_laser = None;
         self.erasing = false;
+        self.cancel_trace();
         self.click_through = !self.click_through;
         if self.click_through && self.board != BoardMode::Transparent {
             self.board = BoardMode::Transparent;
@@ -202,6 +228,7 @@ impl ScreenDrawState {
             return;
         }
         self.commit_text();
+        self.cancel_trace();
         self.board = mode;
         if mode != BoardMode::Transparent {
             self.click_through = false;

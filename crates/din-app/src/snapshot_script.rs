@@ -395,7 +395,7 @@ fn smart_step(controller: &RefCell<AppController>, n: u8) {
         7 => post(WM_KEYDOWN, b'Q' as usize, LPARAM(1)),
         8 => {
             post(WM_KEYDOWN, b'Q' as usize, LPARAM(1));
-            with_session(controller, |s| s.canvas.select_tool(ToolKind::Trace));
+            with_session(controller, |s| s.select_arrow_group_tool(ToolKind::Trace));
         }
         10 => {
             // 滚轮停在样式条的选项上，换到下一个。

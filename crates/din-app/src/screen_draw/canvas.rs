@@ -3,16 +3,19 @@
 use super::toolbar::{cursor_in_toolbar_rect, on_dock_wheel, point_in_toolbar_rect, run_command};
 use super::{
     current_local_cursor, ensure_classes_registered, ensure_topmost_order, is_key_down,
-    toggle_click_through, with_session, ANIM_INTERVAL_MS, CANVAS_CLASS, TIMER_ANIM,
+    toggle_click_through, with_session, ANIM_INTERVAL_MS, CANVAS_CLASS, TIMER_ANIM, WM_TRACE_READY,
 };
-use crate::floating_ui::mouse_point;
+use crate::floating_ui::{exclude_window_from_capture, include_window_in_capture, mouse_point};
 use crate::host::Screen;
 use din_core::ScreenCapture;
-use din_core::{PhysicalPoint, PhysicalRect};
-use din_ui_core::screen_draw::state::DrawTool;
+use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_ui_core::screen_draw::state::{DrawTool, TraceResult};
 use std::mem::size_of;
 use std::ptr::null_mut;
+use std::sync::{Arc, Mutex};
+use tracing::warn;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
@@ -26,12 +29,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongW, GetWindowRect, KillTimer,
-    LoadCursorW, SetCursor, SetTimer, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HTTRANSPARENT,
-    HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IDC_IBEAM, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, WM_CHAR, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WS_VISIBLE,
+    LoadCursorW, PostMessageW, SetCursor, SetTimer, SetWindowLongW, SetWindowPos, GWL_EXSTYLE,
+    HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDC_CROSS, IDC_IBEAM, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, WM_CHAR, WM_ERASEBKGND, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 pub struct CanvasLayerBuffer {
@@ -101,6 +104,8 @@ pub struct CanvasHost {
     pub layer: CanvasLayerBuffer,
     pub static_bgra: Vec<u8>,
     pub timer_running: bool,
+    /// 后台描好的结果，等画布线程来取。
+    traced: Arc<Mutex<Vec<TraceResult>>>,
 }
 
 pub fn create_canvas_host(bounds: PhysicalRect) -> Option<CanvasHost> {
@@ -132,7 +137,73 @@ pub fn create_canvas_host(bounds: PhysicalRect) -> Option<CanvasHost> {
         layer,
         static_bgra: vec![0u8; byte_len],
         timer_running: false,
+        traced: Arc::default(),
     })
+}
+
+/// 描边工具点了一下：到后台截屏、找物体，结果经 `WM_TRACE_READY` 回传。
+fn run_trace_job(hwnd: HWND) {
+    let work = with_session(|st| {
+        let traced = Arc::clone(&st.canvas.as_ref()?.traced);
+        Some((st.ui.state.take_trace_job()?, st.ui.state.bounds, traced))
+    });
+    let Some((job, bounds, traced)) = work.flatten() else {
+        return;
+    };
+    let raw = hwnd.0 as isize;
+    din_core::background(move || {
+        let hwnd = HWND(raw as *mut _);
+        let result = job.run(|| capture_behind(hwnd, bounds));
+        if let Ok(mut guard) = traced.lock() {
+            guard.push(result);
+        }
+        unsafe {
+            let _ = PostMessageW(hwnd, WM_TRACE_READY, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
+/// 截取画布下面的桌面。画布只在这一瞬间不让截，平时录屏和共享屏幕仍能看到标注。
+fn capture_behind(canvas: HWND, bounds: PhysicalRect) -> Option<CapturedFrame> {
+    // 连着点两下时，不能让前一次把后一次要藏的画布又放出来。
+    static CAPTURING: Mutex<()> = Mutex::new(());
+    let _one = CAPTURING.lock();
+    let hidden = exclude_window_from_capture(canvas);
+    if hidden {
+        // 等合成器用新设置画过一帧。
+        unsafe {
+            let _ = DwmFlush();
+            let _ = DwmFlush();
+        }
+    }
+    let frame = Screen.capture_region(bounds);
+    if hidden {
+        include_window_in_capture(canvas);
+    }
+    frame
+        .inspect_err(|err| warn!("failed to capture the desktop for tracing: {err}"))
+        .ok()
+}
+
+fn on_trace_ready() {
+    with_session(|st| {
+        let results = {
+            let canvas = st.canvas.as_ref()?;
+            std::mem::take(&mut *canvas.traced.lock().ok()?)
+        };
+        for result in results {
+            st.ui.state.finish_trace(result);
+        }
+        st.redraw_all();
+        Some(())
+    });
+    show_trace_hint();
+}
+
+fn show_trace_hint() {
+    if let Some(hint) = with_session(|st| st.ui.state.trace_hint.take()).flatten() {
+        crate::toast::show_pill_toast(hint.to_string());
+    }
 }
 
 pub fn destroy_canvas_host(canvas: Option<CanvasHost>) {
@@ -258,6 +329,8 @@ pub unsafe extern "system" fn canvas_wnd_proc(
             });
             let _ = SetCapture(hwnd);
             let _ = SetFocus(hwnd);
+            run_trace_job(hwnd);
+            show_trace_hint();
             sync_anim_timer();
             LRESULT(0)
         }
@@ -321,6 +394,10 @@ pub unsafe extern "system" fn canvas_wnd_proc(
                 }
                 st.present_canvas();
             });
+            LRESULT(0)
+        }
+        WM_TRACE_READY => {
+            on_trace_ready();
             LRESULT(0)
         }
         WM_IME_STARTCOMPOSITION => {

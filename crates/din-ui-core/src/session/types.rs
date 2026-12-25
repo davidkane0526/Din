@@ -197,11 +197,10 @@ pub enum ToolbarAction {
 }
 
 impl ToolbarAction {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 15] = [
         Self::Tool(ToolKind::Shape),
         Self::Tool(ToolKind::Pen),
         Self::Tool(ToolKind::Arrow),
-        Self::Tool(ToolKind::Trace),
         Self::Tool(ToolKind::Text),
         Self::Tool(ToolKind::Step),
         Self::Tool(ToolKind::Mosaic),
@@ -228,7 +227,10 @@ impl ToolbarAction {
             Self::Tool(ToolKind::Step) => (tr!("序列号", "Step number"), &[]),
             Self::Tool(ToolKind::Mosaic) => (tr!("马赛克", "Mosaic"), &[]),
             Self::Tool(ToolKind::Eraser) => (tr!("橡皮擦", "Eraser"), &[]),
-            Self::ToggleArrowMenu => (tr!("切换箭头 / 折线", "Arrow / polyline"), &[]),
+            Self::ToggleArrowMenu => (
+                tr!("切换箭头 / 折线 / 描边", "Arrow / polyline / outline"),
+                &[],
+            ),
             Self::ToggleTextMenu => (tr!("切换文本 / 水印", "Text / watermark"), &[]),
             Self::SelectShapeKind(_)
             | Self::SelectArrowGroupTool(_)
@@ -255,7 +257,7 @@ pub struct ToolbarButton {
 
 pub struct ToolbarLayout {
     pub bar_rect: PhysicalRect,
-    pub buttons: [ToolbarButton; 16],
+    pub buttons: [ToolbarButton; 15],
     pub qr_button: Option<PhysicalRect>,
     pub arrow_chevron_rect: PhysicalRect,
     pub text_chevron_rect: PhysicalRect,

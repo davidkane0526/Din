@@ -88,7 +88,7 @@ impl CaptureSession {
         let editing_pin = self.pin_image_bounds.is_some();
         let has_qr = !self.qr_results.is_empty();
         let base_count = if editing_pin {
-            14
+            13
         } else {
             ToolbarAction::ALL.len() as i32
         };
@@ -115,7 +115,7 @@ impl CaptureSession {
         let mut buttons = [ToolbarButton {
             action: ToolbarAction::Pin,
             rect: PhysicalRect::default(),
-        }; 16];
+        }; 15];
         let mut qr_button = None;
         let mut dividers = [0i32; 2];
         let mut arrow_chevron_rect = PhysicalRect::default();
@@ -124,10 +124,10 @@ impl CaptureSession {
         let mut cx = bar_x + m.pad_x + m.grip_w;
         let by = bar_y + m.pad_y;
         for (i, &raw_action) in ToolbarAction::ALL.iter().enumerate() {
-            if i == 8 {
+            if i == 7 {
                 dividers[0] = cx + div_w / 2;
                 cx += div_w;
-            } else if i == 9 {
+            } else if i == 8 {
                 dividers[1] = cx + div_w / 2;
                 cx += div_w;
             }
@@ -141,7 +141,7 @@ impl CaptureSession {
             }
             let action = if i == 2 {
                 ToolbarAction::Tool(self.arrow_group_tool)
-            } else if i == 4 {
+            } else if i == 3 {
                 ToolbarAction::Tool(self.text_group_tool)
             } else {
                 raw_action
@@ -154,7 +154,7 @@ impl CaptureSession {
             if i == 2 {
                 arrow_chevron_rect = PhysicalRect::new(cx, by, chevron_w as u32, m.btn_size as u32);
                 cx += chevron_w;
-            } else if i == 4 {
+            } else if i == 3 {
                 text_chevron_rect = PhysicalRect::new(cx, by, chevron_w as u32, m.btn_size as u32);
                 cx += chevron_w;
             }

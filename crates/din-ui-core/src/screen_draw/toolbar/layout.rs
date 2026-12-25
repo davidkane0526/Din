@@ -10,6 +10,8 @@ pub enum ToolbarBtn {
     ToggleOrientation,
     ClickThrough,
     Tool(DrawTool),
+    /// 荧光笔和激光渐隐笔共用的按钮。
+    Marker,
     Size(usize),
     Color(usize),
     BoardCycle,
@@ -111,8 +113,8 @@ impl ScreenDrawBarLayout {
         let tools = [
             ToolbarBtn::ClickThrough,
             ToolbarBtn::Tool(DrawTool::Pen),
-            ToolbarBtn::Tool(DrawTool::Highlighter),
-            ToolbarBtn::Tool(DrawTool::Laser),
+            ToolbarBtn::Marker,
+            ToolbarBtn::Tool(DrawTool::Trace),
             ToolbarBtn::Tool(DrawTool::Shape),
             ToolbarBtn::Tool(DrawTool::Text),
             ToolbarBtn::Tool(DrawTool::Eraser),
@@ -239,15 +241,15 @@ impl ScreenDrawBarLayout {
         push_btn(ToolbarBtn::ClickThrough, btn_sz, btn_y, btn_sz, &mut x);
         push_div(&mut dividers, &mut x);
 
-        for tool in [
-            DrawTool::Pen,
-            DrawTool::Highlighter,
-            DrawTool::Laser,
-            DrawTool::Shape,
-            DrawTool::Text,
-            DrawTool::Eraser,
+        for btn in [
+            ToolbarBtn::Tool(DrawTool::Pen),
+            ToolbarBtn::Marker,
+            ToolbarBtn::Tool(DrawTool::Trace),
+            ToolbarBtn::Tool(DrawTool::Shape),
+            ToolbarBtn::Tool(DrawTool::Text),
+            ToolbarBtn::Tool(DrawTool::Eraser),
         ] {
-            push_btn(ToolbarBtn::Tool(tool), btn_sz, btn_y, btn_sz, &mut x);
+            push_btn(btn, btn_sz, btn_y, btn_sz, &mut x);
         }
         push_div(&mut dividers, &mut x);
 

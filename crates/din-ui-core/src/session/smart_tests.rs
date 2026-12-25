@@ -404,7 +404,7 @@ fn around(points: &[PhysicalPoint]) -> PhysicalRect {
 pub(super) fn tracing(selection: PhysicalRect) -> CaptureSession {
     let mut s = session();
     s.selection = Some(selection);
-    s.canvas.select_tool(ToolKind::Trace);
+    s.select_arrow_group_tool(ToolKind::Trace);
     s
 }
 
@@ -505,7 +505,7 @@ fn trace_stays_inside_the_selection_and_skips_the_background() {
 pub(super) fn tracing_a_cut_object_leaves_room_for_the_line() {
     let mut s = picked_disc();
     let tight = s.selection.unwrap();
-    s.canvas.select_tool(ToolKind::Trace);
+    s.select_arrow_group_tool(ToolKind::Trace);
     click(&mut s, DISC.0, DISC.1);
     finish(&mut s);
     let room = s.selection.unwrap();
@@ -574,7 +574,7 @@ fn incremental_render_matches_full_render() {
     check(&s, "改成矩形");
     s.selection = cut_rect;
     check(&s, "回到物体");
-    s.canvas.select_tool(ToolKind::Trace);
+    s.select_arrow_group_tool(ToolKind::Trace);
     check(&s, "选描边工具");
     click(&mut s, DISC.0, DISC.1);
     check(&s, "描边计算中");

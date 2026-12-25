@@ -12,14 +12,14 @@ type Rings = Vec<Ring>;
 
 /// 画在什么范围里，按多大的屏幕缩放取顶点。
 #[derive(Clone, Copy)]
-pub(super) struct Limit {
-    clip: PhysicalRect,
-    scale: f32,
+pub(crate) struct Limit {
+    pub(crate) clip: PhysicalRect,
+    pub(crate) scale: f32,
 }
 
 /// 一次描边的结果。
-pub(super) struct Outline {
-    rings: Rings,
+pub(crate) struct Outline {
+    pub(crate) rings: Rings,
     /// 物体盖住的地方，再点里面就换到外面一层。
     mask: Cutout,
     origin: PhysicalPoint,
@@ -35,7 +35,7 @@ pub(super) struct Trace {
 }
 
 /// 描出一层物体的边缘，全在选区外面时返回 `None`。
-pub(super) fn outline(mut mask: Cutout, frame: PhysicalRect, limit: Limit) -> Option<Outline> {
+pub(crate) fn outline(mut mask: Cutout, frame: PhysicalRect, limit: Limit) -> Option<Outline> {
     clip_to(&mut mask, frame, limit.clip);
     let rings = to_rings(&mask, frame, limit.scale);
     (!rings.is_empty()).then_some(Outline {
@@ -46,7 +46,7 @@ pub(super) fn outline(mut mask: Cutout, frame: PhysicalRect, limit: Limit) -> Op
 }
 
 impl Outline {
-    fn contains(&self, pt: PhysicalPoint) -> bool {
+    pub(crate) fn contains(&self, pt: PhysicalPoint) -> bool {
         let m = &self.mask;
         let (x, y) = (pt.x - self.origin.x - m.x, pt.y - self.origin.y - m.y);
         let inside = x >= 0 && y >= 0 && x < m.width as i32 && y < m.height as i32;
