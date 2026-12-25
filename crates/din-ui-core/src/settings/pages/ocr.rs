@@ -2,7 +2,8 @@
 
 use super::super::controls::{InputAccessory, PageCtx, PathAction, PathKind};
 use super::super::{
-    ControlId, DropdownId, HitItem, InputId, PathField, AI_PROTOCOL_OPTIONS, OCR_OPTIONS,
+    ocr_options, translate_options, ControlId, DropdownId, HitItem, InputId, PathField,
+    AI_PROTOCOL_OPTIONS,
 };
 use super::TabView;
 use crate::controls::{
@@ -11,7 +12,7 @@ use crate::controls::{
 use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::DANGER;
 use crate::widgets::fit_width;
-use din_core::{tr, PhysicalRect};
+use din_core::{tr, trf, PhysicalRect};
 
 pub fn ocr_path_actions(field: PathField, is_folder: bool, has_value: bool) -> Vec<PathAction> {
     let browse_id = if is_folder {
@@ -46,7 +47,7 @@ pub fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
     let path_h = ctx.path_row_height();
 
     // 卡片 1：默认 OCR 引擎与实时就绪状态
-    let card1_h = pt.card_pad_y * 2 + pt.row_h * 3;
+    let card1_h = pt.card_pad_y * 2 + pt.row_h * 5;
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card1_h as u32),
@@ -55,16 +56,17 @@ pub fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
     );
     let mut ry = cy + pt.card_pad_y;
 
-    let ocr_label = OCR_OPTIONS
-        .iter()
-        .find(|(k, _)| *k == cfg.ocr_engine)
-        .map(|(_, l)| l.text())
-        .unwrap_or(tr!("本地 OCR", "Local OCR"));
+    let label = |options: Vec<(&str, &'_ str)>, key: &str| {
+        let found = options.iter().find(|(k, _)| *k == key);
+        let missing = tr!("插件已不在", "Plugin not found");
+        found.map_or(missing.to_string(), |(_, l)| l.to_string())
+    };
+    let ocr_label = label(ocr_options(view.plugins), &cfg.ocr_engine);
     ctx.dropdown_row(
         ry,
         tr!("默认文字识别引擎", "Default OCR engine"),
         None,
-        ocr_label,
+        &ocr_label,
         DropdownId::OcrEngine,
         true,
     );
@@ -106,6 +108,40 @@ pub fn render_ocr_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32
         None,
         status_text,
         engine_ready || is_native_direct,
+    );
+    ry += pt.row_h;
+
+    let translate_label = label(translate_options(view.plugins), &cfg.translate_engine);
+    ctx.dropdown_row(
+        ry,
+        tr!("翻译方式", "Translation"),
+        None,
+        &translate_label,
+        DropdownId::TranslateEngine,
+        true,
+    );
+    ry += pt.row_h;
+
+    let count = view.plugins.len();
+    let found = if count == 0 {
+        tr!(
+            "放进文件夹就能在上面选到",
+            "Add one to the folder to choose it above"
+        )
+        .to_string()
+    } else {
+        trf!("已装 {count} 个", "{count} installed")
+    };
+    ctx.action_row(
+        ry,
+        tr!("识别与翻译插件", "OCR and translation plugins"),
+        Some(&found),
+        tr!("打开文件夹", "Open folder"),
+        96.0,
+        ButtonVariant::Secondary,
+        false,
+        ControlId::OpenPluginsDir,
+        false,
     );
     cy += card1_h;
 

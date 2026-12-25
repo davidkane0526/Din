@@ -71,6 +71,7 @@ impl SettingsModel {
                     update_anim: self.update_anim,
                     update_status: self.update_status.as_ref(),
                     ocr: env.ocr,
+                    plugins: &self.plugins,
                     material_status: (env.material_status, env.material_ok),
                     version: env.version,
                     confirm_reset: self.confirm_reset,
@@ -217,6 +218,7 @@ impl SettingsModel {
             dragging_sb: self.dragging_scrollbar.is_some(),
             open_dropdown: self.open_dropdown,
             hovered: self.hovered,
+            plugins: &self.plugins,
             config: &self.config,
         };
         let mut hits = Vec::new();

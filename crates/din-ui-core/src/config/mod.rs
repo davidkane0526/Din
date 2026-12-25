@@ -41,7 +41,10 @@ pub struct AppConfig {
     pub pin_default_topmost: bool,
     /// 退出时记下还开着的贴图，下次启动摆回原处。
     pub restore_pins: bool,
+    /// 内置引擎的名字，或者 `plugin:文件夹名`。
     pub ocr_engine: String,
+    /// 翻译插件，空的就自动选在线翻译或 AI。
+    pub translate_engine: String,
     pub ocr_fallback_windows: bool,
     pub local_ocr_bridge: String,
     pub local_ocr_exe: String,
@@ -195,6 +198,7 @@ impl Default for AppConfig {
             dark_material_style_accent: DEFAULT_STYLE_ACCENT,
             dark_material_style_fill: 0,
             ocr_engine: "local".into(),
+            translate_engine: String::new(),
             ocr_fallback_windows: true,
             local_ocr_bridge: String::new(),
             local_ocr_exe: String::new(),

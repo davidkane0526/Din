@@ -4,7 +4,7 @@ use super::{TranslateWinState, WM_TRANS_READY};
 use din_core::{tr, trf};
 use din_ocr::{
     auto_target_lang, AiTranslator, AiTranslatorConfig, FreeWebTranslator, OcrProviderKind,
-    OcrResult, TranslateRequest, Translator,
+    OcrResult, PluginTranslator, TranslateRequest, Translator,
 };
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -90,7 +90,14 @@ pub fn trigger_translation_if_needed(hwnd: HWND, st: &mut TranslateWinState) {
         };
         let web_translator = FreeWebTranslator::default();
         let used_ai = prefer_ai_trans && ai_translator.is_available();
-        let full_translated = if used_ai {
+        // 选了插件就只用插件：用户可能正是不想把内容发到网上。
+        let plugin = ocr_config.translator.map(PluginTranslator);
+        let one_by_one = !used_ai && plugin.is_none();
+        let full_translated = if let Some(plugin) = &plugin {
+            plugin
+                .translate(&req)
+                .unwrap_or_else(|e| trf!("翻译失败：{e}", "Translation failed: {e}"))
+        } else if used_ai {
             ai_translator
                 .translate(&req)
                 .or_else(|_| web_translator.translate(&req))
@@ -110,7 +117,7 @@ pub fn trigger_translation_if_needed(hwnd: HWND, st: &mut TranslateWinState) {
 
         let mut line_translations: Vec<String> =
             full_translated.lines().map(ToOwned::to_owned).collect();
-        if !used_ai && line_translations.len() != line_texts.len() && line_texts.len() <= 16 {
+        if one_by_one && line_translations.len() != line_texts.len() && line_texts.len() <= 16 {
             line_translations = line_texts
                 .iter()
                 .map(|lt| {

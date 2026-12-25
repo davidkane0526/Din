@@ -10,7 +10,7 @@ use super::material::{
 use super::{normalize_extra_capture_hotkeys, AppConfig};
 use crate::update::UpdateChannel;
 use din_core::MAX_EXTRA_CAPTURE_HOTKEYS;
-use din_core::{PhysicalRect, Rgba};
+use din_core::{PhysicalRect, Rgba, PLUGIN_PREFIX};
 
 pub fn unescape_toml(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -384,10 +384,13 @@ impl AppConfig {
                 }
                 "ocr_engine" => {
                     let s = unescape_toml(val);
-                    if matches!(s.as_str(), "local" | "windows" | "pp_ocr" | "ai") {
+                    if matches!(s.as_str(), "local" | "windows" | "pp_ocr" | "ai")
+                        || s.starts_with(PLUGIN_PREFIX)
+                    {
                         cfg.ocr_engine = s;
                     }
                 }
+                "translate_engine" => cfg.translate_engine = unescape_toml(val),
                 "ocr_fallback_windows" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.ocr_fallback_windows = b;

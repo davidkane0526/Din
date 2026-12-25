@@ -391,6 +391,12 @@ pub unsafe fn on_left_down(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                     let _ = std::fs::create_dir_all(&dir);
                     let _ = Command::new("explorer").arg(dir).spawn();
                 }
+                Some((ControlId::OpenPluginsDir, _)) => {
+                    st.ui.open_dropdown = None;
+                    let dir = AppConfig::plugins_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = Command::new("explorer").arg(dir).spawn();
+                }
                 Some((ControlId::OpenSaveDir, _)) => {
                     st.ui.open_dropdown = None;
                     let dir = PathBuf::from(&st.ui.config.save_dir);

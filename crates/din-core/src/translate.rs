@@ -44,12 +44,14 @@ pub enum TranslatorKind {
     AiChat,
     /// 自定义外部翻译接口
     CustomEndpoint,
+    /// 用户装的插件
+    Plugin,
 }
 
 /// 统一翻译引擎抽象接口，支持在截图翻译流程中自由替换后端。
 pub trait Translator: Send + Sync {
     fn kind(&self) -> TranslatorKind;
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     fn is_available(&self) -> bool;
     fn translate(&self, req: &TranslateRequest) -> Result<String, TranslateError>;
 }

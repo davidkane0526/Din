@@ -1,25 +1,26 @@
 //! 盖在页面之上的内容：下拉列表与提示。
 
 use super::super::{
-    language_index, update_channel_index, ControlId, DropdownId, HitItem, NoticeKind, SettingsTab,
-    AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS, ANNO_TEXT_SIZE_OPTIONS,
-    ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS, HISTORY_LIMIT_OPTIONS, LANGUAGE_OPTIONS,
-    MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS, MATERIAL_BRIGHTNESS_OPTIONS,
-    MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LIGHT_OPTIONS, MATERIAL_EDGE_THICKNESS_OPTIONS,
-    MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS, MATERIAL_OPACITY_OPTIONS,
-    MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS, MATERIAL_SHADOW_OPTIONS,
-    MATERIAL_STYLE_PERCENT_OPTIONS, MATERIAL_STYLE_THICKNESS_OPTIONS, MATERIAL_TINT_OPTIONS,
-    MATERIAL_TINT_STRENGTH_OPTIONS, OCR_OPTIONS, PIN_CARD_STYLE_OPTIONS, PIN_DBLCLK_OPTIONS,
-    PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS, PIN_GLOW_DISPLAY_OPTIONS,
-    PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS, SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS,
-    UPDATE_CHANNEL_OPTIONS, WATERMARK_ANGLE_OPTIONS, WATERMARK_OPACITY_OPTIONS,
+    language_index, ocr_options, translate_options, update_channel_index, ControlId, DropdownId,
+    HitItem, NoticeKind, SettingsTab, AI_PROTOCOL_OPTIONS, ANNO_CORNER_RADIUS_OPTIONS,
+    ANNO_TEXT_SIZE_OPTIONS, ANNO_THICKNESS_OPTIONS, FLOATING_DOCK_LAYOUT_OPTIONS,
+    HISTORY_LIMIT_OPTIONS, LANGUAGE_OPTIONS, MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS,
+    MATERIAL_BRIGHTNESS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LIGHT_OPTIONS,
+    MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
+    MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
+    MATERIAL_SHADOW_OPTIONS, MATERIAL_STYLE_PERCENT_OPTIONS, MATERIAL_STYLE_THICKNESS_OPTIONS,
+    MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS, PIN_CARD_STYLE_OPTIONS,
+    PIN_DBLCLK_OPTIONS, PIN_GLOW_BRIGHTNESS_OPTIONS, PIN_GLOW_COLOR_OPTIONS,
+    PIN_GLOW_DISPLAY_OPTIONS, PIN_GLOW_THICKNESS_OPTIONS, SAVE_NAME_FORMAT_OPTIONS,
+    SNAP_MODE_OPTIONS, THEME_MODE_OPTIONS, UPDATE_CHANNEL_OPTIONS, WATERMARK_ANGLE_OPTIONS,
+    WATERMARK_OPACITY_OPTIONS,
 };
 use super::sidebar::draw_sidebar;
 use crate::config::AppConfig;
 use crate::surface::Surface;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{UiPalette, ACCENT, DANGER, WHITE};
-use din_core::{PhysicalRect, Rgba};
+use din_core::{PhysicalRect, Plugin, Rgba};
 
 /// 顶层覆盖合成所需快照参数（供 `blit_surface_with_overlay` 回调安全读取）。
 pub struct OverlaySnapshot<'a> {
@@ -40,6 +41,7 @@ pub struct OverlaySnapshot<'a> {
     pub open_dropdown: Option<(DropdownId, PhysicalRect)>,
     pub hovered: Option<ControlId>,
     pub config: &'a AppConfig,
+    pub plugins: &'a [Plugin],
 }
 
 /// 第二阶段顶层合成：依次绘制左侧边栏、保存提示、现代半透明滚动条与悬浮下拉菜单。
@@ -475,13 +477,8 @@ pub fn draw_overlay_layer(
                 .position(|(v, _)| *v == cfg.annotation.watermark_opacity)
                 .unwrap_or(1),
         ),
-        DropdownId::OcrEngine => (
-            OCR_OPTIONS.iter().map(|(_, l)| l.text()).collect(),
-            OCR_OPTIONS
-                .iter()
-                .position(|(k, _)| *k == cfg.ocr_engine)
-                .unwrap_or(0),
-        ),
+        DropdownId::OcrEngine => pick(ocr_options(snap.plugins), &cfg.ocr_engine),
+        DropdownId::TranslateEngine => pick(translate_options(snap.plugins), &cfg.translate_engine),
         DropdownId::AiProtocol => (
             AI_PROTOCOL_OPTIONS.iter().map(|(_, l)| l.text()).collect(),
             AI_PROTOCOL_OPTIONS
@@ -550,4 +547,11 @@ pub fn draw_overlay_layer(
         });
         overlay_hits.push(HitItem { id, rect: opt_rect });
     }
+}
+
+/// 列出名字和选中的是第几个；选中的插件已经不在时，哪一项都不标。
+fn pick<'a>(options: Vec<(&'a str, &'a str)>, key: &str) -> (Vec<&'a str>, usize) {
+    let at = options.iter().position(|(k, _)| *k == key);
+    let labels = options.into_iter().map(|(_, l)| l).collect();
+    (labels, at.unwrap_or(usize::MAX))
 }

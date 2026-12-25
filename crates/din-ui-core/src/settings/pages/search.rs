@@ -315,6 +315,16 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
     },
     SearchEntry {
         tab: SettingsTab::Ocr,
+        title: Tr("翻译方式", "Translation"),
+        desc: Tr("在线翻译 AI 翻译插件", "Web, AI or a plugin"),
+    },
+    SearchEntry {
+        tab: SettingsTab::Ocr,
+        title: Tr("识别与翻译插件", "OCR and translation plugins"),
+        desc: Tr("插件文件夹 扩展", "Plugin folder, extensions"),
+    },
+    SearchEntry {
+        tab: SettingsTab::Ocr,
         title: Tr("当前引擎状态", "Engine status"),
         desc: Tr("OCR 就绪状态", "Whether OCR is ready"),
     },
