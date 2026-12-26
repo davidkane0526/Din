@@ -233,40 +233,6 @@ pub fn sd_viewfinder_corners(p: Vec2, half: f32, arm: f32, r: f32) -> f32 {
     d
 }
 
-pub fn polygon_signed_distance(pts: &[(f32, f32)], x: f32, y: f32) -> f32 {
-    let n = pts.len();
-    let mut d2 = f32::MAX;
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (xi, yi) = pts[i];
-        let (xj, yj) = pts[j];
-        let ex = xj - xi;
-        let ey = yj - yi;
-        let wx = x - xi;
-        let wy = y - yi;
-        let len2 = ex * ex + ey * ey;
-        let t = if len2 > 0.0 {
-            ((wx * ex + wy * ey) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let dx = wx - ex * t;
-        let dy = wy - ey * t;
-        d2 = d2.min(dx * dx + dy * dy);
-        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-            inside = !inside;
-        }
-        j = i;
-    }
-    let d = d2.sqrt();
-    if inside {
-        -d
-    } else {
-        d
-    }
-}
-
 /// 实心抗锯齿三角形（供二级样式条实心箭头/锥形箭头预览使用）。
 pub fn fill_triangle_aa(
     surface: &mut Surface<'_>,

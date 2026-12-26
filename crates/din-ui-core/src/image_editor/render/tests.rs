@@ -281,37 +281,37 @@ fn titlebar_renders_din_app_icon() {
         );
     }
 
-    // 检查标题栏左上角图标区（x: 14..36, y: 10..32）出现 Din 深海蓝黑底（#0B1730）与白色图钉像素，而非旧版橙色图标
-    let mut navy_pixels = 0usize;
+    // 检查标题栏左上角图标区（x: 14..36, y: 10..32）出现深灰蓝键帽底和白色图钉，橙色只有针尖一点点
+    let mut base_pixels = 0usize;
     let mut pin_pixels = 0usize;
-    let mut legacy_orange_pixels = 0usize;
+    let mut orange_pixels = 0usize;
     for py in 10..32 {
         for px in 14..36 {
             let off = (py * w as usize + px) * 4;
             let b = buf[off];
             let g = buf[off + 1];
             let r = buf[off + 2];
-            if r < 70 && g < 80 && b < 100 {
-                navy_pixels += 1;
+            if (50..=110).contains(&r) && b > r && b < 140 {
+                base_pixels += 1;
             }
             if r > 220 && g > 220 && b > 220 {
                 pin_pixels += 1;
             }
             if r > 200 && (60..170).contains(&g) && b < 90 {
-                legacy_orange_pixels += 1;
+                orange_pixels += 1;
             }
         }
     }
     assert!(
-        navy_pixels >= 150,
-        "expected Din navy dark base pixels in titlebar icon, got {navy_pixels}"
+        base_pixels >= 150,
+        "expected slate keycap pixels in titlebar icon, got {base_pixels}"
     );
     assert!(
         pin_pixels >= 10,
         "expected white pin pixels in titlebar icon, got {pin_pixels}"
     );
-    assert_eq!(
-        legacy_orange_pixels, 0,
-        "titlebar icon should not contain legacy orange pixels"
+    assert!(
+        orange_pixels <= 12,
+        "only the pin tip should be orange, got {orange_pixels}"
     );
 }

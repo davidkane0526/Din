@@ -8,7 +8,7 @@ mod settings;
 mod style;
 mod toolbar;
 
-pub use self::app::{draw_app_icon, draw_din_mark, DIN_MARK_NAVY};
+pub use self::app::{draw_app_icon, draw_app_icon_lit};
 pub use self::common::{
     draw_checkmark_icon, draw_chevron_icon, draw_external_link_icon, draw_eye_icon,
 };

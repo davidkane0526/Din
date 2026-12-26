@@ -8,10 +8,10 @@ use super::state::{
 };
 use crate::canvas::ToolKind;
 use crate::icons::{
-    draw_board_icon, draw_chevron_icon, draw_cursor_pointer_icon, draw_din_mark, draw_eye_icon,
-    draw_highlighter_icon, draw_laser_icon, draw_layout_orientation_icon, draw_line_icon,
-    draw_oval_icon, draw_redo_icon, draw_shape_ellipse_icon, draw_spotlight_icon,
-    draw_toolbar_icon_sized, draw_trash_icon, fill_triangle_aa, DIN_MARK_NAVY,
+    draw_app_icon, draw_app_icon_lit, draw_board_icon, draw_chevron_icon, draw_cursor_pointer_icon,
+    draw_eye_icon, draw_highlighter_icon, draw_laser_icon, draw_layout_orientation_icon,
+    draw_line_icon, draw_oval_icon, draw_redo_icon, draw_shape_ellipse_icon, draw_spotlight_icon,
+    draw_toolbar_icon_sized, draw_trash_icon, fill_triangle_aa,
 };
 use crate::session::ToolbarAction;
 use crate::surface::Surface;
@@ -259,18 +259,12 @@ pub fn render_toolbar_themed(
     if !expanded {
         let is_hovered = hovered == Some(ToolbarBtn::ToggleExpand);
         let has_active = state.has_persistent_visual();
-        let base = if is_hovered {
-            Rgba::new(0x1A, 0x2D, 0x57, 0xFF)
-        } else {
-            DIN_MARK_NAVY
-        };
         let inset = (1.0 * s).round() as i32;
         let side = (layout.width.min(layout.height) - inset * 2).max(8) as u32;
-        draw_din_mark(
+        draw_app_icon_lit(
             &mut surface,
             PhysicalRect::new(inset, inset, side, side),
-            base,
-            WHITE,
+            if is_hovered { 0.12 } else { 0.0 },
         );
         if has_active {
             let dot_x = layout.width as f32 - 5.5 * s;
@@ -313,15 +307,9 @@ pub fn render_toolbar_themed(
                         let icon_sz = (18.0 * s).round() as i32;
                         let ix = hit.rect.x + (3.0 * s).round() as i32;
                         let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
-                        draw_din_mark(
+                        draw_app_icon(
                             &mut surface,
                             PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
-                            if palette.is_dark {
-                                Rgba::new(0x2A, 0x3F, 0x6E, 0xFF)
-                            } else {
-                                DIN_MARK_NAVY
-                            },
-                            WHITE,
                         );
                         let tx = ix + icon_sz + (4.0 * s).round() as i32;
                         let tw = (hit.rect.right() - tx - (2.0 * s).round() as i32).max(16);
@@ -340,15 +328,9 @@ pub fn render_toolbar_themed(
                         let icon_sz = (20.0 * s).round() as i32;
                         let ix = hit.rect.x + (4.0 * s).round() as i32;
                         let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
-                        draw_din_mark(
+                        draw_app_icon(
                             &mut surface,
                             PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
-                            if palette.is_dark {
-                                Rgba::new(0x2A, 0x3F, 0x6E, 0xFF)
-                            } else {
-                                DIN_MARK_NAVY
-                            },
-                            WHITE,
                         );
                         let chev_x = hit.rect.right() as f32 - 8.5 * s;
                         let chev_y = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;
