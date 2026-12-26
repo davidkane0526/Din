@@ -43,7 +43,8 @@ function Mib($p){$p.Refresh();[Math]::Round($p.PrivateMemorySize64/1MB,1)}
 function Mods($p){(@($p.Modules|ForEach-Object ModuleName|Where-Object{$_ -match $drivers}|Sort-Object -Unique) -join ' ')}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('AppCompare-'+[Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory $work|Out-Null
 function Start-App([string]$exe,[string]$arguments,[bool]$pipe=$false){
- $data=Join-Path $work ([Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory "$data\Roaming","$data\Local"|Out-Null
+ $data=Join-Path $work ([Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory "$data\Roaming\Din","$data\Local"|Out-Null
+ [IO.File]::WriteAllText("$data\Roaming\Din\config.toml","auto_check_update = false`n")
  $si=New-Object Diagnostics.ProcessStartInfo;$si.FileName=(Resolve-Path -LiteralPath $exe).Path;$si.Arguments=$arguments;$si.UseShellExecute=$false;$si.WorkingDirectory=$data
  $si.EnvironmentVariables['APPDATA']="$data\Roaming";$si.EnvironmentVariables['LOCALAPPDATA']="$data\Local"
  if($pipe){$si.RedirectStandardOutput=$true;$si.RedirectStandardInput=$true}
@@ -60,6 +61,8 @@ function Wait-Window($p,[string]$class,[int]$seconds,[scriptblock]$poke){
  throw "Window did not appear: $([AppCompare]::List([uint32]$p.Id))"
 }
 function Measure-Din([string]$folder,[string]$label){
+ # Din reads a custom data folder from the registry before APPDATA; never run against the real one.
+ if($customData){return [pscustomobject]@{'软件'='Din';'版本'=$label;'说明'='Din 设了自己的数据文件夹，为了不碰它，这一项跳过'}}
  $p=Start-App (Join-Path $here "$folder\din.exe") ''
  try{
   Start-Sleep -Seconds 10;if($p.HasExited){throw 'Din exited'}
@@ -92,6 +95,7 @@ function Measure-Dction([string]$folder,[string]$label){
   return [pscustomobject]@{'软件'='Dction';'版本'=$label;'打开后MB'=$shown;'改大小后MB'=$resized;'图形模块'=(Mods $p)}
  }finally{if(-not $p.HasExited){Stop-Process -Id $p.Id -Force;[void]$p.WaitForExit(5000)}}
 }
+$customData=[bool](Get-ItemProperty -Path 'HKCU:\Software\Din' -Name DataDir -ErrorAction SilentlyContinue).DataDir
 $rows=@()
 try{
  for($r=1;$r -le $Rounds;$r++){
