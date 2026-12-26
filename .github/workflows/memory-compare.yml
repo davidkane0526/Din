@@ -4,6 +4,7 @@ on:
     branches: ['tmp/memory-compare']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: memory-compare
   cancel-in-progress: true
@@ -11,6 +12,7 @@ env:
   CARGO_TERM_COLOR: never
 jobs:
   din:
+    if: ${{ contains(github.event.head_commit.message, '[build]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -43,6 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: 'din-${{ matrix.side }}', path: out, retention-days: 7 }
   din-checks:
+    if: ${{ contains(github.event.head_commit.message, '[build]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -55,6 +58,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
   dction:
+    if: ${{ contains(github.event.head_commit.message, '[build]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -76,19 +80,20 @@ jobs:
         with: { name: 'dction-${{ matrix.side }}', path: target/release/dction.exe, retention-days: 7 }
   compare:
     needs: [din, dction]
+    if: ${{ always() && !contains(needs.*.result, 'failure') }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: din-old, path: pack/old }
+        with: { name: din-old, path: pack/old, github-token: '${{ github.token }}', run-id: \"${{ contains(github.event.head_commit.message, '[build]') && github.run_id || '51907620268' }}\" }
       - uses: actions/download-artifact@v4
-        with: { name: din-new, path: pack/new }
+        with: { name: din-new, path: pack/new, github-token: '${{ github.token }}', run-id: \"${{ contains(github.event.head_commit.message, '[build]') && github.run_id || '51907620268' }}\" }
       - uses: actions/download-artifact@v4
-        with: { name: dction-old, path: pack/old }
+        with: { name: dction-old, path: pack/old, github-token: '${{ github.token }}', run-id: \"${{ contains(github.event.head_commit.message, '[build]') && github.run_id || '51907620268' }}\" }
       - uses: actions/download-artifact@v4
-        with: { name: dction-new, path: pack/new }
+        with: { name: dction-new, path: pack/new, github-token: '${{ github.token }}', run-id: \"${{ contains(github.event.head_commit.message, '[build]') && github.run_id || '51907620268' }}\" }
       - run: Copy-Item scripts/compare/compare.ps1 pack/compare.ps1
         shell: pwsh
       - name: Run the comparison once (this runner has no GPU)

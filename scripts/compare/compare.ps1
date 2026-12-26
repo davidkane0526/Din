@@ -31,7 +31,7 @@ public static class AppCompare {
  public static IntPtr Find(uint pid,string name){
   IntPtr best=IntPtr.Zero;long area=0;
   EnumWindows(delegate(IntPtr h,IntPtr l){uint p;GetWindowThreadProcessId(h,out p);if(p!=pid||!IsWindowVisible(h))return true;
-   if(name!=null){var c=new StringBuilder(128);GetClassNameW(h,c,128);if(c.ToString()!=name)return true;}
+   if(!String.IsNullOrEmpty(name)){var c=new StringBuilder(128);GetClassNameW(h,c,128);if(c.ToString()!=name)return true;}
    RECT r;GetWindowRect(h,out r);long a=(long)(r.R-r.L)*(r.B-r.T);if(a>area){area=a;best=h;}return true;},IntPtr.Zero);
   return best;
  }
@@ -85,7 +85,7 @@ function Measure-Draw([string]$folder,[string]$label){
 function Measure-Dction([string]$folder,[string]$label){
  $p=Start-App (Join-Path $here "$folder\dction.exe") '--preview'
  try{
-  $h=Wait-Window $p $null 30 $null
+  $h=Wait-Window $p 'DctionPreview' 30 $null
   Start-Sleep -Seconds 6;$shown=Mib $p
   foreach($s in @(@(1500,900),@(1000,700),@(1300,800))){[void][AppCompare]::SetWindowPos($h,[IntPtr]::Zero,60,60,$s[0],$s[1],0x14);Start-Sleep -Seconds 1}
   Start-Sleep -Seconds 3;$resized=Mib $p
