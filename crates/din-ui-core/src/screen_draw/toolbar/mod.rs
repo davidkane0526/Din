@@ -8,14 +8,14 @@ use super::state::{
 };
 use crate::canvas::ToolKind;
 use crate::icons::{
-    draw_app_icon, draw_app_icon_lit, draw_board_icon, draw_chevron_icon, draw_cursor_pointer_icon,
+    draw_app_icon_lit, draw_app_pin, draw_board_icon, draw_chevron_icon, draw_cursor_pointer_icon,
     draw_eye_icon, draw_highlighter_icon, draw_laser_icon, draw_layout_orientation_icon,
     draw_line_icon, draw_oval_icon, draw_redo_icon, draw_shape_ellipse_icon, draw_spotlight_icon,
     draw_toolbar_icon_sized, draw_trash_icon, fill_triangle_aa,
 };
 use crate::session::ToolbarAction;
 use crate::surface::Surface;
-use crate::text::{TextAlign, TextRun, TextStyle};
+use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{UiPalette, DANGER, WHITE};
 use din_core::{tr, PhysicalRect, Rgba};
 
@@ -304,15 +304,20 @@ pub fn render_toolbar_themed(
                 }
                 match layout.orientation {
                     DockOrientation::Vertical => {
+                        // 图钉和「Din」当成一组，在按钮里居中。
                         let icon_sz = (18.0 * s).round() as i32;
-                        let ix = hit.rect.x + (3.0 * s).round() as i32;
+                        let gap = (4.0 * s).round() as i32;
+                        let text_w = measure_text_width("Din", TextStyle::UiSemibold, s).ceil();
+                        let group_w = icon_sz + gap + text_w as i32;
+                        let ix = hit.rect.x + ((hit.rect.width as i32 - group_w) / 2).max(0);
                         let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
-                        draw_app_icon(
+                        draw_app_pin(
                             &mut surface,
                             PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
+                            palette.text_primary,
                         );
-                        let tx = ix + icon_sz + (4.0 * s).round() as i32;
-                        let tw = (hit.rect.right() - tx - (2.0 * s).round() as i32).max(16);
+                        let tx = ix + icon_sz + gap;
+                        let tw = (hit.rect.right() - tx).max(16);
                         texts.push(TextRun {
                             x: tx,
                             y: hit.rect.y,
@@ -325,12 +330,13 @@ pub fn render_toolbar_themed(
                         });
                     }
                     DockOrientation::Horizontal => {
-                        let icon_sz = (20.0 * s).round() as i32;
-                        let ix = hit.rect.x + (4.0 * s).round() as i32;
+                        let icon_sz = (18.0 * s).round() as i32;
+                        let ix = hit.rect.x + (5.0 * s).round() as i32;
                         let iy = hit.rect.y + (hit.rect.height as i32 - icon_sz) / 2;
-                        draw_app_icon(
+                        draw_app_pin(
                             &mut surface,
                             PhysicalRect::new(ix, iy, icon_sz as u32, icon_sz as u32),
+                            palette.text_primary,
                         );
                         let chev_x = hit.rect.right() as f32 - 8.5 * s;
                         let chev_y = hit.rect.y as f32 + hit.rect.height as f32 * 0.5;

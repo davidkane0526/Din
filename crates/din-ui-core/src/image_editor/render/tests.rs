@@ -281,8 +281,8 @@ fn titlebar_renders_din_app_icon() {
         );
     }
 
-    // 检查标题栏左上角图标区（x: 14..36, y: 10..32）出现深灰蓝键帽底和白色图钉，橙色只有针尖一点点
-    let mut base_pixels = 0usize;
+    // 检查标题栏左上角图标区（x: 14..36, y: 10..32）出现原来的深蓝底（#0B1730）和白色图钉，橙色只有针尖一点点
+    let mut navy_pixels = 0usize;
     let mut pin_pixels = 0usize;
     let mut orange_pixels = 0usize;
     for py in 10..32 {
@@ -291,8 +291,8 @@ fn titlebar_renders_din_app_icon() {
             let b = buf[off];
             let g = buf[off + 1];
             let r = buf[off + 2];
-            if (50..=110).contains(&r) && b > r && b < 140 {
-                base_pixels += 1;
+            if r < 70 && g < 80 && b < 100 {
+                navy_pixels += 1;
             }
             if r > 220 && g > 220 && b > 220 {
                 pin_pixels += 1;
@@ -303,8 +303,8 @@ fn titlebar_renders_din_app_icon() {
         }
     }
     assert!(
-        base_pixels >= 150,
-        "expected slate keycap pixels in titlebar icon, got {base_pixels}"
+        navy_pixels >= 150,
+        "expected navy base pixels in titlebar icon, got {navy_pixels}"
     );
     assert!(
         pin_pixels >= 10,

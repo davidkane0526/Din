@@ -13,6 +13,51 @@ pub fn draw_app_icon(surface: &mut Surface<'_>, rect: PhysicalRect) {
 
 /// 同 [`draw_app_icon`]，`light`（0..1）把颜色往白色提亮，用来表示悬停。
 pub fn draw_app_icon_lit(surface: &mut Surface<'_>, rect: PhysicalRect, light: f32) {
+    // 小尺寸用去掉内框、针尖加亮的底图，缩小后还看得清；大尺寸用完整图标。
+    const ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon.png");
+    const ICON_SMALL_PNG: &[u8] = include_bytes!("../../../../assets/icon-small.png");
+    let source = if rect.width.max(rect.height) <= 40 {
+        ICON_SMALL_PNG
+    } else {
+        ICON_PNG
+    };
+    let lit = |v: u8| (v as f32 + (255.0 - v as f32) * light).round() as u8;
+    draw_scaled_png(surface, rect, source, |[r, g, b, a]| {
+        Rgba::new(lit(r), lit(g), lit(b), a)
+    });
+}
+
+/// 只画图钉、不带底，用在工具坞里和线条图标并排；钉身用 `body`，针尖固定橙色。
+pub fn draw_app_pin(surface: &mut Surface<'_>, rect: PhysicalRect, body: Rgba) {
+    // 图里钉身存成白、针尖存成黑，灰度就是钉身所占的比例。
+    const PIN_PNG: &[u8] = include_bytes!("../../../../assets/icon-pin.png");
+    const TIP: Rgba = Rgba::new(0xF0, 0x69, 0x19, 0xFF);
+    let mix = |tip: u8, body: u8, k: f32| (tip as f32 + (body as f32 - tip as f32) * k) as u8;
+    draw_scaled_png(surface, rect, PIN_PNG, |[share, _, _, a]| {
+        let k = share as f32 / 255.0;
+        Rgba::new(
+            mix(TIP.r, body.r, k),
+            mix(TIP.g, body.g, k),
+            mix(TIP.b, body.b, k),
+            a,
+        )
+    });
+}
+
+/// 按来源图片和目标尺寸缓存的缩放结果。
+struct ScaledPng {
+    source: *const u8,
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+fn draw_scaled_png(
+    surface: &mut Surface<'_>,
+    rect: PhysicalRect,
+    source: &'static [u8],
+    color: impl Fn([u8; 4]) -> Rgba,
+) {
     let dw = rect.width as i32;
     let dh = rect.height as i32;
     if dw <= 0 || dh <= 0 {
@@ -20,53 +65,47 @@ pub fn draw_app_icon_lit(surface: &mut Surface<'_>, rect: PhysicalRect, light: f
     }
 
     thread_local! {
-        static SCALED_APP_ICONS: RefCell<Vec<(u32, u32, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+        static SCALED: RefCell<Vec<ScaledPng>> = const { RefCell::new(Vec::new()) };
     }
 
-    SCALED_APP_ICONS.with(|cache| {
+    SCALED.with(|cache| {
         let mut list = cache.borrow_mut();
-        let idx = if let Some(pos) = list
-            .iter()
-            .position(|(w, h, _)| *w == rect.width && *h == rect.height)
-        {
+        let idx = if let Some(pos) = list.iter().position(|e| {
+            e.source == source.as_ptr() && e.width == rect.width && e.height == rect.height
+        }) {
             pos
         } else {
-            let Some(scaled) = decode_and_scale_app_icon(rect.width, rect.height) else {
+            let Some(rgba) = decode_and_scale_png(source, rect.width, rect.height) else {
                 return;
             };
             if list.len() >= 4 {
                 list.remove(0);
             }
-            list.push((rect.width, rect.height, scaled));
+            list.push(ScaledPng {
+                source: source.as_ptr(),
+                width: rect.width,
+                height: rect.height,
+                rgba,
+            });
             list.len() - 1
         };
 
-        let (_, _, rgba) = &list[idx];
+        let rgba = &list[idx].rgba;
         for dy in 0..dh {
             let row = (dy as usize) * (dw as usize);
             for dx in 0..dw {
                 let off = (row + dx as usize) * 4;
-                let a = rgba[off + 3];
-                if a == 0 {
+                if rgba[off + 3] == 0 {
                     continue;
                 }
-                let lit = |v: u8| (v as f32 + (255.0 - v as f32) * light).round() as u8;
-                let c = Rgba::new(lit(rgba[off]), lit(rgba[off + 1]), lit(rgba[off + 2]), a);
+                let c = color([rgba[off], rgba[off + 1], rgba[off + 2], rgba[off + 3]]);
                 surface.blend_pixel(rect.x + dx, rect.y + dy, c, 1.0);
             }
         }
     });
 }
 
-pub fn decode_and_scale_app_icon(target_w: u32, target_h: u32) -> Option<Vec<u8>> {
-    // 小尺寸用外形贴满、针尖加亮的底图，缩小后还看得清；大尺寸用完整图标。
-    const ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon.png");
-    const ICON_SMALL_PNG: &[u8] = include_bytes!("../../../../assets/icon-small.png");
-    let source = if target_w.max(target_h) <= 40 {
-        ICON_SMALL_PNG
-    } else {
-        ICON_PNG
-    };
+fn decode_and_scale_png(source: &[u8], target_w: u32, target_h: u32) -> Option<Vec<u8>> {
     let mut decoder = png::Decoder::new(Cursor::new(source));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().ok()?;
