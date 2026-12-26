@@ -1,0 +1,99 @@
+name: Memory comparison (branch only)
+on:
+  push:
+    branches: ['tmp/memory-compare']
+permissions:
+  contents: read
+concurrency:
+  group: memory-compare
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  din:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { side: old, ref: b16090ea540fe40a2eba796201329f9b14d3c0b4 }
+          - { side: new, ref: b74eac2806b65cf9556e31bbd59e0e2330e7ac1e }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: tools, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.ref }}', path: src, submodules: recursive, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: 'rustfmt, clippy' }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src, key: 'compare-${{ matrix.side }}' }
+      - name: Build din.exe and the drawing benchmark
+        working-directory: src
+        shell: pwsh
+        run: |
+          cargo build --release; if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force crates/din-ui-core/examples | Out-Null
+          Copy-Item ../tools/scripts/compare/draw_bench.rs crates/din-ui-core/examples/
+          cargo build --release -p din-ui-core --example draw_bench; if ($LASTEXITCODE) { exit 1 }
+          Remove-Item crates/din-ui-core/examples/draw_bench.rs
+          New-Item -ItemType Directory -Force ../out | Out-Null
+          Copy-Item target/release/din.exe,target/release/examples/draw_bench.exe ../out/
+          "din.exe $((Get-Item target/release/din.exe).Length) bytes"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'din-${{ matrix.side }}', path: out, retention-days: 7 }
+  din-checks:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: b74eac2806b65cf9556e31bbd59e0e2330e7ac1e, submodules: recursive, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: 'rustfmt, clippy' }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+  dction:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { side: old, ref: 9937414171443a2df470f5ed0e736cb81c6d1ba9 }
+          - { side: new, ref: 2406bd3459f64a9b23d81a8bb367144661b4f7f9 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: davidkane0526/Dction, ref: '${{ matrix.ref }}', submodules: recursive, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: 'dction-${{ matrix.side }}' }
+      - run: cargo test --locked
+        if: matrix.side == 'new'
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with: { name: 'dction-${{ matrix.side }}', path: target/release/dction.exe, retention-days: 7 }
+  compare:
+    needs: [din, dction]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: din-old, path: pack/old }
+      - uses: actions/download-artifact@v4
+        with: { name: din-new, path: pack/new }
+      - uses: actions/download-artifact@v4
+        with: { name: dction-old, path: pack/old }
+      - uses: actions/download-artifact@v4
+        with: { name: dction-new, path: pack/new }
+      - run: Copy-Item scripts/compare/compare.ps1 pack/compare.ps1
+        shell: pwsh
+      - name: Run the comparison once (this runner has no GPU)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File pack/compare.ps1 -Rounds 1 -Output "$env:RUNNER_TEMP\result.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: Din-Dction-compare, path: pack, retention-days: 14 }
