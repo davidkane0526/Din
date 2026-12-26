@@ -114,7 +114,8 @@ fn steps() -> Vec<Step> {
         }
         v.push(Step::SettingsUpdate(None));
         v.push(Step::SettingsUpdate(Some(43)));
-        v.push(Step::SettingsTab(0, 640));
+        // 历史条数和背景材质两个下拉框要同时露出来。
+        v.push(Step::SettingsTab(0, 700));
         v.push(Step::SettingsDropdown(0));
         v.push(Step::SettingsDropdown(1));
         if theme == "light" {
@@ -460,7 +461,7 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
         Step::SettingsTab(tab, scroll) => {
             let part = match scroll {
                 0 => "a",
-                1..=640 => "b",
+                1..=700 => "b",
                 _ => "c",
             };
             set_scene(&format!("{t}_settings_t{tab}_{part}"));
