@@ -53,7 +53,7 @@ pub mod window;
 
 /// 进入托盘空闲状态时释放标注画布的离屏缓冲。
 ///
-/// 文字绘图引擎特意保留：重建它要重新初始化显卡设备，会让下次截图慢约 80 毫秒。
+/// 文字绘图引擎特意保留：重建它要花时间，会让下次截图变慢。
 pub fn release_idle_caches() {
     #[cfg(windows)]
     canvas::release_d2d_cache();

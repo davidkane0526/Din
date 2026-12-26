@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE,
     D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -55,7 +55,9 @@ impl DwriteEngine {
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
             let props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                // 文字和标注都画进内存位图，用显卡画完还要读回来；硬件目标还会让整套
+                // 显卡驱动常驻进程，待机私有内存多出几十 MB，首次使用也更慢。
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_IGNORE,
@@ -325,11 +327,11 @@ impl DwriteEngine {
 
 thread_local! {
     pub static DWRITE_ENGINE: RefCell<Option<Option<DwriteEngine>>> = const { RefCell::new(None) };
-    /// 显卡设备已丢失（驱动更新、显卡重置），下次使用前要重建引擎。
+    /// 渲染目标已失效（`EndDraw` 要求重建），下次使用前要重建引擎。
     pub(super) static DEVICE_LOST: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 结束一次绘制；设备丢失时返回 `false`，并让下次 [`with_dwrite`] 重建引擎。
+/// 结束一次绘制；渲染目标失效时返回 `false`，并让下次 [`with_dwrite`] 重建引擎。
 pub unsafe fn end_draw(rt: &ID2D1DCRenderTarget) -> bool {
     let lost = rt
         .EndDraw(None, None)
@@ -341,7 +343,7 @@ pub unsafe fn end_draw(rt: &ID2D1DCRenderTarget) -> bool {
 }
 
 /// 释放线程级 Direct2D / DirectWrite 渲染目标与字宽缓存，下次使用时自动重建。
-/// 重建要重新初始化显卡设备（约 50~80 毫秒），只在退出时调用，空闲时不要释放。
+/// 重建要花时间，会拖慢下一次截图，只在退出时调用，空闲时不要释放。
 pub fn release_dwrite_cache() {
     DWRITE_ENGINE.with(|cell| {
         *cell.borrow_mut() = None;
