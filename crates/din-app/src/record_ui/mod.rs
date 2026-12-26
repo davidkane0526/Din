@@ -27,7 +27,7 @@ use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
     compute_floating_bar_pos, FloatingTooltip, GlobalEscGuard, HollowFrameWindow, PopoverPlacement,
 };
-use crate::material_host::{active_palette, WindowMaterial};
+use crate::material_host::WindowMaterial;
 use crate::text::FontSet;
 use crate::theme::{ACCENT, DANGER};
 use din_core::{PhysicalPoint, PhysicalRect};
@@ -124,13 +124,12 @@ impl RecordSessionState {
 
     fn present_bar(&mut self, pos: Option<(i32, i32)>) {
         let view = self.render_view();
-        let palette = active_palette(self.material.is_translucent());
         present_record_bar(
             self.bar_hwnd,
             pos,
             &self.layout,
             &view,
-            &palette,
+            &self.material,
             &mut self.bar_bgra,
             &self.fonts,
         );

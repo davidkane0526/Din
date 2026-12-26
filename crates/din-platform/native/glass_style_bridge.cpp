@@ -10,11 +10,13 @@ struct DinGlassStyle {
 };
 
 // 挂载材质，立体边和玻璃样式（style 为空表示不用）在挂载前就交给引擎，特效只按最终外观编译一次。
+// flat 非 0 时传空的 ElevationV1，关掉弹窗的描边和阴影；否则由引擎按材质、角色和深浅主题取预设。
 // dkm_attach_v1 之后再设置，会先编译一遍默认外观再作废。窗口已有的会话先解除。
 extern "C" int32_t DKM_CALL din_attach_material(uintptr_t hwnd, uint32_t role, uint32_t kind,
                                                 const DkmGlassParamsV1* params,
                                                 const DkmGlassEdgeV1* edge,
-                                                const DinGlassStyle* style) noexcept {
+                                                const DinGlassStyle* style,
+                                                int32_t flat) noexcept {
     try {
         if (!hwnd || !IsWindow(reinterpret_cast<HWND>(hwnd)) || !validRole(role) ||
             !validKind(kind) || !validParams(params) || (edge && !validEdge(edge))) {
@@ -36,6 +38,7 @@ extern "C" int32_t DKM_CALL din_attach_material(uintptr_t hwnd, uint32_t role, u
             value.fill = style->fill;
             (void)session->setGlassStyle(value);
         }
+        if (flat) (void)session->setElevation(ElevationV1{});
         EngineOptions options{};
         options.acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition;
         if (!session->attach(hwnd, static_cast<SurfaceRole>(role), static_cast<MaterialKind>(kind),

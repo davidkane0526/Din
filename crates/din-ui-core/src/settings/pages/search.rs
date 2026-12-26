@@ -84,6 +84,14 @@ pub const SEARCH_INDEX: &[SearchEntry] = &[
     },
     SearchEntry {
         tab: SettingsTab::System,
+        title: Tr("浮起效果", "Raised popups"),
+        desc: Tr(
+            "菜单 对话框 提示 描边 阴影 立体",
+            "Menus, dialogs, tooltips, outline, shadow, elevation",
+        ),
+    },
+    SearchEntry {
+        tab: SettingsTab::System,
         title: Tr("背景材质", "Background material"),
         desc: Tr(
             "桌面亚克力 常驻亚克力 持久亚克力 Mica 云母 高斯模糊 液态玻璃 Aero 毛玻璃 纯透明 纯色",

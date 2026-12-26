@@ -377,6 +377,11 @@ impl AppConfig {
                         cfg.pin_default_topmost = b;
                     }
                 }
+                "popup_elevation" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.popup_elevation = b;
+                    }
+                }
                 "restore_pins" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.restore_pins = b;

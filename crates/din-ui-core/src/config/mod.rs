@@ -91,6 +91,8 @@ pub struct AppConfig {
     pub language: String,
     /// 界面主题深浅模式（`light` / `dark` / `system`）。
     pub theme_mode: String,
+    /// 菜单、对话框和提示的浮起效果（描边和阴影），深浅主题共用。
+    pub popup_elevation: bool,
     /// 背景材质模糊半径（0..=100）。
     pub material_blur: u32,
     /// 前景蒙版不透明度百分比（15..=95）。
@@ -163,6 +165,7 @@ impl Default for AppConfig {
             material_kind: "desktop_acrylic".into(),
             language: "system".into(),
             theme_mode: "light".into(),
+            popup_elevation: true,
             material_blur: 28,
             material_opacity: 68,
             material_tint: "auto".into(),
@@ -325,6 +328,7 @@ impl AppConfig {
                     fill: set.style_fill as f32 / 100.0,
                 }
             }),
+            popup_elevation: self.popup_elevation,
             ..MaterialConfig::default()
         };
         if out.style.is_none() || kind == MaterialKind::Aero {

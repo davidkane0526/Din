@@ -86,6 +86,7 @@ impl AppController {
         let dock_layout_changed = self.config.floating_dock_layout != next.floating_dock_layout;
         let material_changed = self.config.material_kind != next.material_kind
             || self.config.theme_mode != next.theme_mode
+            || self.config.popup_elevation != next.popup_elevation
             || self.config.material_blur != next.material_blur
             || self.config.material_opacity != next.material_opacity
             || self.config.material_tint != next.material_tint

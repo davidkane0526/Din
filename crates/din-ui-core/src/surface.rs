@@ -549,6 +549,41 @@ fn hsv_to_rgba(h: f32, s: f32, v: f32) -> Rgba {
     )
 }
 
+/// 擦掉圆角卡片最外圈 `rim` 像素（预乘 BGRA），露出后面材质自己画的描边。
+pub fn clear_rim(bgra: &mut [u8], (w, h): (i32, i32), radius: f32, rim: i32) {
+    if rim <= 0 || w.min(h) < rim * 4 {
+        return;
+    }
+    let radius = (radius.min(w.min(h) as f32 * 0.5) - rim as f32).max(0.0);
+    let hx = (w as f32 * 0.5 - rim as f32) - radius;
+    let hy = (h as f32 * 0.5 - rim as f32) - radius;
+    // 只有四角的弧线和四条边需要改，中间整段跳过。
+    let band = rim + radius.ceil() as i32;
+    for (y, row) in bgra
+        .chunks_exact_mut(w as usize * 4)
+        .take(h as usize)
+        .enumerate()
+    {
+        let y = y as i32;
+        let edge = if y < band || y >= h - band { band } else { rim };
+        let full = y < rim || y >= h - rim;
+        let dy = (y as f32 + 0.5 - h as f32 * 0.5).abs() - hy;
+        for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            let x = x as i32;
+            if !full && x >= edge && x < w - edge {
+                continue;
+            }
+            let dx = (x as f32 + 0.5 - w as f32 * 0.5).abs() - hx;
+            let cov = (0.5 - sd_rounded_box(dx, dy, radius)).clamp(0.0, 1.0);
+            if cov < 1.0 {
+                for c in px {
+                    *c = (*c as f32 * cov).round() as u8;
+                }
+            }
+        }
+    }
+}
+
 /// 投影最大扩散距离（物理像素），与 `shadow_bounds` 的脏区外扩保持一致。
 #[inline]
 pub(crate) fn shadow_reach(offset_y: i32) -> i32 {
@@ -675,6 +710,30 @@ mod tests {
                 "stroke_rounded_rect mismatch for r={radius}"
             );
         }
+    }
+
+    #[test]
+    fn clear_rim_matches_a_card_drawn_smaller() {
+        for (w, h, radius, rim) in [(40, 30, 10.0, 2), (33, 21, 10.5, 1), (24, 24, 0.0, 2)] {
+            let color = Rgba::new(255, 255, 255, 255);
+            let draw = |r: PhysicalRect, radius: f32| {
+                let mut buf = vec![0u8; (w * h * 4) as usize];
+                let mut surf = Surface::new_premultiplied(w as usize, h as usize, &mut buf);
+                surf.fill_rounded_rect(r, radius, color);
+                buf
+            };
+            let mut card = draw(PhysicalRect::new(0, 0, w as u32, h as u32), radius);
+            clear_rim(&mut card, (w, h), radius, rim);
+            let inner = PhysicalRect::new(rim, rim, (w - rim * 2) as u32, (h - rim * 2) as u32);
+            let want = draw(inner, (radius - rim as f32).max(0.0));
+            for (i, (a, b)) in card.iter().zip(&want).enumerate() {
+                assert!(a.abs_diff(*b) <= 2, "{w}x{h} byte {i}: {a} vs {b}");
+            }
+        }
+        // 太小放不下描边的卡片保持原样，与引擎一致。
+        let mut tiny = vec![255u8; 2 * 2 * 4];
+        clear_rim(&mut tiny, (2, 2), 1.0, 1);
+        assert!(tiny.iter().all(|&b| b == 255));
     }
 
     #[test]

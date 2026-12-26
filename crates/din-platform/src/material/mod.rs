@@ -168,6 +168,7 @@ extern "system" {
         params: *const DkmGlassParamsV1,
         edge: *const DkmGlassEdgeV1,
         style: *const DinGlassStyle,
+        flat: i32,
     ) -> i32;
     fn din_material_ready(hwnd: usize) -> i32;
     fn din_material_host(hwnd: usize) -> usize;

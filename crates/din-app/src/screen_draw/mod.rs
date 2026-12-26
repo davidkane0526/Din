@@ -160,9 +160,15 @@ impl ScreenDrawSession {
         let palette = active_palette(self.material.is_translucent());
         self.ui
             .render_toolbar(&palette, &mut self.bar_bgra, &mut self.bar_texts);
+        let size = (self.ui.layout.width, self.ui.layout.height);
+        // 收起时只有一个图标，背后没有玻璃。
+        if self.ui.expanded {
+            self.material
+                .reveal_outline(&mut self.bar_bgra, size, self.ui.state.scale);
+        }
         Win32Window(self.toolbar_hwnd).present(
             pos,
-            (self.ui.layout.width, self.ui.layout.height),
+            size,
             &self.bar_bgra,
             &self.bar_fonts,
             &self.bar_texts,

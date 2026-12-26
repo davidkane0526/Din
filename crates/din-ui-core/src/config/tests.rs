@@ -71,6 +71,7 @@ fn config_round_trip_preserves_fields() {
         pin_double_click: "reset".into(),
         pin_default_topmost: false,
         restore_pins: false,
+        popup_elevation: false,
         record_format: "gif".into(),
         record_fps: 15,
         material_kind: "persistent_acrylic".into(),

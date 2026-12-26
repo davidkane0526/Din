@@ -33,6 +33,8 @@ pub struct MaterialConfig {
     pub edge_intensity: u32,
     /// 材质厚度、强调色浓度与底色浓度；液态玻璃等不支持这套参数的材质为 `None`。
     pub style: Option<GlassStyle>,
+    /// 菜单、对话框和提示是否像 Windows 菜单那样浮起（描边和阴影，数值由 DKMaterial 决定）。
+    pub popup_elevation: bool,
 }
 
 impl Default for MaterialConfig {
@@ -54,6 +56,7 @@ impl Default for MaterialConfig {
             edge_light: DEFAULT_EDGE_LIGHT,
             edge_intensity: DEFAULT_EDGE_INTENSITY,
             style: None,
+            popup_elevation: true,
         }
     }
 }

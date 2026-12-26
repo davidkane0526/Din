@@ -237,6 +237,10 @@ fn present_toast(st: &mut ToastState, pos: Option<(i32, i32)>) {
     let palette = active_palette(st.material.is_translucent());
     let texts = rasterize_toast(&mut st.bgra, &view, &palette);
     let (w, h) = (st.width, st.height);
+    // 悬停时整圈换成强调色边框，不让出来。
+    if !(st.hovered && !st.close_hovered && st.action.is_clickable()) {
+        st.material.reveal_outline(&mut st.bgra, (w, h), st.scale);
+    }
     Win32Window(st.hwnd).present(pos, (w, h), &st.bgra, &st.fonts, &texts);
 }
 
@@ -474,6 +478,7 @@ fn present_pill(st: &mut PillState, pos: Option<(i32, i32)>) {
     }
     let palette = active_palette(st.material.is_translucent());
     let texts = rasterize_pill(&mut st.bgra, (w, h), st.scale, &st.text, &palette);
+    st.material.reveal_outline(&mut st.bgra, (w, h), st.scale);
     Win32Window(st.hwnd).present(pos, (w, h), &st.bgra, &st.fonts, &texts);
 }
 
