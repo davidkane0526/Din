@@ -77,6 +77,10 @@ impl MaterialSession {
     ///
     /// 立体边和玻璃样式随挂载一起给出，引擎只按最终外观编译一次特效；挂载后再逐项设置，
     /// 每一项都要重新编译。不画立体边或玻璃样式的材质（Mica、Aero 等）忽略对应参数。
+    ///
+    /// `elevated` 为真时弹窗用引擎自带的 Windows 菜单预设（描边和阴影，跟随深浅主题），
+    /// 为假时全部关掉。
+    #[allow(clippy::too_many_arguments)]
     pub fn attach(
         &mut self,
         hwnd: HWND,
@@ -85,6 +89,7 @@ impl MaterialSession {
         params: &GlassParams,
         edge: &GlassEdge,
         style: Option<&GlassStyle>,
+        elevated: bool,
     ) -> Result<(), i32> {
         let target = hwnd.0 as usize;
         if target == 0 {
@@ -109,6 +114,7 @@ impl MaterialSession {
                 &abi,
                 &edge,
                 style.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+                i32::from(!elevated),
             )
         };
         if hr >= 0 {

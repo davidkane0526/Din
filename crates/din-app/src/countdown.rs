@@ -157,6 +157,7 @@ fn present_at(st: &mut State, pos: Option<(i32, i32)>) {
     let palette = active_palette(st.material.is_translucent());
     let frac = st.since.elapsed().as_secs_f32().clamp(0.0, 1.0);
     let texts = render_countdown(st.remaining, n, st.scale, frac, &palette, &mut st.bgra);
+    st.material.reveal_outline(&mut st.bgra, (n, n), st.scale);
     Win32Window(st.hwnd).present(pos, (n, n), &st.bgra, &st.fonts, &texts);
 }
 

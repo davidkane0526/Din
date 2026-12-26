@@ -199,13 +199,10 @@ impl MenuState {
     fn present(&mut self, pos: Option<(i32, i32)>) {
         let palette = active_palette(self.material.is_translucent());
         let texts = self.menu.render(&mut self.bgra, &palette);
-        Win32Window(self.hwnd).present(
-            pos,
-            (self.menu.width, self.menu.height),
-            &self.bgra,
-            &self.fonts,
-            &texts,
-        );
+        let size = (self.menu.width, self.menu.height);
+        let scale = Win32Window(self.hwnd).scale_factor();
+        self.material.reveal_outline(&mut self.bgra, size, scale);
+        Win32Window(self.hwnd).present(pos, size, &self.bgra, &self.fonts, &texts);
     }
 }
 

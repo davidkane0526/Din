@@ -159,6 +159,11 @@ pub unsafe fn on_left_down(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                     st.ui.config.restore_pins = !st.ui.config.restore_pins;
                     persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
                 }
+                Some((ControlId::CheckPopupElevation, _)) => {
+                    st.ui.open_dropdown = None;
+                    st.ui.config.popup_elevation = !st.ui.config.popup_elevation;
+                    persist_config(st, tr!("设置已自动保存", "Settings saved"), false);
+                }
                 Some((ControlId::CheckTextOutline, _)) => {
                     st.ui.open_dropdown = None;
                     st.ui.config.annotation.text_outline = !st.ui.config.annotation.text_outline;

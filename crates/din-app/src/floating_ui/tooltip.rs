@@ -187,6 +187,7 @@ impl FloatingTooltip {
                 &mut texts,
             );
         }
+        self.material.reveal_outline(&mut bgra, (tip_w, tip_h), s);
         let fonts = FontSet::new(s);
         Win32Window(self.hwnd).present(Some((tip_x, tip_y)), (tip_w, tip_h), &bgra, &fonts, &texts);
 

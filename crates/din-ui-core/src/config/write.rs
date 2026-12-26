@@ -70,6 +70,7 @@ impl AppConfig {
             self.pin_default_topmost
         ));
         out.push_str(&format!("restore_pins = {}\n", self.restore_pins));
+        out.push_str(&format!("popup_elevation = {}\n", self.popup_elevation));
         out.push_str(&format!(
             "ocr_engine = \"{}\"\n",
             escape_toml(&self.ocr_engine)

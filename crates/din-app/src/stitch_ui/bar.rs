@@ -46,6 +46,9 @@ pub fn present_stitch_bar(state: &mut StitchSessionState, pos: Option<(i32, i32)
     let palette = active_palette(state.material.is_translucent());
     let texts = rasterize_bar(&mut state.bgra, &state.layout, &view, &palette);
     let (w, h) = (state.layout.width, state.layout.m.bar_h);
+    state
+        .material
+        .reveal_outline(&mut state.bgra, (w, h), state.layout.m.scale);
     Win32Window(state.bar_hwnd).present(pos, (w, h), &state.bgra, &state.fonts, &texts);
 }
 

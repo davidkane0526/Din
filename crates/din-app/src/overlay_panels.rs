@@ -206,6 +206,10 @@ impl DkmPanelSlot {
             surface.clear_transparent();
             view.draw(session, &mut surface, &mut texts);
         }
+        if let Some(mat) = self.material.as_mut() {
+            mat.set_corner_radius_dip(corner_radius_dip);
+            mat.reveal_outline(&mut self.bgra, (w as i32, h as i32), scale);
+        }
 
         let moved_or_shown = !self.visible || self.last_rect != rect;
         if !self.visible {
@@ -236,7 +240,6 @@ impl DkmPanelSlot {
         );
 
         if let Some(mat) = self.material.as_mut() {
-            mat.set_corner_radius_dip(corner_radius_dip);
             if moved_or_shown {
                 mat.on_resize(rect.width, rect.height, 96.0 * scale);
                 mat.set_visible(true);

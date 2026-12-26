@@ -7,9 +7,10 @@ use super::super::{
 };
 use super::material::render_material_set_card;
 use super::TabView;
+use crate::appearance::uses_style;
 use crate::config::AppConfig;
 use crate::controls::{draw_panel_card_themed, ButtonVariant};
-use din_core::{tr, PhysicalRect};
+use din_core::{tr, MaterialKind, PhysicalRect};
 
 pub fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: i32) -> i32 {
     let pt = ctx.pt;
@@ -188,7 +189,11 @@ pub fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
     // 分组 4：外观（主题 + 材质引擎状态）
     ctx.draw_section_title(cy, tr!("外观", "Appearance"));
     cy += title_h;
-    let card_h = pt.card_pad_y * 2 + pt.row_h * 2;
+    // 切换主题后，下面的材质卡片和浮起开关都跟着换成另一套材质的。
+    let active_dark = crate::appearance::active_config().is_dark();
+    // 弹窗用亚克力时才有浮起效果，其他材质下不显示这一行。
+    let elevation_row = uses_style(MaterialKind::from_key(cfg.material_set(active_dark).kind));
+    let card_h = pt.card_pad_y * 2 + pt.row_h * (2 + i32::from(elevation_row));
     draw_panel_card_themed(
         ctx.surface,
         PhysicalRect::new(ctx.content_x, cy, ctx.content_w as u32, card_h as u32),
@@ -210,6 +215,20 @@ pub fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
         true,
     );
     ry += pt.row_h;
+    if elevation_row {
+        ctx.checkbox_row(
+            ry,
+            tr!("浮起效果", "Raised popups"),
+            Some(tr!(
+                "菜单和提示像 Windows 菜单一样带描边和阴影",
+                "Menus and tooltips get an outline and a shadow, like Windows menus"
+            )),
+            cfg.popup_elevation,
+            ControlId::CheckPopupElevation,
+            true,
+        );
+        ry += pt.row_h;
+    }
     let (status_text, status_ok) = view.material_status;
     ctx.status_row(
         ry,
@@ -220,7 +239,6 @@ pub fn render_system_tab(ctx: &mut PageCtx<'_, '_>, view: &TabView<'_>, mut cy: 
     );
     cy += card_h + group_gap;
 
-    // 分组 5：只显示当前主题那一套材质；切换主题后这里跟着换成另一套。
-    let active_dark = crate::appearance::active_config().is_dark();
+    // 分组 5：只显示当前主题那一套材质。
     render_material_set_card(ctx, cfg, active_dark, cy)
 }

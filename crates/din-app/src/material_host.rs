@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::first_frame::{hide_until_ready, restack_if_covered};
 use crate::floating_ui::Win32Window;
 use crate::glass_host::{set_panel_frame, PANEL_CORNER_DIP};
+use din_ui_core::surface::clear_rim;
 use din_ui_core::window::FloatingWindow;
 
 pub use din_ui_core::appearance::{
@@ -172,6 +173,26 @@ struct Applied {
     params: GlassParams,
     edge: GlassEdge,
     style: Option<GlassStyle>,
+    elevated: bool,
+}
+
+/// 弹窗是否由引擎按 Windows 菜单预设画描边和阴影，与 DKMaterial 的 `defaultElevation` 一致：
+/// 两种亚克力下的菜单、对话框和提示。
+fn has_menu_preset(surface: WindowSurfaceKind, role: SurfaceRole, kind: MaterialKind) -> bool {
+    surface == WindowSurfaceKind::FloatingPopup
+        && matches!(
+            role,
+            SurfaceRole::Menu | SurfaceRole::Dialog | SurfaceRole::Tooltip
+        )
+        && matches!(
+            kind,
+            MaterialKind::DesktopAcrylic | MaterialKind::PersistentAcrylic
+        )
+}
+
+/// 描边宽度：1 DIP 按整像素取整，与 DKMaterial 的 `elevationOutlinePx` 一致。
+fn outline_px(scale: f32) -> i32 {
+    ((scale + 0.5).floor() as i32).max(1)
 }
 
 impl WindowMaterial {
@@ -272,11 +293,18 @@ impl WindowMaterial {
 
         let effective_kind = self.effective_kind(cfg.kind);
         let params = self.build_glass_params(cfg, effective_kind, is_dark);
+        let preset = has_menu_preset(self.surface_kind, self.role, effective_kind);
+        let mut edge = cfg.glass_edge();
+        if preset {
+            // 立体边在玻璃内侧画高光，和菜单预设的描边加阴影方向相反，弹窗上不叠加。
+            edge.thickness_dip = 0.0;
+        }
         let wanted = Applied {
             kind: effective_kind,
             params,
-            edge: cfg.glass_edge(),
+            edge,
             style: cfg.style,
+            elevated: !preset || cfg.popup_elevation,
         };
         // 重新挂载要重新编译玻璃特效，期间面板背后是空的。再次打开设置中心、只改不透明度等
         // 情况下材质参数没变，保留现有的玻璃。
@@ -301,6 +329,7 @@ impl WindowMaterial {
                 &params,
                 &wanted.edge,
                 wanted.style.as_ref(),
+                wanted.elevated,
             )
             .is_ok();
         let res = self.session.query_result();
@@ -413,6 +442,25 @@ impl WindowMaterial {
         self.sync();
     }
 
+    /// 弹窗前景上屏前调用：让出最外圈，否则铺满窗口的底色会盖住引擎画的描边。
+    /// 没有浮起效果时什么也不做。
+    pub fn reveal_outline(&self, bgra: &mut [u8], size: (i32, i32), scale: f32) {
+        let outlined = self
+            .applied
+            .is_some_and(|a| a.elevated && has_menu_preset(self.surface_kind, self.role, a.kind))
+            && self
+                .last_result
+                .is_some_and(|r| r.actual == MaterialBackend::CompositionGlass);
+        if outlined {
+            clear_rim(
+                bgra,
+                size,
+                self.corner_radius_dip * scale,
+                outline_px(scale),
+            );
+        }
+    }
+
     /// 立即同步伴生材质几何与可见状态（用于首次 `ShowWindow` 后确保 `BackdropHost` 立即出现）。
     pub fn sync(&self) {
         if self.session.is_attached() {
@@ -512,7 +560,10 @@ impl WindowMaterial {
             WindowSurfaceKind::FloatingPopup => (
                 BlendPolicy::SingleLayerHost,
                 self.corner_radius_dip,
-                if cfg.shadow > 0 {
+                if has_menu_preset(self.surface_kind, self.role, effective_kind) {
+                    // 大于 0 会顶掉预设的阴影。
+                    0.0
+                } else if cfg.shadow > 0 {
                     cfg.shadow as f32
                 } else {
                     self.shadow_strength
@@ -633,6 +684,57 @@ mod tests {
         assert_eq!(with("aero").tint_strength, 60);
         let liquid = with("liquid_glass");
         assert_eq!((liquid.style, liquid.blur), (None, 90));
+    }
+
+    #[test]
+    fn menu_preset_covers_popup_roles_on_acrylic_only() {
+        use MaterialKind::*;
+        use WindowSurfaceKind::*;
+        for role in [SurfaceRole::Menu, SurfaceRole::Dialog, SurfaceRole::Tooltip] {
+            assert!(has_menu_preset(FloatingPopup, role, DesktopAcrylic));
+            assert!(has_menu_preset(FloatingPopup, role, PersistentAcrylic));
+            assert!(!has_menu_preset(FloatingPopup, role, LiquidGlass));
+            assert!(!has_menu_preset(Panel, role, DesktopAcrylic));
+        }
+        assert!(!has_menu_preset(
+            FloatingPopup,
+            SurfaceRole::MainPanel,
+            DesktopAcrylic
+        ));
+    }
+
+    #[test]
+    fn popups_leave_the_shadow_to_the_preset() {
+        let popup = |role, kind, shadow| {
+            let mat =
+                WindowMaterial::new_floating_unhidden(HWND::default(), role, 10.0, 22.0, false);
+            let cfg = MaterialConfig {
+                kind,
+                shadow,
+                ..MaterialConfig::default()
+            };
+            mat.build_glass_params(&cfg, kind, false).shadow_strength
+        };
+        // 设置里的阴影强度也不能顶掉预设。
+        assert_eq!(
+            popup(SurfaceRole::Menu, MaterialKind::DesktopAcrylic, 60),
+            0.0
+        );
+        assert_eq!(
+            popup(SurfaceRole::Tooltip, MaterialKind::PersistentAcrylic, 0),
+            0.0
+        );
+        assert_eq!(popup(SurfaceRole::Menu, MaterialKind::LiquidGlass, 0), 22.0);
+        assert_eq!(
+            popup(SurfaceRole::MainPanel, MaterialKind::DesktopAcrylic, 60),
+            60.0
+        );
+    }
+
+    #[test]
+    fn outline_width_rounds_like_the_engine() {
+        let px = [1.0, 1.25, 1.5, 1.75, 2.0].map(outline_px);
+        assert_eq!(px, [1, 1, 2, 2, 2]);
     }
 
     #[test]
