@@ -568,7 +568,7 @@ pub fn clear_rim(bgra: &mut [u8], (w, h): (i32, i32), radius: f32, rim: i32) {
         let edge = if y < band || y >= h - band { band } else { rim };
         let full = y < rim || y >= h - rim;
         let dy = (y as f32 + 0.5 - h as f32 * 0.5).abs() - hy;
-        for (x, px) in row.chunks_exact_mut(4).enumerate() {
+        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = x as i32;
             if !full && x >= edge && x < w - edge {
                 continue;
