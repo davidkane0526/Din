@@ -4,8 +4,8 @@ use super::controller::AppController;
 use super::{
     countdown, history_ui, image_editor, material_host, memory, pin, record_result, record_ui,
     screen_draw, settings_ui, stitch_ui, toast, translate_ui, ui_snapshot, updater,
-    TIMER_BG_UPDATE_CHECK, TIMER_IDLE_MAINTENANCE, TIMER_MATERIAL_PREWARM, WM_BG_UPDATE_DONE,
-    WM_LANGUAGE_CHANGED, WM_OPEN_UPDATE_SETTINGS,
+    TIMER_BG_UPDATE_CHECK, TIMER_IDLE_MAINTENANCE, TIMER_MATERIAL_PREWARM, TIMER_TRAY_RETRY,
+    WM_BG_UPDATE_DONE, WM_LANGUAGE_CHANGED, WM_OPEN_UPDATE_SETTINGS,
 };
 use crate::overlay::WM_CAPTURE_DONE;
 use din_core::HotkeyAction;
@@ -16,17 +16,28 @@ use din_core::{
     CMD_RESTORE_PIN, CMD_SCREEN_DRAW, CMD_SETTINGS, CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
 };
 use din_platform::{
-    hotkey_action, is_elevated, relaunch_as_admin, write_text_to_clipboard, WM_TRAY_ICON,
+    hotkey_action, is_elevated, relaunch_as_admin, taskbar_created_message, tray_retry_delay_ms,
+    write_text_to_clipboard, WM_TRAY_ICON,
 };
 use din_ui_core::archive;
 use std::cell::RefCell;
 use tracing::{error, info, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, GWLP_USERDATA,
-    WM_COMMAND, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER,
+    DefWindowProcW, GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, SetTimer,
+    GWLP_USERDATA, WM_COMMAND, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER,
 };
+
+fn restore_tray_icon(controller: &RefCell<AppController>, hwnd: HWND) {
+    match controller.try_borrow() {
+        Ok(c) => c.show_tray_icon(),
+        // 广播可能在处理别的消息时插进来，等那边做完再放图标。
+        Err(_) => unsafe {
+            SetTimer(hwnd, TIMER_TRAY_RETRY, tray_retry_delay_ms(0), None);
+        },
+    }
+}
 
 /// 切换界面语言后，已打开的窗口立即换成新语言，不用重启。
 pub fn refresh_all_languages() {
@@ -228,6 +239,18 @@ pub unsafe extern "system" fn controller_wnd_proc(
             LRESULT(0)
         }
         WM_TRAY_ICON => on_tray_icon(controller, hwnd, lparam),
+        WM_TIMER if wparam.0 == TIMER_TRAY_RETRY => {
+            restore_tray_icon(controller, hwnd);
+            LRESULT(0)
+        }
+        // 资源管理器重启后托盘是空的，把图标加回去。
+        _ if taskbar_created_message() == Some(msg) => {
+            if let Ok(c) = controller.try_borrow() {
+                c.tray_attempts.set(0);
+            }
+            restore_tray_icon(controller, hwnd);
+            LRESULT(0)
+        }
         WM_COMMAND => on_command(controller, hwnd, wparam),
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }

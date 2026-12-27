@@ -43,6 +43,6 @@ pub use save::{
     save_png_with_dialog,
 };
 pub use snap::{snap_reports, SnapTracker};
-pub use tray::{TrayIcon, WM_TRAY_ICON};
+pub use tray::{taskbar_created_message, tray_retry_delay_ms, TrayIcon, WM_TRAY_ICON};
 pub use user_settings::{apply_auto_start, read_custom_data_dir, write_custom_data_dir};
 pub use window::enumerate_visible_windows;

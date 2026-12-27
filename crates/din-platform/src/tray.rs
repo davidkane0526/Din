@@ -1,8 +1,10 @@
 use din_core::{tr, trf, Tray};
+use std::cell::RefCell;
 use std::mem::size_of;
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 
-use windows::core::PCWSTR;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
@@ -11,13 +13,14 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NOSOUND, NIIF_USER, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, NOTIFY_ICON_DATA_FLAGS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    GetSystemMetrics, LoadImageW, PostMessageW, SetForegroundWindow, TrackPopupMenu, HICON,
-    ICONINFO, IMAGE_ICON, LR_DEFAULTCOLOR, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_NULL, WM_USER,
+    AppendMenuW, ChangeWindowMessageFilterEx, CreateIconIndirect, CreatePopupMenu, DestroyIcon,
+    DestroyMenu, GetCursorPos, GetSystemMetrics, LoadImageW, PostMessageW, RegisterWindowMessageW,
+    SetForegroundWindow, TrackPopupMenu, HICON, ICONINFO, IMAGE_ICON, LR_DEFAULTCOLOR, MF_GRAYED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MSGFLT_ALLOW, SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, WM_NULL, WM_USER,
 };
 
 use crate::error::PlatformError;
@@ -29,38 +32,76 @@ use din_core::{
 };
 
 pub const WM_TRAY_ICON: u32 = WM_USER + 101;
+
+/// 资源管理器重建任务栏后广播的消息，各程序要在这时把托盘图标加回去。
+///
+/// 主屏缩放变化时也会广播，那时图标还在。注册失败返回 `None`。
+pub fn taskbar_created_message() -> Option<u32> {
+    static MSG: OnceLock<u32> = OnceLock::new();
+    let msg = *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
+    (msg != 0).then_some(msg)
+}
+
+/// 第 `attempt` 次（从 0 起）添加失败后，隔多久再试：从 1 秒起翻倍，最长一分钟。
+pub fn tray_retry_delay_ms(attempt: u32) -> u32 {
+    (1_000 << attempt.min(6)).min(60_000)
+}
+
+/// 以管理员身份运行时，系统会拦下资源管理器（普通权限）发来的广播，要为这个窗口单独放行。
+fn allow_taskbar_created(hwnd: HWND) {
+    let Some(msg) = taskbar_created_message() else {
+        return;
+    };
+    if let Err(err) = unsafe { ChangeWindowMessageFilterEx(hwnd, msg, MSGFLT_ALLOW, None) } {
+        tracing::warn!("failed to allow TaskbarCreated: {err}");
+    }
+}
+
 pub struct TrayIcon {
     hwnd: HWND,
     id: u32,
     icon: HICON,
+    /// 重建图标时要原样带上。
+    tooltip: RefCell<String>,
 }
 
 impl TrayIcon {
+    /// 准备托盘图标，还没有放进托盘，随后调用 [`TrayIcon::show`]。
     pub fn create(hwnd: HWND, tooltip: &str) -> Result<Self, PlatformError> {
         let icon = create_app_icon()?;
-        let mut nid = NOTIFYICONDATAW {
+        allow_taskbar_created(hwnd);
+        Ok(Self {
+            hwnd,
+            id: 1,
+            icon,
+            tooltip: RefCell::new(tooltip.to_string()),
+        })
+    }
+
+    /// 保证图标在托盘里：已经在就更新，不在就添加。
+    ///
+    /// 资源管理器还没启动或正忙时返回 `false`，由调用方稍后再试。
+    #[must_use]
+    pub fn show(&self) -> bool {
+        let mut nid = self.data(NIF_MESSAGE | NIF_ICON | NIF_TIP);
+        nid.uCallbackMessage = WM_TRAY_ICON;
+        nid.hIcon = self.icon;
+        fill_wide(&mut nid.szTip, &self.tooltip.borrow());
+        // 图标已在时再添加会失败；添加超时但其实成功了，下次也能靠更新认出来。
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool()
+                || Shell_NotifyIconW(NIM_ADD, &nid).as_bool()
+        }
+    }
+
+    fn data(&self, flags: NOTIFY_ICON_DATA_FLAGS) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: hwnd,
-            uID: 1,
-            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-            uCallbackMessage: WM_TRAY_ICON,
-            hIcon: icon,
+            hWnd: self.hwnd,
+            uID: self.id,
+            uFlags: flags,
             ..Default::default()
-        };
-
-        for (dst, src) in nid.szTip.iter_mut().zip(tooltip.encode_utf16()) {
-            *dst = src;
         }
-
-        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid).as_bool() };
-        if !ok {
-            unsafe {
-                let _ = DestroyIcon(icon);
-            }
-            return Err(PlatformError::Win32(windows::core::Error::from_win32()));
-        }
-
-        Ok(Self { hwnd, id: 1, icon })
     }
 
     pub fn show_context_menu(hwnd: HWND, state: &TrayMenuState<'_>) {
@@ -286,61 +327,39 @@ impl TrayIcon {
 
 impl Tray for TrayIcon {
     fn set_tooltip(&self, tooltip: &str) {
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: self.hwnd,
-            uID: self.id,
-            uFlags: NIF_TIP,
-            ..Default::default()
-        };
-        for (dst, src) in nid.szTip.iter_mut().zip(tooltip.encode_utf16()) {
-            *dst = src;
-        }
+        *self.tooltip.borrow_mut() = tooltip.to_string();
+        let mut nid = self.data(NIF_TIP);
+        fill_wide(&mut nid.szTip, tooltip);
         unsafe {
             let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 
     fn notify(&self, title: &str, message: &str) -> bool {
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: self.hwnd,
-            uID: self.id,
-            uFlags: NIF_INFO,
-            dwInfoFlags: NIIF_USER | NIIF_NOSOUND,
-            hBalloonIcon: self.icon,
-            ..Default::default()
-        };
-        let title_limit = nid.szInfoTitle.len() - 1;
-        let message_limit = nid.szInfo.len() - 1;
-        for (dst, src) in nid.szInfoTitle[..title_limit]
-            .iter_mut()
-            .zip(title.encode_utf16())
-        {
-            *dst = src;
-        }
-        for (dst, src) in nid.szInfo[..message_limit]
-            .iter_mut()
-            .zip(message.encode_utf16())
-        {
-            *dst = src;
-        }
+        let mut nid = self.data(NIF_INFO);
+        nid.dwInfoFlags = NIIF_USER | NIIF_NOSOUND;
+        nid.hBalloonIcon = self.icon;
+        fill_wide(&mut nid.szInfoTitle, title);
+        fill_wide(&mut nid.szInfo, message);
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool() }
     }
 }
 
 impl Drop for TrayIcon {
     fn drop(&mut self) {
-        let nid = NOTIFYICONDATAW {
-            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: self.hwnd,
-            uID: self.id,
-            ..Default::default()
-        };
+        let nid = self.data(NOTIFY_ICON_DATA_FLAGS(0));
         unsafe {
             let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
             let _ = DestroyIcon(self.icon);
         }
+    }
+}
+
+/// 写入定长的宽字符缓冲，放不下就截断，结尾留一个 0。
+fn fill_wide(buf: &mut [u16], text: &str) {
+    let room = buf.len() - 1;
+    for (dst, src) in buf[..room].iter_mut().zip(text.encode_utf16()) {
+        *dst = src;
     }
 }
 
@@ -445,6 +464,97 @@ fn render_tray_emblem(bgra: &mut [u8], size: usize) {
             bgra[idx + 1] = g;
             bgra[idx + 2] = r;
             bgra[idx + 3] = alpha;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, CHANGEFILTERSTRUCT, MSGFLTINFO_ALREADYALLOWED_FORWND,
+        WINDOW_EX_STYLE, WS_POPUP,
+    };
+
+    fn window() -> HWND {
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("Static"),
+                w!("din tray test"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        }
+    }
+
+    #[test]
+    fn retry_backs_off_to_a_minute() {
+        let delays: Vec<u32> = (0..8).map(tray_retry_delay_ms).collect();
+        assert_eq!(
+            delays,
+            [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]
+        );
+        assert_eq!(tray_retry_delay_ms(u32::MAX), 60_000);
+    }
+
+    #[test]
+    fn long_text_keeps_the_terminator() {
+        let mut buf = [0u16; 4];
+        fill_wide(&mut buf, "abcdef");
+        assert_eq!(buf, [97, 98, 99, 0]);
+    }
+
+    #[test]
+    fn taskbar_broadcast_is_allowed_through() {
+        let hwnd = window();
+        let tray = TrayIcon::create(hwnd, "Din test").unwrap();
+        // 再放行一次，系统会说明这个窗口已经放行过。
+        let mut status = CHANGEFILTERSTRUCT {
+            cbSize: size_of::<CHANGEFILTERSTRUCT>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            ChangeWindowMessageFilterEx(
+                hwnd,
+                taskbar_created_message().unwrap(),
+                MSGFLT_ALLOW,
+                Some(&mut status),
+            )
+            .unwrap();
+            drop(tray);
+            let _ = DestroyWindow(hwnd);
+        }
+        assert_eq!(status.ExtStatus, MSGFLTINFO_ALREADYALLOWED_FORWND);
+    }
+
+    #[test]
+    fn lost_icon_comes_back() {
+        let hwnd = window();
+        let tray = TrayIcon::create(hwnd, "Din test").unwrap();
+        if tray.show() {
+            assert!(tray.show(), "图标还在时也算成功");
+            let gone = tray.data(NOTIFY_ICON_DATA_FLAGS(0));
+            unsafe {
+                assert!(Shell_NotifyIconW(NIM_DELETE, &gone).as_bool());
+                assert!(!Shell_NotifyIconW(NIM_MODIFY, &tray.data(NIF_TIP)).as_bool());
+            }
+            assert!(tray.show());
+            assert!(unsafe { Shell_NotifyIconW(NIM_MODIFY, &tray.data(NIF_TIP)) }.as_bool());
+        } else {
+            println!("没有任务栏，跳过");
+        }
+        drop(tray);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
         }
     }
 }

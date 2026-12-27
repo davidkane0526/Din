@@ -3,7 +3,7 @@
 use super::messages::refresh_all_materials;
 use super::{
     history_ui, material_host, memory, pin, record_ui, screen_draw, stitch_ui, toast, translate_ui,
-    updater, CHANNEL_CHECK_DELAY_MS, TIMER_BG_UPDATE_CHECK, WM_LANGUAGE_CHANGED,
+    updater, CHANNEL_CHECK_DELAY_MS, TIMER_BG_UPDATE_CHECK, TIMER_TRAY_RETRY, WM_LANGUAGE_CHANGED,
 };
 use crate::config::AppConfig;
 use crate::history::HistoryStore;
@@ -14,12 +14,13 @@ use crate::settings_ui::ActiveHotkeys;
 use din_core::{tr, trf, virtual_bounds, CapturedFrame, LazyPng, PhysicalPoint, PhysicalRect};
 use din_core::{ScreenCapture, Tray};
 use din_platform::{
-    save_png_with_dialog, write_bitmap_with_lazy_png, write_text_to_clipboard, ClipboardBitmap,
-    SnapTracker, TrayIcon, WindowHotkeys,
+    save_png_with_dialog, tray_retry_delay_ms, write_bitmap_with_lazy_png, write_text_to_clipboard,
+    ClipboardBitmap, SnapTracker, TrayIcon, WindowHotkeys,
 };
 use din_ui_core::archive::{self, ArchiveJob};
 use din_ui_core::hotkeys::Hotkeys;
 use din_ui_core::pin_viewport::PinViewport;
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,6 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, KillTimer, PostMessa
 pub struct AppController {
     pub hwnd: HWND,
     pub tray: TrayIcon,
+    /// 托盘图标连续几次没放上去，决定下次隔多久再试。
+    pub tray_attempts: Cell<u32>,
     pub hotkeys: Hotkeys<WindowHotkeys>,
     pub overlay: Option<ActiveOverlay>,
     pub overlay_quick_copy: bool,
@@ -49,6 +52,28 @@ impl AppController {
             return None;
         }
         Some(info.latest)
+    }
+
+    /// 把托盘图标放上去；任务栏还没准备好时定时再试，直到成功。
+    pub fn show_tray_icon(&self) {
+        unsafe {
+            if self.tray.show() {
+                let _ = KillTimer(self.hwnd, TIMER_TRAY_RETRY);
+                self.tray_attempts.set(0);
+                return;
+            }
+            let attempt = self.tray_attempts.get();
+            if attempt == 0 {
+                warn!("failed to add tray icon, will retry");
+            }
+            self.tray_attempts.set(attempt.saturating_add(1));
+            SetTimer(
+                self.hwnd,
+                TIMER_TRAY_RETRY,
+                tray_retry_delay_ms(attempt),
+                None,
+            );
+        }
     }
 
     pub fn refresh_tray_tooltip(&self) {
