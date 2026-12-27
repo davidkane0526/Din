@@ -114,12 +114,9 @@ pub enum DropdownId {
     MaterialBrightness(bool),
     MaterialLuminosity(bool),
     MaterialShadow(bool),
-    MaterialEdgeThickness(bool),
     MaterialStyleThickness(bool),
     MaterialStyleAccent(bool),
     MaterialStyleFill(bool),
-    MaterialEdgeLight(bool),
-    MaterialEdgeIntensity(bool),
     MaterialBlendPolicy(bool),
     FloatingDockLayout,
     HistoryLimit,
@@ -388,13 +385,10 @@ pub fn dropdown_option_count(dd_id: DropdownId) -> usize {
         DropdownId::MaterialBrightness(_) => MATERIAL_BRIGHTNESS_OPTIONS.len(),
         DropdownId::MaterialLuminosity(_) => MATERIAL_LUMINOSITY_OPTIONS.len(),
         DropdownId::MaterialShadow(_) => MATERIAL_SHADOW_OPTIONS.len(),
-        DropdownId::MaterialEdgeThickness(_) => MATERIAL_EDGE_THICKNESS_OPTIONS.len(),
         DropdownId::MaterialStyleThickness(_) => MATERIAL_STYLE_THICKNESS_OPTIONS.len(),
         DropdownId::MaterialStyleAccent(_) | DropdownId::MaterialStyleFill(_) => {
             MATERIAL_STYLE_PERCENT_OPTIONS.len()
         }
-        DropdownId::MaterialEdgeLight(_) => MATERIAL_EDGE_LIGHT_OPTIONS.len(),
-        DropdownId::MaterialEdgeIntensity(_) => MATERIAL_EDGE_INTENSITY_OPTIONS.len(),
         DropdownId::PinGlowBrightness => PIN_GLOW_BRIGHTNESS_OPTIONS.len(),
         DropdownId::AnnoThickness => ANNO_THICKNESS_OPTIONS.len(),
         DropdownId::AnnoTextSize => ANNO_TEXT_SIZE_OPTIONS.len(),
@@ -529,14 +523,14 @@ mod tests {
         for kind in ["desktop_acrylic", "persistent_acrylic", "mica", "mica_alt"] {
             let r = rows(kind);
             assert!(r.style && r.style_accent && !r.optics && !r.tinting && !r.blend);
-            assert_eq!(r.count(), 10, "{kind}");
+            assert_eq!(r.count(), 7, "{kind}");
         }
         let aero = rows("aero");
         assert!(aero.style && aero.tinting && !aero.optics && aero.blend);
         let liquid = rows("liquid_glass");
         assert!(!liquid.style && liquid.optics && liquid.tinting && !liquid.luminosity);
         let blur = rows("gaussian_blur");
-        assert!(!blur.shape && blur.optics && blur.luminosity && !blur.blend);
+        assert!(!blur.shadow && blur.optics && blur.luminosity && !blur.blend);
         cfg.set_material_tint(false, "auto");
         cfg.set_material_kind(false, "desktop_acrylic");
         assert!(!MaterialRows::of(&cfg.material_set(false)).style_accent);
@@ -564,9 +558,6 @@ mod tests {
             assert!(MATERIAL_LUMINOSITY_OPTIONS
                 .iter()
                 .any(|(v, _)| *v == set.luminosity));
-            assert!(MATERIAL_EDGE_INTENSITY_OPTIONS
-                .iter()
-                .any(|(v, _)| *v == set.edge_intensity));
         }
     }
 }
