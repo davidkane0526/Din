@@ -147,17 +147,6 @@ pub const MATERIAL_SHADOW_OPTIONS: [(u32, &str); 6] = [
     (100, "100%"),
 ];
 
-pub const MATERIAL_EDGE_THICKNESS_OPTIONS: [(u32, Tr); 8] = [
-    (0, Tr("关", "Off")),
-    (2, Tr::same("2 DIP")),
-    (3, Tr::same("3 DIP")),
-    (4, Tr::same("4 DIP")),
-    (6, Tr::same("6 DIP")),
-    (8, Tr::same("8 DIP")),
-    (12, Tr::same("12 DIP")),
-    (16, Tr::same("16 DIP")),
-];
-
 /// 材质厚度：四个名称对应 DKMaterial 的预设档位。
 pub const MATERIAL_STYLE_THICKNESS_OPTIONS: [(u32, Tr); 7] = [
     (0, Tr("超薄", "Thinnest")),
@@ -199,10 +188,8 @@ pub struct MaterialRows {
     /// 染色与叠层，Aero 主窗口也用。
     pub tinting: bool,
     pub luminosity: bool,
-    /// 阴影、玻璃厚度。
-    pub shape: bool,
-    /// 光照方向与边缘高光，厚度为 0 时没有边可照。
-    pub edge_light: bool,
+    /// 阴影。玻璃厚度、光照方向和边缘高光不在设置页提供，只读配置文件里的取值。
+    pub shadow: bool,
     pub blend: bool,
 }
 
@@ -211,7 +198,6 @@ impl MaterialRows {
         let kind = set.kind;
         let style = crate::appearance::uses_style(din_core::MaterialKind::from_key(kind));
         let optics = matches!(kind, "liquid_glass" | "gaussian_blur");
-        let shape = !matches!(kind, "alpha" | "solid" | "gaussian_blur");
         Self {
             base: kind != "solid",
             style,
@@ -220,8 +206,7 @@ impl MaterialRows {
             tinting: optics || kind == "aero",
             // DKMaterial 不支持高斯模糊，由截图浮层的软件模糊绘制，会用到系统亮度。
             luminosity: kind == "gaussian_blur",
-            shape,
-            edge_light: shape && set.edge_thickness > 0,
+            shadow: !matches!(kind, "alpha" | "solid" | "gaussian_blur"),
             // 悬浮窗口固定单层直出，其余材质的主窗口不读混合策略。
             blend: matches!(kind, "liquid_glass" | "aero"),
         }
@@ -234,33 +219,10 @@ impl MaterialRows {
             + 3 * i32::from(self.optics)
             + 2 * i32::from(self.tinting)
             + i32::from(self.luminosity)
-            + 2 * i32::from(self.shape)
-            + 2 * i32::from(self.edge_light)
+            + i32::from(self.shadow)
             + i32::from(self.blend)
     }
 }
-
-/// 光照方向：滑杆从正上方顺时针转一圈。
-pub const MATERIAL_EDGE_LIGHT_OPTIONS: [(u32, Tr); 8] = [
-    (0, Tr("上方", "Top")),
-    (45, Tr("右上", "Top right")),
-    (90, Tr("右侧", "Right")),
-    (135, Tr("右下", "Bottom right")),
-    (180, Tr("下方", "Bottom")),
-    (225, Tr("左下", "Bottom left")),
-    (270, Tr("左侧", "Left")),
-    (315, Tr("左上", "Top left")),
-];
-
-pub const MATERIAL_EDGE_INTENSITY_OPTIONS: [(u32, &str); 7] = [
-    (25, "25%"),
-    (50, "50%"),
-    (75, "75%"),
-    (100, "100%"),
-    (125, "125%"),
-    (150, "150%"),
-    (200, "200%"),
-];
 
 pub const MATERIAL_BLEND_POLICY_OPTIONS: [(&str, Tr); 3] = [
     ("multi_layer", Tr("多层合成", "Layered")),

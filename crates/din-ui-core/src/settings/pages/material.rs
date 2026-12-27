@@ -3,8 +3,7 @@
 use super::super::controls::PageCtx;
 use super::super::{
     DropdownId, MaterialRows, MATERIAL_BLEND_POLICY_OPTIONS, MATERIAL_BLUR_OPTIONS,
-    MATERIAL_BRIGHTNESS_OPTIONS, MATERIAL_EDGE_INTENSITY_OPTIONS, MATERIAL_EDGE_LIGHT_OPTIONS,
-    MATERIAL_EDGE_THICKNESS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
+    MATERIAL_BRIGHTNESS_OPTIONS, MATERIAL_KIND_OPTIONS, MATERIAL_LUMINOSITY_OPTIONS,
     MATERIAL_OPACITY_OPTIONS, MATERIAL_OVERLAY_OPTIONS, MATERIAL_SATURATION_OPTIONS,
     MATERIAL_SHADOW_OPTIONS, MATERIAL_STYLE_PERCENT_OPTIONS, MATERIAL_STYLE_THICKNESS_OPTIONS,
     MATERIAL_TINT_OPTIONS, MATERIAL_TINT_STRENGTH_OPTIONS,
@@ -217,66 +216,12 @@ pub fn render_material_set_card(
             "{}%"
         );
     }
-    if rows.shape {
+    if rows.shadow {
         slider!(
             tr!("阴影强度", "Shadow strength"),
             DropdownId::MaterialShadow(dark),
             MATERIAL_SHADOW_OPTIONS,
             set.shadow,
-            "{}%"
-        );
-        // 玻璃厚度（DKMaterial 立体边）：桌面亚克力、液态玻璃、常驻亚克力有效。
-        {
-            let label = MATERIAL_EDGE_THICKNESS_OPTIONS
-                .iter()
-                .find(|(v, _)| *v == set.edge_thickness)
-                .map(|(_, l)| l.text())
-                .unwrap_or("4 DIP");
-            let idx = MATERIAL_EDGE_THICKNESS_OPTIONS
-                .iter()
-                .position(|(v, _)| *v == set.edge_thickness)
-                .unwrap_or(3);
-            ctx.slider_row(
-                ry,
-                tr!("玻璃厚度", "Glass thickness"),
-                None,
-                DropdownId::MaterialEdgeThickness(dark),
-                MATERIAL_EDGE_THICKNESS_OPTIONS.len(),
-                idx,
-                label,
-                ry < last_row_y,
-            );
-            ry += pt.row_h;
-        }
-    }
-    if rows.edge_light {
-        {
-            let label = MATERIAL_EDGE_LIGHT_OPTIONS
-                .iter()
-                .find(|(v, _)| *v == set.edge_light)
-                .map(|(_, l)| l.text())
-                .unwrap_or(tr!("左上", "Top left"));
-            let idx = MATERIAL_EDGE_LIGHT_OPTIONS
-                .iter()
-                .position(|(v, _)| *v == set.edge_light)
-                .unwrap_or(7);
-            ctx.slider_row(
-                ry,
-                tr!("光照方向", "Light direction"),
-                None,
-                DropdownId::MaterialEdgeLight(dark),
-                MATERIAL_EDGE_LIGHT_OPTIONS.len(),
-                idx,
-                label,
-                ry < last_row_y,
-            );
-            ry += pt.row_h;
-        }
-        slider!(
-            tr!("边缘高光", "Edge highlight"),
-            DropdownId::MaterialEdgeIntensity(dark),
-            MATERIAL_EDGE_INTENSITY_OPTIONS,
-            set.edge_intensity,
             "{}%"
         );
     }

@@ -184,33 +184,6 @@ impl AppConfig {
         }
     }
 
-    pub fn set_material_edge_thickness(&mut self, dark: bool, val: u32) {
-        let v = val.clamp(0, 16);
-        if dark {
-            self.dark_material_edge_thickness = v;
-        } else {
-            self.material_edge_thickness = v;
-        }
-    }
-
-    pub fn set_material_edge_light(&mut self, dark: bool, val: u32) {
-        let v = val % 360;
-        if dark {
-            self.dark_material_edge_light = v;
-        } else {
-            self.material_edge_light = v;
-        }
-    }
-
-    pub fn set_material_edge_intensity(&mut self, dark: bool, val: u32) {
-        let v = val.clamp(0, 200);
-        if dark {
-            self.dark_material_edge_intensity = v;
-        } else {
-            self.material_edge_intensity = v;
-        }
-    }
-
     pub fn set_material_style_thickness(&mut self, dark: bool, val: u32) {
         let v = val.min(100);
         if dark {

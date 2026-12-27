@@ -133,11 +133,6 @@ impl SettingsModel {
                 self.config.set_material_shadow(dark, v);
                 ChoiceEffect::material(ChoiceNotice::Material { dark })
             }
-            DropdownId::MaterialEdgeThickness(dark) => {
-                let &(v, _) = MATERIAL_EDGE_THICKNESS_OPTIONS.get(idx)?;
-                self.config.set_material_edge_thickness(dark, v);
-                ChoiceEffect::material(ChoiceNotice::Material { dark })
-            }
             DropdownId::MaterialStyleThickness(dark) => {
                 let &(v, _) = MATERIAL_STYLE_THICKNESS_OPTIONS.get(idx)?;
                 self.config.set_material_style_thickness(dark, v);
@@ -151,16 +146,6 @@ impl SettingsModel {
             DropdownId::MaterialStyleFill(dark) => {
                 let &(v, _) = MATERIAL_STYLE_PERCENT_OPTIONS.get(idx)?;
                 self.config.set_material_style_fill(dark, v);
-                ChoiceEffect::material(ChoiceNotice::Material { dark })
-            }
-            DropdownId::MaterialEdgeLight(dark) => {
-                let &(v, _) = MATERIAL_EDGE_LIGHT_OPTIONS.get(idx)?;
-                self.config.set_material_edge_light(dark, v);
-                ChoiceEffect::material(ChoiceNotice::Material { dark })
-            }
-            DropdownId::MaterialEdgeIntensity(dark) => {
-                let &(v, _) = MATERIAL_EDGE_INTENSITY_OPTIONS.get(idx)?;
-                self.config.set_material_edge_intensity(dark, v);
                 ChoiceEffect::material(ChoiceNotice::Material { dark })
             }
             DropdownId::MaterialBlendPolicy(dark) => {
