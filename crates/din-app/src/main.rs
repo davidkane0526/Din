@@ -70,7 +70,7 @@ use din_ui_core::hotkeys::Hotkeys;
 use din_ui_core::{
     canvas, color_picker, config, history, render, session, size_editor, text, theme,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use tracing::{error, info, warn};
 use windows::core::w;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
@@ -90,6 +90,8 @@ const BG_UPDATE_CHECK_DELAY_MS: u32 = 6_000;
 /// 切换更新通道后稍等再检查，来回切换时只查最后一次。
 const CHANNEL_CHECK_DELAY_MS: u32 = 800;
 const TIMER_MATERIAL_PREWARM: usize = 0x4103;
+/// 托盘图标没放上去时，隔一会儿再试。
+const TIMER_TRAY_RETRY: usize = 0x4104;
 
 /// 启动后稍等托盘就绪再预热材质管线，避免和冷启动抢资源，
 /// 又赶在用户第一次打开右键菜单/设置中心之前完成首次合成初始化。
@@ -261,6 +263,7 @@ fn run_app() -> Result<(), PlatformError> {
     let controller = Box::new(RefCell::new(AppController {
         hwnd,
         tray,
+        tray_attempts: Cell::new(0),
         hotkeys,
         overlay: None,
         overlay_quick_copy: false,
@@ -292,6 +295,8 @@ fn run_app() -> Result<(), PlatformError> {
     if ui_snapshot::enabled() {
         snapshot_script::start(hwnd);
     }
+    // 开机自启时任务栏可能还没准备好，放不上去就稍后再试，不影响快捷键。
+    unsafe { &*controller_ptr }.borrow().show_tray_icon();
     if !unsafe { &*controller_ptr }.borrow().tray.notify(
         tr!("Din 已启动", "Din is running"),
         tr!(
@@ -320,6 +325,7 @@ fn run_app() -> Result<(), PlatformError> {
         let _ = KillTimer(hwnd, TIMER_IDLE_MAINTENANCE);
         let _ = KillTimer(hwnd, TIMER_BG_UPDATE_CHECK);
         let _ = KillTimer(hwnd, TIMER_MATERIAL_PREWARM);
+        let _ = KillTimer(hwnd, TIMER_TRAY_RETRY);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = DestroyWindow(hwnd);
         drop(Box::from_raw(controller_ptr));
