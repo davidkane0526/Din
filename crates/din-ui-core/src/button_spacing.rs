@@ -436,7 +436,9 @@ mod tests {
         // beta.17 回归：模型校正量在 scale=1 时取整为 0、方向还与实测
         // 相反，tooltip 墨迹中心偏下约 1px。实测校正整数平移后墨迹
         // 中心残差 ≤0.5px；方向随字体而定（雅黑偏下需上移，文泉驿
-        // 本就接近居中），Windows/雅黑下各 scale 都应非零且向上。
+        // 本就接近居中）。Windows/雅黑 scale=1 必须非零向上（beta.17
+        // 回归点）；其他 scale 条高奇偶不同，墨迹行留白可能本就对称
+        // （如 125% 条高 36、留白 10/10），只要求不向下校正。
         let cases = [
             (
                 "描边：点一下或按住滑过几块，滚轮换层",
@@ -474,7 +476,10 @@ mod tests {
             let pill_h = capsule_height(TextStyle::UiBodySemibold, scale);
             let pill_dy = ink_center_dy("已复制到剪贴板", TextStyle::UiBodySemibold, scale, pill_h);
             #[cfg(windows)]
-            assert!(pill_dy < 0, "scale={scale} pill_dy={pill_dy}");
+            assert!(
+                pill_dy < 0 || scale != 1.0 && pill_dy <= 0,
+                "scale={scale} pill_dy={pill_dy}"
+            );
             // 非 Windows 字体方向不定，只要求量得到且平移量合理。
             #[cfg(not(windows))]
             assert!(key_dy.abs() <= 2 && pill_dy.abs() <= 3);
