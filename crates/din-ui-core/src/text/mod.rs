@@ -299,10 +299,10 @@ pub fn ink_center_correction(
             // 平移、字形又被网格拟合吸附到像素行，视觉留白对称与否由
             // 墨迹占的行决定。雅黑 13 号实测设计中心只偏下 0.2px，
             // 但墨迹行 9..20、上/下留白 9/7，仍明显偏下；行中心
-            // 校正给出 -1px，上/下留白变为 8/8。行界取墨迹界内侧
-            // 半像素处（覆盖率过半的行才算有墨）。
-            let top_row = (top - 0.5).ceil();
-            let bottom_row = (bottom - 0.5).floor();
+            // 校正给出 -1px，上/下留白变为 8/8。行界按任意覆盖取
+            // （墨迹界触及的行都算有墨，与快照像素量测口径一致）。
+            let top_row = top.floor();
+            let bottom_row = bottom.ceil() - 1.0;
             if bottom_row < top_row {
                 return None;
             }
