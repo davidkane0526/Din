@@ -745,8 +745,10 @@ mod tests {
         let mut m = DockModel::new(desktop, primary, 1.0, DockOrientation::Vertical);
         // 一笔从副屏（本地 100）跨过接缝画到主屏（本地 2000），点列不被钳制。
         m.state.begin_pointer(PhysicalPoint::new(100, 100), 0);
-        m.state.move_pointer(PhysicalPoint::new(1900, 100), false, 1);
-        m.state.move_pointer(PhysicalPoint::new(2000, 100), false, 2);
+        m.state
+            .move_pointer(PhysicalPoint::new(1900, 100), false, 1);
+        m.state
+            .move_pointer(PhysicalPoint::new(2000, 100), false, 2);
         assert!(m.state.end_pointer());
         assert_eq!(m.state.items.len(), 1);
         let before = format!("{:?}", m.state.items[0]);
