@@ -281,6 +281,14 @@ pub fn ink_center_correction(
             {
                 return None;
             }
+            // 绘制时基线会被网格拟合吸附到整数像素（DirectWrite DEFAULT
+            // 渲染模式 / portable 取整基线），设计墨迹界不含这一步：
+            // beta.17 快照里墨迹行 9..20、上/下留白 9/7，设计中心却只
+            // 偏下不到半像素，吸附把整行又往下推。校正须按吸附后的
+            // 实际墨迹位置算，否则取整后仍为 0、视觉上继续偏下。
+            let snap = baseline.round() - baseline;
+            let (ink_top, ink_bottom, baseline) =
+                (ink_top + snap, ink_bottom + snap, baseline + snap);
             // 视觉中心以字身主体为准：g/y 降部、全角标点尾巴等稀疏笔画
             // 会把全文墨迹界中心拉偏（英文文案实测多偏约 1px），故上下界
             // 钳制在字身主体范围内（基线上 1.0em、基线下 0.10em），
