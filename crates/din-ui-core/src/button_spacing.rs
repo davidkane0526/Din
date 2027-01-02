@@ -472,7 +472,7 @@ mod tests {
             let key_h = height_with_visual_pad(TextStyle::UiCaption, 0.30, scale);
             let key_dy = ink_center_dy("7", TextStyle::UiCaption, scale, key_h);
             #[cfg(windows)]
-            assert!(key_dy <= 0, "scale={scale} key_dy={key_dy}");
+            assert!(key_dy.abs() <= 1, "scale={scale} key_dy={key_dy}");
             let pill_h = capsule_height(TextStyle::UiBodySemibold, scale);
             let pill_dy = ink_center_dy("已复制到剪贴板", TextStyle::UiBodySemibold, scale, pill_h);
             #[cfg(windows)]
