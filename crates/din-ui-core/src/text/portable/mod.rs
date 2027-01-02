@@ -37,6 +37,13 @@ fn weight_role(bold: bool) -> Role {
     }
 }
 
+/// 行盒高与基线位置（物理 px），来自 ab_glyph ascent/descent。
+pub fn line_metrics(style: TextStyle, scale: f32) -> Option<(f32, f32)> {
+    let setter = setter(style, scale)?;
+    let (ascent, descent) = setter.ascent_descent();
+    Some((ascent + descent, ascent))
+}
+
 pub fn measure_text_width(text: &str, style: TextStyle, scale: f32) -> f32 {
     if text.is_empty() {
         return 0.0;

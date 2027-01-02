@@ -11,7 +11,13 @@ fn preview_metrics_supports_vertical_and_horizontal_growth() {
     let rect = PhysicalRect::new(400, 300, 600, 400);
     let bar = PhysicalRect::new(450, 710, 460, 50);
 
-    let v = PreviewMetrics::compute(rect, StitchDirection::Vertical, 1.0, bar, 1920, 1080);
+    let v = PreviewMetrics::compute(
+        rect,
+        StitchDirection::Vertical,
+        1.0,
+        bar,
+        PhysicalRect::new(0, 0, 1920, 1080),
+    );
     assert!(v.x + v.width <= rect.x);
     let (_, y1, w1, h1) = v.desired_rect(600, 400, 1.0);
     let (_, y2, w2, h2) = v.desired_rect(600, 1200, 1.0);
@@ -19,7 +25,13 @@ fn preview_metrics_supports_vertical_and_horizontal_growth() {
     assert!(h2 > h1);
     assert!(y2 < y1);
 
-    let h = PreviewMetrics::compute(rect, StitchDirection::Horizontal, 1.0, bar, 1920, 1080);
+    let h = PreviewMetrics::compute(
+        rect,
+        StitchDirection::Horizontal,
+        1.0,
+        bar,
+        PhysicalRect::new(0, 0, 1920, 1080),
+    );
     assert!(h.y + h.height <= rect.y);
     let (hx1, hy1, hw1, hh1) = h.desired_rect(600, 400, 1.0);
     let (hx2, hy2, hw2, hh2) = h.desired_rect(1800, 400, 1.0);
@@ -91,4 +103,21 @@ fn auto_scroll_driver_locks_smooth_mode_and_falls_back_to_send_input() {
         }
     }
     assert!(escalated);
+}
+
+#[test]
+fn preview_metrics_stays_on_a_negative_coordinate_screen() {
+    // 选区在左侧副屏（负坐标，底部任务栏占 40px）：预览停靠在选区左侧且不越工作区。
+    let work = PhysicalRect::new(-1920, 0, 1920, 1040);
+    let rect = PhysicalRect::new(-1200, 300, 600, 400);
+    let bar = PhysicalRect::new(-1150, 710, 460, 50);
+    let v = PreviewMetrics::compute(rect, StitchDirection::Vertical, 1.0, bar, work);
+    assert!(v.x >= work.x + 8 && v.x + v.width <= rect.x);
+    assert!(v.y >= work.y + 8 && v.bottom_anchor <= work.bottom() - 8);
+    let (_, top, _, _) = v.desired_rect(600, 4000, 1.0);
+    assert!(top >= work.y + 8);
+
+    let h = PreviewMetrics::compute(rect, StitchDirection::Horizontal, 1.0, bar, work);
+    assert!(h.x >= work.x + 8 && h.x + h.max_width <= work.right() - 8);
+    assert!(h.y >= work.y + 8 && h.y + h.height <= work.bottom() - 8);
 }

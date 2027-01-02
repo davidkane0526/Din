@@ -2,6 +2,7 @@
 
 use super::super::{draw_tab_icon, ControlId, HitItem, SettingsTab};
 use super::overlay::OverlaySnapshot;
+use crate::button_spacing::{icon_gap, PadDensity};
 use crate::surface::Surface;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{UiPalette, ACCENT, ACCENT_HOVER, WHITE};
@@ -150,8 +151,11 @@ pub fn draw_sidebar(
             s * 0.92,
             if active { ACCENT } else { idle },
         );
-        let tx =
-            rect.x + (12.0 * s).round() as i32 + icon.round() as i32 + (11.0 * s).round() as i32;
+        // 图文间距随字号推导（Comfortable 档 14 字号时 11，与改造前一致）。
+        let tx = rect.x
+            + (12.0 * s).round() as i32
+            + icon.round() as i32
+            + icon_gap(TextStyle::UiBody, PadDensity::Comfortable, s);
         texts.push(TextRun {
             x: tx,
             y: rect.y,

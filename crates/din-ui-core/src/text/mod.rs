@@ -29,6 +29,7 @@ mod portable;
 #[cfg(not(windows))]
 use portable as backend;
 
+pub(crate) use backend::line_metrics;
 pub use backend::{
     measure_multiline_text, measure_text_caret_offset, measure_text_width, rasterize_text_mask,
     FontSet,
@@ -200,4 +201,41 @@ fn fallback_estimate_width(text: &str, scale: f32) -> f32 {
         })
         .sum();
     base * scale.clamp(1.0, 3.0)
+}
+
+/// 样式的逻辑字号（DIP，scale=1）。间距推导以它为基准（见 `button_spacing`）。
+pub fn font_size_logical(style: TextStyle) -> f32 {
+    match style {
+        TextStyle::UiTitle => FONT_SIZE_UI_TITLE,
+        TextStyle::UiBody | TextStyle::UiBodySemibold => FONT_SIZE_UI_BODY,
+        TextStyle::UiRegular => FONT_SIZE_UI_REGULAR,
+        TextStyle::UiSemibold => FONT_SIZE_UI_SEMIBOLD,
+        TextStyle::UiValue => FONT_SIZE_UI_VALUE,
+        TextStyle::UiCaption => FONT_SIZE_UI_CAPTION,
+        TextStyle::MonoSemibold => FONT_SIZE_MONO_SEMIBOLD,
+        TextStyle::MonoRegular => FONT_SIZE_MONO_REGULAR,
+        TextStyle::UiDisplay => 64.0,
+    }
+}
+
+/// 代表字形（汉字/大写字母）的墨迹高占字号的比例。
+/// 微软雅黑汉字墨迹约 0.88em，行盒其余部分即文字自带空白。
+pub const GLYPH_INK_HEIGHT_EM: f32 = 0.88;
+/// 代表字形墨迹在基线以下的部分（em）：汉字基本坐在基线上，留少量下伸。
+const GLYPH_INK_BELOW_BASELINE_EM: f32 = 0.02;
+
+/// 行盒内文字自带的上下空白（物理 px）：行盒高与基线位置来自字体 metrics
+/// （DirectWrite 读 font face 的 ascent/descent/lineGap，portable 读 ab_glyph
+/// ascent/descent），墨迹高按代表字形比例。按钮上下内边距用它扣除
+/// （目标视觉留白 − 固有空白，见 `button_spacing::vertical_pads`）。
+pub fn line_blank(style: TextStyle, scale: f32) -> (f32, f32) {
+    let s = scale.clamp(1.0, 3.0);
+    let font_px = (font_size_logical(style) * s).round().max(10.0);
+    let (line_h, baseline) = line_metrics(style, s).unwrap_or((font_px * 1.32, font_px * 1.06));
+    let ink_top = baseline - font_px * (GLYPH_INK_HEIGHT_EM - GLYPH_INK_BELOW_BASELINE_EM);
+    let ink_bottom = baseline + font_px * GLYPH_INK_BELOW_BASELINE_EM;
+    (
+        ink_top.clamp(0.0, line_h),
+        (line_h - ink_bottom).clamp(0.0, line_h),
+    )
 }

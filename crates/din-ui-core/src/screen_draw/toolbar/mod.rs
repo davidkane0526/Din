@@ -6,6 +6,7 @@ pub use self::layout::{ScreenDrawBarLayout, ToolbarBtn, ToolbarHit};
 use super::state::{
     BoardMode, DockOrientation, DrawShapeKind, DrawTool, ScreenDrawState, DRAW_COLORS,
 };
+use crate::button_spacing::{icon_gap, PadDensity};
 use crate::canvas::ToolKind;
 use crate::icons::{
     draw_app_icon_lit, draw_app_pin, draw_board_icon, draw_chevron_icon, draw_cursor_pointer_icon,
@@ -306,7 +307,8 @@ pub fn render_toolbar_themed(
                     DockOrientation::Vertical => {
                         // 图钉和「Din」当成一组，在按钮里居中。
                         let icon_sz = (18.0 * s).round() as i32;
-                        let gap = (4.0 * s).round() as i32;
+                        // 图文间距随字号推导（Compact 档 13 字号时 7）。
+                        let gap = icon_gap(TextStyle::UiSemibold, PadDensity::Compact, s);
                         let text_w = measure_text_width("Din", TextStyle::UiSemibold, s).ceil();
                         let group_w = icon_sz + gap + text_w as i32;
                         let ix = hit.rect.x + ((hit.rect.width as i32 - group_w) / 2).max(0);

@@ -50,8 +50,7 @@ pub fn compute_popover_placement_in_bounds(
     card_w: i32,
     item_count: usize,
     scale: f32,
-    screen_w: i32,
-    screen_h: i32,
+    work: PhysicalRect,
 ) -> PopoverPlacement {
     let t = ToolbarTheme::for_scale(scale);
     let pad = t.popover_pad;
@@ -69,16 +68,19 @@ pub fn compute_popover_placement_in_bounds(
     let win_h = card_h + arrow_h_i + shadow_pad * 2;
 
     let anchor_cx_screen = bar_rc.x + anchor_btn.x + anchor_btn.width as i32 / 2;
-    let card_screen_x = (anchor_cx_screen - card_w / 2).clamp(8, (screen_w - card_w - 8).max(8));
+    let min_x = work.x + 8;
+    let card_screen_x =
+        (anchor_cx_screen - card_w / 2).clamp(min_x, (work.right() - card_w - 8).max(min_x));
     let win_x = card_screen_x - shadow_pad;
 
     let gap = t.popover_gap;
-    let arrow_down = bar_rc.y - gap - arrow_h_i - card_h >= 8;
+    let arrow_down = bar_rc.y - gap - arrow_h_i - card_h >= work.y + 8;
     let (win_y, card_y) = if arrow_down {
         let card_screen_y = bar_rc.y - gap - arrow_h_i - card_h;
         (card_screen_y - shadow_pad, shadow_pad)
     } else {
-        let card_screen_y = (bar_rc.bottom() + gap + arrow_h_i).min((screen_h - card_h - 8).max(8));
+        let card_screen_y =
+            (bar_rc.bottom() + gap + arrow_h_i).min((work.bottom() - card_h - 8).max(work.y + 8));
         (
             card_screen_y - arrow_h_i - shadow_pad,
             shadow_pad + arrow_h_i,
@@ -288,7 +290,14 @@ mod tests {
     fn popover_flips_arrow_and_hits_items() {
         let btn = PhysicalRect::new(30, 6, 62, 38);
         let bar_low = PhysicalRect::new(500, 600, 300, 50);
-        let above = compute_popover_placement_in_bounds(bar_low, btn, 108, 4, 1.0, 1920, 1080);
+        let above = compute_popover_placement_in_bounds(
+            bar_low,
+            btn,
+            108,
+            4,
+            1.0,
+            PhysicalRect::new(0, 0, 1920, 1080),
+        );
         assert!(above.arrow_down);
         assert_eq!(above.item_rects.len(), 4);
         let second = above.item_rects[1];
@@ -298,7 +307,14 @@ mod tests {
         );
 
         let bar_top = PhysicalRect::new(500, 20, 300, 50);
-        let below = compute_popover_placement_in_bounds(bar_top, btn, 108, 4, 1.0, 1920, 1080);
+        let below = compute_popover_placement_in_bounds(
+            bar_top,
+            btn,
+            108,
+            4,
+            1.0,
+            PhysicalRect::new(0, 0, 1920, 1080),
+        );
         assert!(!below.arrow_down);
         assert!(below.card_rect.y > above.card_rect.y);
     }
@@ -308,7 +324,14 @@ mod tests {
         let t = ToolbarTheme::for_scale(1.0);
         let btn = PhysicalRect::new(30, 6, 62, 38);
         let bar_low = PhysicalRect::new(500, 600, 300, 50);
-        let placement = compute_popover_placement_in_bounds(bar_low, btn, 108, 4, 1.0, 1920, 1080);
+        let placement = compute_popover_placement_in_bounds(
+            bar_low,
+            btn,
+            108,
+            4,
+            1.0,
+            PhysicalRect::new(0, 0, 1920, 1080),
+        );
         let card = placement.card_rect;
         let d_center = sd_popover_bubble(
             card.x as f32 + card.width as f32 * 0.5,
@@ -333,5 +356,17 @@ mod tests {
             t,
         );
         assert!(d_outside_tip > 2.0);
+    }
+
+    #[test]
+    fn popover_stays_on_a_negative_coordinate_screen() {
+        // 工具栏在左侧副屏（负坐标）上，弹层不能被钳回主屏。
+        let work = PhysicalRect::new(-1920, 0, 1920, 1040);
+        let btn = PhysicalRect::new(30, 6, 62, 38);
+        let bar = PhysicalRect::new(-1500, 600, 300, 50);
+        let p = compute_popover_placement_in_bounds(bar, btn, 108, 4, 1.0, work);
+        assert!(p.arrow_down);
+        assert!(p.win_x >= work.x && p.win_x + p.win_w <= work.right());
+        assert!(p.win_y >= work.y - 20 && p.win_y < bar.y);
     }
 }

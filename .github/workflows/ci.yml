@@ -310,7 +310,9 @@ jobs:
           Write-Host ("::notice title=UI text overflow::$($lines.Count) overflowing, $checked checked, $shots shots ($shotsEn English), exit code $($p.ExitCode)%0A" + ($lines -join '%0A'))
           # 少拍一张、中途退出，或 Aero 下的翻译文字看不清，都算失败。
           $problems = @()
-          $expected = 214
+          # 213：翻译窗口改按工作区居中后，英文翻译场景下设置窗口不再附带重绘少一张
+          # （en_light_translate__Din_SettingsWindow，设置窗口本身在其他场景已覆盖）。
+          $expected = 213
           if ($shots -lt $expected) { $problems += "只有 $shots 张截图，应有 $expected 张" }
           if (-not (Test-Path $done)) { $problems += '截图脚本没有走完' }
           if ($p.ExitCode -ne 0) { $problems += "退出码 $($p.ExitCode)" }

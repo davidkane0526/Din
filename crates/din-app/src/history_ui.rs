@@ -11,17 +11,17 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, GetSystemMetrics, PostMessageW, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, GetClientRect, PostMessageW, RegisterClassW,
     SetForegroundWindow, SetWindowTextW, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW,
-    MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT,
-    WM_SETCURSOR, WM_SIZE, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    MINMAXINFO, SW_SHOW, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SIZE,
+    WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
-    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, mouse_point,
-    track_mouse_leave, CursorKind, WM_MOUSELEAVE,
+    apply_cursor, apply_window_app_icon, blit_surface_with_texts_mode, monitor_work_area_at_cursor,
+    mouse_point, track_mouse_leave, CursorKind, WM_MOUSELEAVE,
 };
 use crate::history::HistoryStore;
 use crate::material_host::WindowMaterial;
@@ -127,13 +127,14 @@ pub fn open_history_window() -> Result<(), PlatformError> {
         RegisterClassW(&wc);
     }
 
-    let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    // 在鼠标所在显示器的工作区居中，副屏上打开历史不再跳回主屏。
+    let work = monitor_work_area_at_cursor();
+    let (sx, sy) = (work.width as i32, work.height as i32);
     let scale = Win32Window(HWND::default()).scale_factor();
     let win_w = ((860.0 * scale).round() as i32).min(sx - 64).max(700);
     let win_h = ((600.0 * scale).round() as i32).min(sy - 80).max(480);
-    let x = ((sx - win_w) / 2).max(16);
-    let y = ((sy - win_h) / 2).max(16);
+    let x = work.x + ((sx - win_w) / 2).max(16);
+    let y = work.y + ((sy - win_h) / 2).max(16);
 
     let hwnd = unsafe {
         CreateWindowExW(

@@ -10,6 +10,7 @@ use crate::floating_ui::{exclude_window_from_capture, include_window_in_capture,
 use crate::host::Screen;
 use din_core::ScreenCapture;
 use din_core::{CapturedFrame, PhysicalPoint, PhysicalRect};
+use din_ui_core::screen_draw::dock::virtual_desktop_bounds;
 use din_ui_core::screen_draw::state::{DrawTool, TraceResult};
 use std::mem::size_of;
 use std::ptr::null_mut;
@@ -220,7 +221,8 @@ pub fn destroy_canvas_host(canvas: Option<CanvasHost>) {
     }
 }
 
-pub fn monitor_for_window(hwnd: HWND) -> Option<(PhysicalRect, f32)> {
+/// 窗口所在显示器、整个虚拟桌面与所在屏缩放。画布按虚拟桌面建，一笔可跨屏。
+pub fn monitor_for_window(hwnd: HWND) -> Option<(PhysicalRect, PhysicalRect, f32)> {
     let monitors = Screen.monitors().ok()?;
     if monitors.is_empty() {
         return None;
@@ -235,7 +237,9 @@ pub fn monitor_for_window(hwnd: HWND) -> Option<(PhysicalRect, f32)> {
         .iter()
         .find(|m| m.bounds.contains(center))
         .unwrap_or(&monitors[0]);
-    Some((mon.bounds, mon.scale_factor()))
+    let rects: Vec<PhysicalRect> = monitors.iter().map(|m| m.bounds).collect();
+    let desktop = virtual_desktop_bounds(&rects).unwrap_or(mon.bounds);
+    Some((mon.bounds, desktop, mon.scale_factor()))
 }
 
 pub fn sync_canvas_click_through(canvas_hwnd: HWND, toolbar_hwnd: HWND, click_through: bool) {

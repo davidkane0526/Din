@@ -11,6 +11,7 @@
 
 pub mod appearance;
 pub mod archive;
+pub mod button_spacing;
 pub mod canvas;
 pub mod caption;
 pub mod color_picker;

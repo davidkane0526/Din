@@ -16,10 +16,10 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteRenderingParams, IDWriteTextFormat,
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_PIXEL_GEOMETRY_RGB,
-    DWRITE_RENDERING_MODE_DEFAULT, DWRITE_RENDERING_MODE_NATURAL,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT,
+    DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_DEFAULT, DWRITE_RENDERING_MODE_NATURAL,
     DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
@@ -46,6 +46,7 @@ pub struct DwriteEngine {
     pub measure_formats: HashMap<(TextStyle, u16), IDWriteTextFormat>,
     pub width_cache: HashMap<(TextStyle, u16, String), f32>,
     pub caret_offset_cache: HashMap<(i32, bool, bool), (i32, i32)>,
+    pub line_metrics_cache: HashMap<(TextStyle, u16), Option<(f32, f32)>>,
 }
 
 impl DwriteEngine {
@@ -178,6 +179,7 @@ impl DwriteEngine {
                 measure_formats: HashMap::with_capacity(24),
                 width_cache: HashMap::with_capacity(256),
                 caret_offset_cache: HashMap::with_capacity(16),
+                line_metrics_cache: HashMap::with_capacity(16),
             };
             eng.apply_ui_text_mode();
             Some(eng)
@@ -273,6 +275,57 @@ impl DwriteEngine {
             }
             Some(fmt)
         }
+    }
+
+    /// 行盒高与基线位置（物理 px）：读字体 face 的 ascent/descent/lineGap。
+    /// 供按钮间距推导扣除文字自带空白（见 `text::line_blank`）。
+    pub fn line_metrics(&mut self, style: TextStyle, scale: f32) -> Option<(f32, f32)> {
+        let scale_key = (scale.clamp(1.0, 3.0) * 100.0).round() as u16;
+        if let Some(&cached) = self.line_metrics_cache.get(&(style, scale_key)) {
+            return cached;
+        }
+        let (family, size, weight) = style.spec(scale);
+        let result = (|| {
+            let wide_family: Vec<u16> = family.encode_utf16().chain(std::iter::once(0)).collect();
+            unsafe {
+                let mut collection = None;
+                self.dwrite
+                    .GetSystemFontCollection(&mut collection, false)
+                    .ok()?;
+                let collection = collection?;
+                let mut index = 0u32;
+                let mut exists = windows::Win32::Foundation::BOOL(0);
+                collection
+                    .FindFamilyName(PCWSTR(wide_family.as_ptr()), &mut index, &mut exists)
+                    .ok()?;
+                if !exists.as_bool() {
+                    return None;
+                }
+                let font_family = collection.GetFontFamily(index).ok()?;
+                let font = font_family
+                    .GetFirstMatchingFont(
+                        DWRITE_FONT_WEIGHT(weight),
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL,
+                    )
+                    .ok()?;
+                let face = font.CreateFontFace().ok()?;
+                let mut metrics: DWRITE_FONT_METRICS = std::mem::zeroed();
+                face.GetMetrics(&mut metrics);
+                let upem = f32::from(metrics.designUnitsPerEm.max(1));
+                let line_h = (f32::from(metrics.ascent)
+                    + f32::from(metrics.descent)
+                    + f32::from(metrics.lineGap))
+                    / upem
+                    * size;
+                // DirectWrite 基线：ascent 之上再加半个 lineGap。
+                let baseline =
+                    (f32::from(metrics.ascent) + f32::from(metrics.lineGap) * 0.5) / upem * size;
+                Some((line_h, baseline))
+            }
+        })();
+        self.line_metrics_cache.insert((style, scale_key), result);
+        result
     }
 
     pub fn measure_width(&mut self, text: &str, style: TextStyle, scale: f32) -> f32 {

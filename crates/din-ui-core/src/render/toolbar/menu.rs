@@ -1,6 +1,9 @@
 //! 工具栏下拉菜单。
 
 use super::bar::truncate_single_line;
+use crate::button_spacing::{
+    cached_ink_bounds, icon_text_offsets, InkBounds, PadDensity, INK_PROBE_COLOR,
+};
 use crate::canvas::{ShapeKind, ToolKind};
 use crate::icons::{
     draw_checkmark_icon, draw_external_link_icon, draw_line_icon, draw_oval_icon,
@@ -11,6 +14,18 @@ use crate::surface::Surface;
 use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{ov, ToolbarTheme, ACCENT, SUCCESS_GREEN, SUCCESS_SOFT};
 use din_core::{tr, PhysicalRect};
+
+/// 菜单图文偏移（相对行左边缘）：图标墨迹左边缘落在左右留白处，
+/// 文字落在墨迹右边缘 + 图文间距处（Regular 档，13 字号留白 11/间距 8）。
+fn menu_icon_offsets(ink: InkBounds, scale: f32) -> (f32, i32) {
+    icon_text_offsets(
+        ink,
+        toolbar_icon_box_px(scale * 1.05),
+        TextStyle::UiRegular,
+        PadDensity::Regular,
+        scale,
+    )
+}
 
 pub fn draw_toolbar_menu_only(
     surface: &mut Surface<'_>,
@@ -50,7 +65,31 @@ pub fn draw_toolbar_menu_only(
             }
 
             let icon_color = if is_active { ACCENT } else { ov().icon };
-            let icon_cx = lr.x as f32 + 19.0 * scale;
+            let ink =
+                cached_ink_bounds(
+                    &format!("shape-menu:{kind:?}"),
+                    |sf, cx, cy, box_px| match kind {
+                        ShapeKind::Line => draw_line_icon(sf, cx, cy, box_px, INK_PROBE_COLOR),
+                        ShapeKind::Circle => draw_shape_ellipse_icon(
+                            sf,
+                            cx,
+                            cy,
+                            box_px / toolbar_icon_box_px(1.05) * 1.05,
+                            INK_PROBE_COLOR,
+                        ),
+                        ShapeKind::Ellipse => draw_oval_icon(sf, cx, cy, box_px, INK_PROBE_COLOR),
+                        ShapeKind::Rect => draw_toolbar_icon(
+                            sf,
+                            ToolbarAction::Tool(ToolKind::Shape),
+                            cx,
+                            cy,
+                            box_px / 18.0,
+                            INK_PROBE_COLOR,
+                        ),
+                    },
+                );
+            let (icon_cx_off, label_off) = menu_icon_offsets(ink, scale);
+            let icon_cx = lr.x as f32 + icon_cx_off;
             let icon_cy = lr.y as f32 + lr.height as f32 * 0.5;
             match kind {
                 ShapeKind::Line => draw_line_icon(surface, icon_cx, icon_cy, box_px, icon_color),
@@ -68,9 +107,9 @@ pub fn draw_toolbar_menu_only(
                 ),
             }
 
-            let label_x = lr.x + (36.0 * scale).round() as i32;
+            let label_x = lr.x + label_off;
             let check_w = (22.0 * scale).round() as i32;
-            let label_w = (lr.width as i32 - (36.0 * scale).round() as i32 - check_w).max(32);
+            let label_w = (lr.width as i32 - label_off - check_w).max(32);
             texts.push(TextRun {
                 x: label_x,
                 y: lr.y,
@@ -134,7 +173,18 @@ pub fn draw_toolbar_menu_only(
             }
 
             let icon_color = if is_active { ACCENT } else { ov().icon };
-            let icon_cx = lr.x as f32 + 19.0 * scale;
+            let ink = cached_ink_bounds(&format!("toolbar-menu:{kind:?}"), |sf, cx, cy, box_px| {
+                draw_toolbar_icon(
+                    sf,
+                    ToolbarAction::Tool(kind),
+                    cx,
+                    cy,
+                    box_px / 18.0,
+                    INK_PROBE_COLOR,
+                )
+            });
+            let (icon_cx_off, label_off) = menu_icon_offsets(ink, scale);
+            let icon_cx = lr.x as f32 + icon_cx_off;
             let icon_cy = lr.y as f32 + lr.height as f32 * 0.5;
             draw_toolbar_icon(
                 surface,
@@ -145,13 +195,10 @@ pub fn draw_toolbar_menu_only(
                 icon_color,
             );
 
-            let label_x = lr.x + (36.0 * scale).round() as i32;
+            let label_x = lr.x + label_off;
             let shortcut_w = (54.0 * scale).round() as i32;
-            let label_w = (lr.width as i32
-                - (36.0 * scale).round() as i32
-                - shortcut_w
-                - (8.0 * scale).round() as i32)
-                .max(32);
+            let label_w =
+                (lr.width as i32 - label_off - shortcut_w - (8.0 * scale).round() as i32).max(32);
             texts.push(TextRun {
                 x: label_x,
                 y: lr.y,

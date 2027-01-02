@@ -4,7 +4,9 @@ mod window;
 use self::job::{set_title, to_crlf, OcrPayload};
 use self::window::translate_wnd_proc;
 use crate::floating_ui::Win32Window;
-use crate::floating_ui::{apply_window_app_icon, blit_surface_with_texts_mode};
+use crate::floating_ui::{
+    apply_window_app_icon, blit_surface_with_texts_mode, monitor_work_area_at_cursor,
+};
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::text::FontSet;
 use din_core::CapturedFrame;
@@ -26,11 +28,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{ShowScrollBar, EM_GETLINECOUNT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, PostMessageW,
-    RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowTextW, ShowWindow, CS_DBLCLKS,
-    CS_HREDRAW, CS_VREDRAW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_USERDATA, SB_VERT,
-    SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, WM_SETFONT, WM_USER, WNDCLASSW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    CreateWindowExW, GetClientRect, GetWindowLongPtrW, PostMessageW, RegisterClassW, SendMessageW,
+    SetWindowLongPtrW, SetWindowTextW, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW,
+    ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_USERDATA, SB_VERT, SW_HIDE, SW_SHOW,
+    WM_SETFONT, WM_USER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE, WS_VSCROLL,
 };
 
 /// 文字框的字号。
@@ -212,15 +214,16 @@ pub fn spawn_translate_window(
         RegisterClassW(&wc);
     });
 
-    let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    // 在鼠标所在显示器的工作区居中，副屏上识别不再跳回主屏。
+    let work = monitor_work_area_at_cursor();
+    let (sx, sy) = (work.width as i32, work.height as i32);
     let scale = Win32Window(HWND::default()).scale_factor();
     // 自绘标题栏占掉窗口最上面一条。
     let (want_w, want_h) = preferred_size(&frame, scale);
     let want_w = want_w.min((sx as f32 * 0.86) as i32);
     let want_h = (want_h + caption_height(scale)).min((sy as f32 * 0.82) as i32);
-    let x = ((sx - want_w) / 2).max(16);
-    let y = ((sy - want_h) / 2).max(16);
+    let x = work.x + ((sx - want_w) / 2).max(16);
+    let y = work.y + ((sy - want_h) / 2).max(16);
 
     let hwnd = unsafe {
         CreateWindowExW(

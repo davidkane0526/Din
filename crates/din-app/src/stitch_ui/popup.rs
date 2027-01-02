@@ -3,8 +3,9 @@
 use super::bar::present_stitch_bar;
 use super::{close_active_stitch, StitchSessionState, ACTIVE_STITCH, TIMER_ANIM};
 use crate::floating_ui::{
-    apply_cursor, compute_popover_placement, mouse_point, popover_card_width,
-    render_popover_menu_layered, track_mouse_leave, CursorKind, PopoverMenuSpec, WM_MOUSELEAVE,
+    apply_cursor, compute_popover_placement, monitor_work_area_for_rect, mouse_point,
+    popover_card_width, render_popover_menu_layered, track_mouse_leave, CursorKind,
+    PopoverMenuSpec, WM_MOUSELEAVE,
 };
 use crate::host::Screen;
 use din_core::ScreenCapture;
@@ -16,9 +17,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetSystemMetrics, GetWindowRect, KillTimer, SetWindowPos, ShowWindow,
-    HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETCURSOR,
+    DefWindowProcW, GetWindowRect, KillTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETCURSOR,
 };
 
 pub fn direction_index(direction: StitchDirection) -> usize {
@@ -139,15 +140,12 @@ pub fn switch_stitch_direction(state: &mut StitchSessionState, new_dir: StitchDi
             )
         }
     };
-    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     state.preview = PreviewMetrics::compute(
         state.rect,
         new_dir,
         state.layout.m.scale,
         bar_rect,
-        screen_w,
-        screen_h,
+        monitor_work_area_for_rect(state.rect),
     );
     let min_bytes = state.preview.max_buffer_bytes();
     if state.preview_bgra.len() < min_bytes {

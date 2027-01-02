@@ -2,6 +2,7 @@
 
 use din_core::{PhysicalRect, Rgba};
 
+use crate::button_spacing::{text_button_width, PadDensity};
 use crate::icons::draw_chevron_icon;
 use crate::surface::Surface;
 use crate::text::{TextAlign, TextRun, TextStyle};
@@ -9,7 +10,6 @@ use crate::theme::{
     PanelTheme, ToolbarTheme, UiPalette, ACCENT, ACCENT_HOVER, ACCENT_TRACK, DANGER_BTN_BG,
     DANGER_BTN_HOVER, WHITE,
 };
-use crate::widgets::fit_width;
 
 /// 按当前运行时调色板绘制支持半透明预乘合成的圆角工具栏底板与左侧 6 点抓手。
 pub fn draw_toolbar_shell_themed(
@@ -140,10 +140,17 @@ pub struct ButtonStyle {
     pub disabled: bool,
 }
 
-/// 按钮宽度，`base` 为设计稿宽度（DIP）。
+/// 按钮宽度，`base` 为设计稿宽度（DIP）：按内容定宽，左右留白随字号推导
+/// （Regular 档 14 字号左右各 12，与改造前一致）。
 pub fn button_width(base: f32, labels: &[&str], scale: f32) -> i32 {
     let base = (base * scale).round() as i32;
-    fit_width(base, labels, TextStyle::UiBodySemibold, 24.0, scale)
+    text_button_width(
+        labels,
+        TextStyle::UiBodySemibold,
+        PadDensity::Regular,
+        scale,
+        base,
+    )
 }
 
 pub fn draw_modern_button_themed(

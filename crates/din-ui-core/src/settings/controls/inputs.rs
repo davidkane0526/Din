@@ -2,12 +2,13 @@
 
 use super::super::{ControlId, DropdownId, HitItem, InputId};
 use super::{InputAccessory, PageCtx, PathAction, PathKind};
+use crate::button_spacing::{text_button_width, PadDensity};
 use crate::controls::{
     button_width, draw_modern_button_themed, draw_modern_input_themed, ButtonStyle,
 };
 use crate::icons::{draw_eye_icon, draw_file_icon, draw_folder_icon};
 use crate::surface::Surface;
-use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
+use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{ACCENT, WHITE};
 use din_core::{PhysicalRect, Rgba};
 
@@ -277,12 +278,10 @@ impl PageCtx<'_, '_> {
         let pad = (3.0 * s).round() as i32;
         let seg_h = (32.0 * s).round() as i32;
         let gap = (2.0 * s).round() as i32;
+        // 按内容定宽：左右留白随字号推导（Comfortable 档 14 字号左右各 14，与改造前一致）。
         let widths: Vec<i32> = options
             .iter()
-            .map(|o| {
-                measure_text_width(o, TextStyle::UiBody, s).ceil() as i32
-                    + (28.0 * s).round() as i32
-            })
+            .map(|o| text_button_width(&[o], TextStyle::UiBody, PadDensity::Comfortable, s, 0))
             .collect();
         let total_w =
             pad * 2 + widths.iter().sum::<i32>() + gap * (options.len() as i32 - 1).max(0);
