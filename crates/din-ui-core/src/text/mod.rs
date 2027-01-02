@@ -308,3 +308,47 @@ pub fn ink_center_correction(
     });
     measured
 }
+
+#[cfg(test)]
+mod ink_diag {
+    use super::*;
+    #[test]
+    fn ink_bounds_diagnostic() {
+        let mut out = String::new();
+        for scale in [1.0f32, 1.25, 1.5, 2.0] {
+            for (label, text, style, h) in [
+                (
+                    "zh",
+                    "描边：点一下或按住滑过几块，滚轮换层",
+                    TextStyle::UiRegular,
+                    (28.0 * scale).round() as i32,
+                ),
+                (
+                    "en",
+                    "Outline: click or drag across regions, scroll to change layer",
+                    TextStyle::UiRegular,
+                    (28.0 * scale).round() as i32,
+                ),
+                (
+                    "badge",
+                    "7",
+                    TextStyle::UiCaption,
+                    (18.0 * scale).round() as i32,
+                ),
+                (
+                    "pill",
+                    "已复制到剪贴板",
+                    TextStyle::UiBodySemibold,
+                    (43.0 * scale).round() as i32,
+                ),
+            ] {
+                out.push_str(&format!(
+                    "scale={scale} {label} h={h} bounds={:?} corr={:?}\n",
+                    backend::ink_bounds_y(text, style, scale, h),
+                    ink_center_correction(text, style, scale, h)
+                ));
+            }
+        }
+        panic!("INK DIAGNOSTIC\n{out}");
+    }
+}
