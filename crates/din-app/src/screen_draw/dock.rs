@@ -16,7 +16,7 @@ use crate::material_host::WindowMaterial;
 use crate::text::FontSet;
 use din_core::ScreenCapture;
 use din_platform::SurfaceRole;
-use din_ui_core::screen_draw::dock::{DockModel, FadeStep};
+use din_ui_core::screen_draw::dock::{virtual_desktop_bounds, DockModel, FadeStep};
 use din_ui_core::screen_draw::state::DockOrientation;
 use din_ui_core::window::FloatingWindow;
 use std::sync::atomic::Ordering;
@@ -78,7 +78,10 @@ pub fn show_floating_dock() {
         return;
     };
 
+    let rects: Vec<_> = monitors.iter().map(|m| m.bounds).collect();
+    let desktop = virtual_desktop_bounds(&rects).unwrap_or(monitor.bounds);
     let ui = DockModel::new(
+        desktop,
         monitor.bounds,
         scale,
         PREFERRED_ORIENTATION.with(|o| o.get()),
@@ -202,13 +205,14 @@ pub fn expand_dock() {
         return;
     };
     let dock = window_rect(bar_hwnd);
-    let Some((bounds, scale)) = monitor_for_window(bar_hwnd) else {
+    let Some((monitor_bounds, desktop, scale)) = monitor_for_window(bar_hwnd) else {
         return;
     };
 
+    // 换显示器不清笔迹；只有虚拟桌面变了（拓扑变化）才重建画布。
     let old_canvas = with_session(|st| {
         st.tooltip.hide();
-        if st.ui.enter_monitor(bounds, scale) {
+        if st.ui.enter_monitor(monitor_bounds, desktop, scale) {
             st.canvas.take()
         } else {
             None
@@ -218,7 +222,7 @@ pub fn expand_dock() {
 
     // 建窗口会同步派发消息，不能在借用会话期间进行。
     let new_canvas = if with_session(|st| st.canvas.is_none()) == Some(true) {
-        create_canvas_host(bounds)
+        create_canvas_host(desktop)
     } else {
         None
     };

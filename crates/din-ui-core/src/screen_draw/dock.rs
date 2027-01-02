@@ -66,10 +66,29 @@ pub enum FadeStep {
     Fade { started: bool, done: bool },
 }
 
+/// 所有显示器矩形的并集，即虚拟桌面；画布覆盖这一整块，一笔可跨屏。
+/// 含负坐标与上下排列；没有显示器时返回 `None`。
+pub fn virtual_desktop_bounds(monitors: &[PhysicalRect]) -> Option<PhysicalRect> {
+    let mut iter = monitors.iter();
+    let first = *iter.next()?;
+    let (mut left, mut top) = (first.x, first.y);
+    let (mut right, mut bottom) = (first.right(), first.bottom());
+    for m in iter {
+        left = left.min(m.x);
+        top = top.min(m.y);
+        right = right.max(m.right());
+        bottom = bottom.max(m.bottom());
+    }
+    Some(PhysicalRect::from_ltrb(left, top, right, bottom))
+}
+
 pub struct DockModel {
     pub expanded: bool,
     pub orientation: DockOrientation,
+    /// 画布状态；`state.bounds` 是虚拟桌面矩形，笔迹为画布本地坐标。
     pub state: ScreenDrawState,
+    /// 工具坞当前所在显示器，决定首次出现位置与缩放。
+    pub monitor_bounds: PhysicalRect,
     pub layout: ScreenDrawBarLayout,
     pub hovered: Option<ToolbarBtn>,
     /// 等待悬停延迟到点后再弹出提示的按钮。
@@ -88,11 +107,17 @@ pub struct DockModel {
 }
 
 impl DockModel {
-    pub fn new(bounds: PhysicalRect, scale: f32, orientation: DockOrientation) -> Self {
+    pub fn new(
+        virtual_bounds: PhysicalRect,
+        monitor_bounds: PhysicalRect,
+        scale: f32,
+        orientation: DockOrientation,
+    ) -> Self {
         Self {
             expanded: false,
             orientation,
-            state: ScreenDrawState::new(bounds, scale),
+            state: ScreenDrawState::new(virtual_bounds, scale),
+            monitor_bounds,
             layout: ScreenDrawBarLayout::compute(scale, false, orientation),
             hovered: None,
             tip_pending: None,
@@ -107,19 +132,26 @@ impl DockModel {
         }
     }
 
-    /// 记下所在显示器。换了显示器时原来的标注不再适用，清空并返回 `true`。
-    pub fn enter_monitor(&mut self, bounds: PhysicalRect, scale: f32) -> bool {
-        let changed = self.state.bounds != bounds;
-        if changed {
-            self.state = ScreenDrawState::new(bounds, scale);
+    /// 记下工具坞所在显示器与当前虚拟桌面。笔迹始终保留：只换显示器时
+    /// 画布不变；虚拟桌面变了（拓扑变化）才需要宿主重建画布，返回 `true`。
+    pub fn enter_monitor(
+        &mut self,
+        monitor_bounds: PhysicalRect,
+        virtual_bounds: PhysicalRect,
+        scale: f32,
+    ) -> bool {
+        let canvas_changed = self.state.bounds != virtual_bounds;
+        if canvas_changed {
+            self.state.resize_bounds(virtual_bounds);
         }
+        self.monitor_bounds = monitor_bounds;
         self.state.scale = scale;
-        changed
+        canvas_changed
     }
 
-    /// 首次显示的位置：屏幕右侧、上三分之一处。
+    /// 首次显示的位置：所在显示器右侧、上三分之一处。
     pub fn initial_pos(&self) -> (i32, i32) {
-        let b = self.state.bounds;
+        let b = self.monitor_bounds;
         let margin = (24.0 * self.state.scale).round() as i32;
         (
             b.right() - self.layout.width - margin,
@@ -128,6 +160,7 @@ impl DockModel {
     }
 
     fn clamp_pos(&self, x: i32, y: i32) -> (i32, i32) {
+        // 按虚拟桌面钳制：工具坞被拖到哪块屏就留在哪块屏，不拽回原显示器。
         let b = self.state.bounds;
         (
             x.clamp(
@@ -142,7 +175,7 @@ impl DockModel {
     }
 
     fn on_right_half(&self, dock: PhysicalRect) -> bool {
-        let b = self.state.bounds;
+        let b = self.monitor_bounds;
         (dock.x + dock.right()) / 2 > b.x + b.width as i32 / 2
     }
 
@@ -555,7 +588,8 @@ mod tests {
     use super::*;
 
     fn dock(orientation: DockOrientation) -> DockModel {
-        DockModel::new(PhysicalRect::new(0, 0, 1920, 1080), 1.0, orientation)
+        let screen = PhysicalRect::new(0, 0, 1920, 1080);
+        DockModel::new(screen, screen, 1.0, orientation)
     }
 
     fn rect_at(m: &DockModel, (x, y): (i32, i32)) -> PhysicalRect {
@@ -683,6 +717,60 @@ mod tests {
         }
         assert_eq!(m.fade_tick(true), FadeStep::Stop { redraw: true });
         assert_eq!(m.fade_tick(true), FadeStep::Stop { redraw: false });
+    }
+
+    #[test]
+    fn virtual_bounds_cover_negative_and_stacked_monitors() {
+        let left = PhysicalRect::new(-1920, 0, 1920, 1080);
+        let primary = PhysicalRect::new(0, 0, 1920, 1080);
+        let below = PhysicalRect::new(0, 1080, 1280, 720);
+        assert_eq!(
+            virtual_desktop_bounds(&[left, primary]),
+            Some(PhysicalRect::new(-1920, 0, 3840, 1080))
+        );
+        assert_eq!(
+            virtual_desktop_bounds(&[primary, below]),
+            Some(PhysicalRect::new(0, 0, 1920, 1800))
+        );
+        assert_eq!(virtual_desktop_bounds(&[primary]), Some(primary));
+        assert_eq!(virtual_desktop_bounds(&[]), None);
+    }
+
+    #[test]
+    fn stroke_crosses_the_seam_and_survives_monitor_switch() {
+        // 左副屏负坐标 + 主屏：虚拟桌面 (-1920,0) 起，宽 3840，接缝在本地 x=1920。
+        let left = PhysicalRect::new(-1920, 0, 1920, 1080);
+        let primary = PhysicalRect::new(0, 0, 1920, 1080);
+        let desktop = virtual_desktop_bounds(&[left, primary]).unwrap();
+        let mut m = DockModel::new(desktop, primary, 1.0, DockOrientation::Vertical);
+        // 一笔从副屏（本地 100）跨过接缝画到主屏（本地 2000），点列不被钳制。
+        m.state.begin_pointer(PhysicalPoint::new(100, 100), 0);
+        m.state.move_pointer(PhysicalPoint::new(1900, 100), false, 1);
+        m.state.move_pointer(PhysicalPoint::new(2000, 100), false, 2);
+        assert!(m.state.end_pointer());
+        assert_eq!(m.state.items.len(), 1);
+        let before = format!("{:?}", m.state.items[0]);
+
+        // 工具坞拖到副屏再展开：虚拟桌面没变，画布不用重建，笔迹原样保留。
+        assert!(!m.enter_monitor(left, desktop, 1.5));
+        assert_eq!(format!("{:?}", m.state.items[0]), before);
+        assert_eq!(m.monitor_bounds, left);
+
+        // 拔掉副屏：虚拟桌面缩小，笔迹按全局坐标平移，主屏上的部分位置不变。
+        assert!(m.enter_monitor(primary, primary, 1.0));
+        match &m.state.items[0] {
+            super::super::state::DrawItem::Pen { points, .. } => {
+                assert_eq!(
+                    points,
+                    &[
+                        PhysicalPoint::new(-1820, 100),
+                        PhysicalPoint::new(-20, 100),
+                        PhysicalPoint::new(80, 100),
+                    ]
+                );
+            }
+            other => panic!("expected pen stroke, got {other:?}"),
+        }
     }
 
     #[test]

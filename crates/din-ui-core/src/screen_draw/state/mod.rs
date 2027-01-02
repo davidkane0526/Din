@@ -79,6 +79,48 @@ impl ScreenDrawState {
         }
     }
 
+    /// 画布换成新的虚拟桌面矩形（显示器拓扑变化）：笔迹按全局坐标保留，
+    /// 本地坐标随原点差整体平移，不清标注。描边进行中的计算作废。
+    pub fn resize_bounds(&mut self, bounds: PhysicalRect) {
+        if self.bounds == bounds {
+            return;
+        }
+        let dx = self.bounds.x - bounds.x;
+        let dy = self.bounds.y - bounds.y;
+        if dx != 0 || dy != 0 {
+            for item in self
+                .items
+                .iter_mut()
+                .chain(self.undo_stack.iter_mut().flatten())
+                .chain(self.redo_stack.iter_mut().flatten())
+            {
+                shift_item(item, dx, dy);
+            }
+            match &mut self.draft {
+                Some(ActiveDraft::Pen(pts))
+                | Some(ActiveDraft::Highlighter(pts))
+                | Some(ActiveDraft::Trace(pts)) => shift_points(pts, dx, dy),
+                Some(ActiveDraft::Shape { start, end, .. }) => {
+                    shift_point(start, dx, dy);
+                    shift_point(end, dx, dy);
+                }
+                None => {}
+            }
+            for stroke in &mut self.laser_strokes {
+                for p in &mut stroke.points {
+                    shift_point(&mut p.pos, dx, dy);
+                }
+            }
+            if let Some(td) = &mut self.text_draft {
+                shift_point(&mut td.pos, dx, dy);
+            }
+            shift_point(&mut self.spotlight.center, dx, dy);
+        }
+        self.bounds = bounds;
+        self.cancel_trace();
+        self.static_dirty = true;
+    }
+
     pub fn current_color(&self) -> Rgba {
         DRAW_COLORS[self.color_idx.min(DRAW_COLORS.len() - 1)]
     }
@@ -387,6 +429,33 @@ impl ScreenDrawState {
             self.active_laser = self.laser_strokes.len().checked_sub(1);
         }
         true
+    }
+}
+
+fn shift_point(pt: &mut PhysicalPoint, dx: i32, dy: i32) {
+    pt.x += dx;
+    pt.y += dy;
+}
+
+fn shift_points(pts: &mut [PhysicalPoint], dx: i32, dy: i32) {
+    for pt in pts {
+        shift_point(pt, dx, dy);
+    }
+}
+
+fn shift_item(item: &mut DrawItem, dx: i32, dy: i32) {
+    match item {
+        DrawItem::Pen { points, .. } | DrawItem::Highlighter { points, .. } => {
+            shift_points(points, dx, dy)
+        }
+        DrawItem::Line { start, end, .. }
+        | DrawItem::Rect { start, end, .. }
+        | DrawItem::Ellipse { start, end, .. }
+        | DrawItem::Arrow { start, end, .. } => {
+            shift_point(start, dx, dy);
+            shift_point(end, dx, dy);
+        }
+        DrawItem::Text { pos, .. } => shift_point(pos, dx, dy),
     }
 }
 
