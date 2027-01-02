@@ -175,25 +175,55 @@ impl TranslateModel {
             return self.source_full_text.clone();
         }
         let any_sel = self.has_selection();
+        let is_selected =
+            |i: usize| !any_sel || self.selected_words.get(i).copied().unwrap_or(false);
         let mut out = String::new();
-        let mut last_line: Option<usize> = None;
-        let mut last_ascii = false;
-        for (i, w) in self.words.iter().enumerate() {
-            if any_sel && !self.selected_words.get(i).copied().unwrap_or(false) {
+        let mut i = 0;
+        while i < self.words.len() {
+            // 同一行的词连续存放，按行成组拼接，行与行之间换行。
+            let line_idx = self.words[i].line_idx;
+            let start = i;
+            while i < self.words.len() && self.words[i].line_idx == line_idx {
+                i += 1;
+            }
+            let group: Vec<usize> = (start..i).filter(|&j| is_selected(j)).collect();
+            if group.is_empty() {
                 continue;
             }
-            if let Some(prev) = last_line {
-                if prev != w.line_idx {
-                    out.push('\n');
-                } else {
-                    let cur_ascii = w.text.chars().next().is_some_and(|c| c.is_ascii());
-                    if last_ascii && cur_ascii {
-                        out.push(' ');
-                    }
-                }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&self.line_selected_text(line_idx, start..i, &group));
+        }
+        out
+    }
+
+    /// 拼一行里选中的词。本地 OCR 逐字给词框，按词拼接时启发式插空格会把
+    /// 英文/数字拆成「2 0 2 6」，所以优先以行文本为准对齐：词的非空白字符
+    /// 与行文本逐一对应，空格只保留行文本里真实存在的那一个。对齐不上
+    /// （行文本缺失、字符对不上）时回退旧的 ASCII 相邻插空格拼接。
+    fn line_selected_text(
+        &self,
+        line_idx: usize,
+        line_words: std::ops::Range<usize>,
+        selected: &[usize],
+    ) -> String {
+        if let Some(line) = self.lines.get(line_idx) {
+            if let Some(text) =
+                align_selected_with_line(&line.text, &self.words, line_words, selected)
+            {
+                return text;
+            }
+        }
+        let mut out = String::new();
+        let mut last_ascii = false;
+        for &j in selected {
+            let w = &self.words[j];
+            let cur_ascii = w.text.chars().next().is_some_and(|c| c.is_ascii());
+            if last_ascii && cur_ascii {
+                out.push(' ');
             }
             out.push_str(&w.text);
-            last_line = Some(w.line_idx);
             last_ascii = w.text.chars().last().is_some_and(|c| c.is_ascii());
         }
         out
@@ -632,6 +662,57 @@ impl TranslateModel {
     }
 }
 
+/// 把一行全部词的非空白字符与行文本逐一对齐，算出每个词在行文本中的
+/// 字符区间，再按选中词的区间取字：相邻选中词之间在行文本里隔着空白时
+/// 补一个空格，否则直接相连。任一字符对不上或行文本有剩余非空白字符时
+/// 返回 `None`，由调用方回退旧拼接。思路借鉴 RustPin 的行文本对齐修复
+/// （just4pepsi/RustPin commit c43ebf6，MIT），此处为独立实现。
+fn align_selected_with_line(
+    line_text: &str,
+    words: &[SelectableWord],
+    line_words: std::ops::Range<usize>,
+    selected: &[usize],
+) -> Option<String> {
+    let chars: Vec<char> = line_text.chars().collect();
+    // 每个词在行文本中的 [start, end) 字符区间（只覆盖非空白字符）。
+    let mut spans: Vec<Option<(usize, usize)>> = vec![None; words.len()];
+    let mut pos = 0;
+    for j in line_words {
+        let mut span: Option<(usize, usize)> = None;
+        for c in words[j].text.chars().filter(|c| !c.is_whitespace()) {
+            while pos < chars.len() && chars[pos].is_whitespace() {
+                pos += 1;
+            }
+            if chars.get(pos) != Some(&c) {
+                return None;
+            }
+            span = Some((span.map_or(pos, |(s, _)| s), pos + 1));
+            pos += 1;
+        }
+        spans[j] = span;
+    }
+    // 行文本里不能剩下没被词框覆盖的非空白字符，否则对齐不可信。
+    if chars[pos..].iter().any(|c| !c.is_whitespace()) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut prev_end: Option<usize> = None;
+    for &j in selected {
+        // 纯空白词框没有区间，跳过即可，不影响相邻词的空格判断。
+        let Some((start, end)) = spans[j] else {
+            continue;
+        };
+        if let Some(prev) = prev_end {
+            if chars[prev..start].iter().any(|c| c.is_whitespace()) {
+                out.push(' ');
+            }
+        }
+        out.extend(&chars[start..end]);
+        prev_end = Some(end);
+    }
+    Some(out)
+}
+
 /// 缩小图片，每个点取它盖住的那一片的平均，字才不会缺笔画。
 fn shrink(frame: &CapturedFrame, w: usize, h: usize) -> Vec<u8> {
     let (fw, fh) = (frame.width() as usize, frame.height() as usize);
@@ -713,6 +794,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 按行文本与逐字词框造一个模型，`selected` 为选中的词下标。
+    fn ocr_model(lines: &[&str], selected: &[usize]) -> TranslateModel {
+        let mut m = model(400, 200, 1.0);
+        m.lines.clear();
+        m.words.clear();
+        for (line_idx, text) in lines.iter().enumerate() {
+            m.lines.push(OcrLine {
+                text: (*text).into(),
+                bounds: PhysicalRect::new(0, 0, 400, 20),
+                words: Vec::new(),
+            });
+            // 本地 OCR 逐字给词框，空格没有词框。
+            for c in text.chars().filter(|c| !c.is_whitespace()) {
+                m.words.push(SelectableWord {
+                    line_idx,
+                    text: c.to_string(),
+                    img_bounds: PhysicalRect::new(0, 0, 10, 20),
+                });
+            }
+        }
+        m.selected_words = (0..m.words.len()).map(|i| selected.contains(&i)).collect();
+        m.source_full_text = lines.join("\n");
+        m
+    }
+
+    #[test]
+    fn selected_text_keeps_only_real_spaces() {
+        // 逐字词框的数字/英文不再被拆成「2 0 2 6」。
+        let m = ocr_model(&["2026"], &[0, 1, 2, 3]);
+        assert_eq!(m.selected_text(), "2026");
+        // 行文本里真实存在的词间空格保留，词内不插。
+        let m = ocr_model(&["hello world"], &(0..10).collect::<Vec<_>>());
+        assert_eq!(m.selected_text(), "hello world");
+        // 中文混排：中文与英文之间行文本没空格就不补。
+        let m = ocr_model(&["你好Din世界"], &(0..7).collect::<Vec<_>>());
+        assert_eq!(m.selected_text(), "你好Din世界");
+        let m = ocr_model(&["版本 v2 发布"], &(0..6).collect::<Vec<_>>());
+        assert_eq!(m.selected_text(), "版本 v2 发布");
+        // 部分划选：只选后半，空格判断以行文本为准。
+        let m = ocr_model(&["hello world"], &[5, 6, 7, 8, 9]);
+        assert_eq!(m.selected_text(), "world");
+        let m = ocr_model(&["hello brave world"], &[0, 1, 2, 3, 4, 10, 11, 12, 13, 14]);
+        assert_eq!(m.selected_text(), "hello world");
+        // 多行之间换行，行内不乱加空格。
+        let m = ocr_model(&["abc", "def"], &[0, 1, 2, 3, 4, 5]);
+        assert_eq!(m.selected_text(), "abc\ndef");
+    }
+
+    #[test]
+    fn selected_text_falls_back_when_alignment_fails() {
+        // 行文本与词框字符对不上时回退旧拼接，不丢字。
+        let mut m = ocr_model(&["hello"], &[0, 1, 2, 3, 4]);
+        m.lines[0].text = "hallo".into();
+        assert_eq!(m.selected_text(), "h e l l o");
+        // 没有对应行文本时同样回退。
+        let mut m = ocr_model(&["hi"], &[0, 1]);
+        m.lines.clear();
+        assert_eq!(m.selected_text(), "h i");
     }
 
     #[test]
