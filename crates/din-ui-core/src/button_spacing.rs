@@ -142,7 +142,16 @@ pub fn ink_center_dy(text: &str, style: TextStyle, scale: f32, box_height: i32) 
     let dy = correction
         .unwrap_or_else(|| ink_center_offset(style, scale))
         .round() as i32;
-    eprintln!("INKDY text={text} style={style:?} scale={scale} box={box_height} corr={correction:?} dy={dy}");
+    if let Ok(dir) = std::env::var("DIN_UI_SNAPSHOT_DIR") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(format!("{dir}/inkdy.txt"))
+        {
+            let _ = writeln!(f, "INKDY text={text} style={style:?} scale={scale} box={box_height} corr={correction:?} dy={dy}");
+        }
+    }
     dy
 }
 
