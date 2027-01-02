@@ -12,7 +12,7 @@ use std::sync::Once;
 use crate::host::Screen;
 use din_core::ScreenCapture;
 use din_platform::SurfaceRole;
-use din_ui_core::button_spacing::capsule_pad_x;
+use din_ui_core::button_spacing::{capsule_height, capsule_pad_x};
 use din_ui_core::toast::{close_button_rect, rasterize_pill, rasterize_toast, ToastView};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -416,7 +416,8 @@ pub fn show_pill_toast_ms(text: String, ms: u32) {
     // 按内容定宽：中英文都实测，左右留白随字号推导（胶囊档，14 字号单侧 22）。
     let text_w = measure_text_width(&text, TextStyle::UiBodySemibold, scale);
     let width = text_w.ceil() as i32 + capsule_pad_x(TextStyle::UiBodySemibold, scale) * 2;
-    let height = (42.0 * scale).round() as i32;
+    // 高度同样由视觉留白推导（规则 02），与改造前写死 42 偏差 ≤1px。
+    let height = capsule_height(TextStyle::UiBodySemibold, scale);
     let x = work.x + (work.width as i32 - width) / 2;
     let y = work.y + (work.height as i32 - height) / 2;
 

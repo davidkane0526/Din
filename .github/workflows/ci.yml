@@ -312,7 +312,8 @@ jobs:
           $problems = @()
           # 213：翻译窗口改按工作区居中后，英文翻译场景下设置窗口不再附带重绘少一张
           # （en_light_translate__Din_SettingsWindow，设置窗口本身在其他场景已覆盖）。
-          $expected = 213
+          # 216：新增 tooltip 场景（中/英、深/浅三组各一张带徽标提示气泡）。
+          $expected = 216
           if ($shots -lt $expected) { $problems += "只有 $shots 张截图，应有 $expected 张" }
           if (-not (Test-Path $done)) { $problems += '截图脚本没有走完' }
           if ($p.ExitCode -ne 0) { $problems += "退出码 $($p.ExitCode)" }
