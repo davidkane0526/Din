@@ -2,6 +2,7 @@
 
 use din_core::{PhysicalRect, Rgba};
 
+use crate::button_spacing::ink_center_offset;
 use crate::icons::{draw_checkmark_icon, draw_toolbar_icon_sized};
 use crate::session::ToolbarAction;
 use crate::surface::Surface;
@@ -162,11 +163,12 @@ pub fn rasterize_pill(
         surface.fill_rounded_rect(rect, r, palette.pill_bg);
         surface.stroke_rounded_rect(rect, r, (1.0 * s).max(1.0), palette.pill_border);
     }
+    // 整高行盒居中 + 墨迹中心校正（规则 02），不再用写死行高凑位置。
     vec![TextRun {
         x: 0,
-        y: ((h as f32 - 21.0 * s) * 0.5).round() as i32,
+        y: ink_center_offset(TextStyle::UiBodySemibold, s).round() as i32,
         width: w,
-        height: (21.0 * s).round() as i32,
+        height: h,
         text: text.into(),
         style: TextStyle::UiBodySemibold,
         align: TextAlign::Center,

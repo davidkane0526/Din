@@ -2,6 +2,10 @@
 
 use din_core::PhysicalRect;
 
+use crate::button_spacing::{
+    button_height, height_with_visual_pad, icon_gap, ink_center_offset, pad_x, text_button_width,
+    PadDensity,
+};
 use crate::surface::Surface;
 use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
 use crate::theme::{ToolbarTheme, UiPalette};
@@ -13,20 +17,40 @@ pub fn step_option<T: Copy + PartialEq>(all: &[T], current: T, delta: i32) -> T 
     all[next as usize]
 }
 
-/// 使用 DirectWrite 精确测量白底圆角按键提示气泡的物理像素尺寸。
+/// tooltip 文案字号与密度档：条高、左右留白、图文间距都由它推导（规则 02/03）。
+const TOOLTIP_STYLE: TextStyle = TextStyle::UiRegular;
+const TOOLTIP_DENSITY: PadDensity = PadDensity::Compact;
+/// 快捷键徽标字号；徽标高目标视觉留白 0.30em，由改造前写死 17（11.5 字号）反推。
+const TOOLTIP_KEY_STYLE: TextStyle = TextStyle::UiCaption;
+const TOOLTIP_KEY_PAD_Y_EM: f32 = 0.30;
+
+/// 快捷键徽标高度（物理 px）：按目标视觉留白扣固有空白推导，不再写死。
+pub fn tooltip_key_height(scale: f32) -> i32 {
+    height_with_visual_pad(TOOLTIP_KEY_STYLE, TOOLTIP_KEY_PAD_Y_EM, scale)
+}
+
+/// 使用 DirectWrite 精确测量提示气泡的物理像素尺寸。
+/// 条高 = 字号 + 固有空白反推的上下留白（Compact 档，13 字号时约 28，
+/// 改造前写死 26）；左右留白与文案-徽标间距是字号的 em 函数；
+/// 文案与徽标宽中英文都实测按内容定宽（规则 01）。
 pub fn measure_tooltip(label: &str, keys: &[&str], scale: f32) -> (i32, i32, i32, [i32; 3]) {
     let t = ToolbarTheme::for_scale(scale);
-    let pad_x = t.tooltip_pad_x;
-    let gap = (5.0 * t.scale).round() as i32;
-    let tip_h = t.tooltip_h;
-    let label_w = measure_text_width(label, TextStyle::UiRegular, t.scale).ceil() as i32
-        + (4.0 * t.scale).round() as i32;
+    let pad_x = pad_x(TOOLTIP_STYLE, TOOLTIP_DENSITY, t.scale);
+    let gap = icon_gap(TOOLTIP_STYLE, TOOLTIP_DENSITY, t.scale);
+    let tip_h = button_height(TOOLTIP_STYLE, TOOLTIP_DENSITY, t.scale);
+    let label_w = measure_text_width(label, TOOLTIP_STYLE, t.scale).ceil() as i32;
 
     let mut key_widths = [0i32; 3];
     let mut keys_total_w = 0i32;
     for (i, key) in keys.iter().take(3).enumerate() {
-        let text_w = measure_text_width(key, TextStyle::UiCaption, t.scale).ceil() as i32;
-        let kw = (text_w + (11.0 * t.scale).round() as i32).max((20.0 * t.scale).round() as i32);
+        // 徽标宽 = 实测字宽 + 左右留白（Compact 档），不小于设计稿最小宽 20。
+        let kw = text_button_width(
+            &[key],
+            TOOLTIP_KEY_STYLE,
+            PadDensity::Compact,
+            t.scale,
+            (20.0 * t.scale).round() as i32,
+        );
         key_widths[i] = kw;
         keys_total_w += gap + kw;
     }
@@ -71,9 +95,9 @@ pub fn draw_tooltip_card_themed(
 ) {
     let t = ToolbarTheme::for_scale(scale);
     let (_, _, label_w, key_widths) = measure_tooltip(label, keys, scale);
-    let pad_x = t.tooltip_pad_x;
-    let gap = (5.0 * t.scale).round() as i32;
-    let key_h = t.tooltip_key_h;
+    let pad_x = pad_x(TOOLTIP_STYLE, TOOLTIP_DENSITY, t.scale);
+    let gap = icon_gap(TOOLTIP_STYLE, TOOLTIP_DENSITY, t.scale);
+    let key_h = tooltip_key_height(t.scale);
     let tip_radius = t.tooltip_radius;
 
     if with_shadow {
@@ -83,19 +107,25 @@ pub fn draw_tooltip_card_themed(
     surface.stroke_rounded_rect(tip_rect, tip_radius, t.border_width, palette.border);
 
     let mut cx = tip_rect.x + pad_x;
+    // 行盒居中不等于墨迹居中：按固有空白差平移，墨迹中心对齐条中心（规则 02）。
+    let label_dy = ink_center_offset(TOOLTIP_STYLE, t.scale).round() as i32;
     texts.push(TextRun {
         x: cx,
-        y: tip_rect.y,
+        y: tip_rect.y + label_dy,
         width: label_w,
         height: tip_rect.height as i32,
         text: label.into(),
-        style: TextStyle::UiRegular,
+        style: TOOLTIP_STYLE,
         align: TextAlign::Center,
         color: palette.text_primary,
     });
     cx += label_w;
 
-    let key_y = tip_rect.y + (tip_rect.height as i32 - key_h) / 2;
+    // 徽标按墨迹中心与文案对齐：浮点居中再叠加徽标字号的墨迹校正，
+    // 不再整数居中（旧 (26-17)/2 本身就偏下 0.5px）。
+    let key_dy = ink_center_offset(TOOLTIP_KEY_STYLE, t.scale);
+    let key_y =
+        tip_rect.y + (((tip_rect.height as i32 - key_h) as f32) * 0.5 + key_dy).round() as i32;
     for (i, key) in keys.iter().take(3).enumerate() {
         cx += gap;
         let kw = key_widths[i];
@@ -103,11 +133,11 @@ pub fn draw_tooltip_card_themed(
         surface.fill_rounded_rect(krc, t.tooltip_key_radius, palette.key_bg);
         texts.push(TextRun {
             x: krc.x,
-            y: krc.y,
+            y: krc.y + key_dy.round() as i32,
             width: kw,
             height: key_h,
             text: (*key).into(),
-            style: TextStyle::UiCaption,
+            style: TOOLTIP_KEY_STYLE,
             align: TextAlign::Center,
             color: palette.text_primary,
         });
@@ -126,4 +156,75 @@ pub fn fit_width(base: i32, labels: &[&str], style: TextStyle, pad: f32, scale: 
         .max()
         .unwrap_or(0);
     base.max(text_w + (pad * scale).round() as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_size_derived_from_spacing_rules() {
+        // 条高由字号+固有空白推导（Compact 档约 28，改造前写死 26）。
+        let (tip_w, tip_h, label_w, key_widths) =
+            measure_tooltip("描边：点一下或按住滑过几块，滚轮换层", &["7"], 1.0);
+        assert!((27..=29).contains(&tip_h), "tip_h={tip_h}");
+        // 按内容定宽：文案宽即实测字宽，不再额外加写死量。
+        let text_w = measure_text_width(
+            "描边：点一下或按住滑过几块，滚轮换层",
+            TextStyle::UiRegular,
+            1.0,
+        )
+        .ceil() as i32;
+        assert_eq!(label_w, text_w);
+        // 总宽 = 左右留白（em 推导）+ 文案 + 图文间距（em 推导）+ 徽标。
+        let expect = pad_x(TextStyle::UiRegular, PadDensity::Compact, 1.0) * 2
+            + label_w
+            + icon_gap(TextStyle::UiRegular, PadDensity::Compact, 1.0)
+            + key_widths[0];
+        assert_eq!(tip_w, expect);
+        assert!(key_widths[0] >= 20);
+        // 徽标高推导值与改造前 17 偏差 ≤1。
+        assert!((tooltip_key_height(1.0) - 17).abs() <= 1);
+        // 无徽标时总宽只剩留白+文案；DPI 放大时条高随字号同比例。
+        let (w0, _, _, _) = measure_tooltip("复制", &[], 1.0);
+        assert_eq!(
+            w0,
+            pad_x(TextStyle::UiRegular, PadDensity::Compact, 1.0) * 2
+                + measure_text_width("复制", TextStyle::UiRegular, 1.0).ceil() as i32
+        );
+        let (_, h2, _, _) = measure_tooltip("复制", &[], 2.0);
+        assert!((h2 - tip_h * 2).abs() <= 2, "h2={h2} tip_h={tip_h}");
+    }
+
+    #[test]
+    fn tooltip_ink_centers_align() {
+        // 文案与徽标文字都带墨迹中心校正，徽标中心与条中心偏差 ≤1px。
+        let (tip_w, tip_h, _, _) = measure_tooltip("描边", &["7"], 1.0);
+        let mut buf = vec![0u8; (tip_w * tip_h * 4) as usize];
+        let mut texts = Vec::new();
+        {
+            let mut surface = Surface::new(tip_w as usize, tip_h as usize, &mut buf);
+            draw_tooltip_card(
+                &mut surface,
+                PhysicalRect::new(0, 0, tip_w as u32, tip_h as u32),
+                "描边",
+                &["7"],
+                1.0,
+                false,
+                &mut texts,
+            );
+        }
+        assert_eq!(texts.len(), 2);
+        assert_eq!(
+            texts[0].y,
+            ink_center_offset(TextStyle::UiRegular, 1.0).round() as i32
+        );
+        let key_h = tooltip_key_height(1.0);
+        let badge_center2 =
+            (texts[1].y - ink_center_offset(TextStyle::UiCaption, 1.0).round() as i32) * 2 + key_h;
+        assert!(
+            (badge_center2 - tip_h).abs() <= 2,
+            "badge_center2={badge_center2} tip_h={tip_h}"
+        );
+    }
 }

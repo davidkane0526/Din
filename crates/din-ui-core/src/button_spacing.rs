@@ -91,17 +91,39 @@ pub fn vertical_pads(style: TextStyle, density: PadDensity, scale: f32) -> (i32,
     )
 }
 
-/// 按钮高度（物理 px）：行盒高 + 上下内边距。
-/// 行盒高 = 字形墨迹高 + 上下固有空白，由文字层 metrics 推导（见 `line_blank` 文档）；
-/// 这里用「目标视觉留白×2 + 墨迹高」等价表达，避免重复量行盒。
-pub fn button_height(style: TextStyle, density: PadDensity, scale: f32) -> i32 {
+/// 按目标视觉留白推导的单行高度（物理 px）：行盒高 + 上下内边距，
+/// 内边距 = 目标视觉留白 − 固有空白、上下分别算（规则 02）。
+/// 行盒高 = 字形墨迹高 + 上下固有空白，由文字层 metrics 推导（见 `line_blank` 文档）。
+pub fn height_with_visual_pad(style: TextStyle, pad_y_visual_em: f32, scale: f32) -> i32 {
     let s = scale.clamp(1.0, 3.0);
+    let target = font_size_logical(style) * pad_y_visual_em * s;
     let (blank_top, blank_bottom) = line_blank(style, s);
-    let (pad_top, pad_bottom) = vertical_pads(style, density, s);
+    let pad_top = (target - blank_top).max(0.0).round() as i32;
+    let pad_bottom = (target - blank_bottom).max(0.0).round() as i32;
     // 行盒高反推：墨迹高 ≈ 字号×0.88（代表字形，见 text::line_blank），
     // 行盒 = 墨迹 + 上下固有空白。
     let ink_h = font_size_logical(style) * crate::text::GLYPH_INK_HEIGHT_EM * s;
     (ink_h + blank_top + blank_bottom).round() as i32 + pad_top + pad_bottom
+}
+
+/// 按钮高度（物理 px）：按密度档位的目标视觉留白推导。
+pub fn button_height(style: TextStyle, density: PadDensity, scale: f32) -> i32 {
+    height_with_visual_pad(style, density.pad_y_visual_em(), scale)
+}
+
+/// 胶囊提示高度（物理 px）：胶囊比按钮更宽松，上下目标视觉留白约 1.06em，
+/// 由改造前 toast 胶囊反推（14 字号高 42，扣除约 0.88em 墨迹高后单侧约 1.06em）。
+pub fn capsule_height(style: TextStyle, scale: f32) -> i32 {
+    height_with_visual_pad(style, 1.06, scale)
+}
+
+/// 墨迹中心校正偏移（物理 px）：文字层按行盒段落居中绘制，但行盒上下固有空白
+/// 不对称时墨迹中心偏离容器中心（blank_top − blank_bottom)/2。把文字矩形
+/// 纵向平移这个偏移，墨迹中心即与容器中心对齐（规则 02 的绘制侧落地）。
+pub fn ink_center_offset(style: TextStyle, scale: f32) -> f32 {
+    let s = scale.clamp(1.0, 3.0);
+    let (blank_top, blank_bottom) = line_blank(style, s);
+    (blank_bottom - blank_top) * 0.5
 }
 
 /// 按内容定宽（物理 px）：中英文都实测全部候选文字，取最宽 + 左右留白，
@@ -369,6 +391,27 @@ mod tests {
             1.0,
         );
         assert_eq!(label_full, 12 + 18 + 8);
+    }
+
+    #[test]
+    fn capsule_height_and_ink_center_offset() {
+        // 胶囊高度由视觉留白推导，与改造前写死 42 偏差 ≤1px（14 字号）。
+        let h = capsule_height(TextStyle::UiBodySemibold, 1.0);
+        assert!((h - 42).abs() <= 1, "capsule h={h}");
+        // 墨迹中心校正：平移后墨迹中心与行盒中心对齐（方向由固有空白差决定）。
+        for style in [
+            TextStyle::UiRegular,
+            TextStyle::UiCaption,
+            TextStyle::UiBody,
+        ] {
+            let (blank_top, blank_bottom) = line_blank(style, 1.0);
+            let offset = ink_center_offset(style, 1.0);
+            assert!((offset * 2.0 - (blank_bottom - blank_top)).abs() < 0.01);
+            assert!(offset.abs() < 2.0, "{style:?} offset={offset}");
+        }
+        // tooltip 徽标高：目标视觉留白 0.30em 反推改造前 17（11.5 字号）。
+        let key_h = height_with_visual_pad(TextStyle::UiCaption, 0.30, 1.0);
+        assert!((key_h - 17).abs() <= 1, "key_h={key_h}");
     }
 
     #[test]

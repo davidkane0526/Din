@@ -62,6 +62,7 @@ enum Step {
     TrayMenu,
     Toast,
     Pill,
+    Tooltip,
     Countdown,
     Dock,
     DockMenu,
@@ -131,6 +132,7 @@ fn steps() -> Vec<Step> {
         v.push(Step::CloseAll);
         v.push(Step::Toast);
         v.push(Step::Pill);
+        v.push(Step::Tooltip);
         v.push(Step::Countdown);
         v.push(Step::CloseAll);
         v.push(Step::Dock);
@@ -565,6 +567,19 @@ pub fn on_timer(hwnd: HWND, controller: &RefCell<AppController>) {
                 tr!("已复制到剪贴板", "Copied to clipboard").into(),
                 3_000,
             );
+        }
+        Step::Tooltip => {
+            // 带快捷键徽标的提示气泡：核对文案/徽标墨迹中心对齐与间距推导。
+            set_scene(&format!("{t}_tooltip"));
+            if let Ok(mut tip) = crate::floating_ui::FloatingTooltip::new(1.0) {
+                let label = tr!(
+                    "描边：点一下或按住滑过几块，滚轮换层",
+                    "Outline: click or drag across regions, scroll to change layer"
+                );
+                let keys: &[&str] = &["7"];
+                let (w, h, _, _) = din_ui_core::widgets::measure_tooltip(label, keys, 1.0);
+                tip.present_card(640, 400, w, h, label, keys);
+            }
         }
         Step::Countdown => {
             set_scene(&format!("{t}_countdown"));
