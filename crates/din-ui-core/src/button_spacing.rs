@@ -16,7 +16,9 @@
 //!   因此推导出的尺寸与改造前基本一致，偏差在 ±1px 量级（见各函数测试）。
 
 use crate::surface::Surface;
-use crate::text::{font_size_logical, line_blank, measure_text_width, TextStyle};
+use crate::text::{
+    font_size_logical, ink_center_correction, line_blank, measure_text_width, TextStyle,
+};
 use din_core::Rgba;
 
 /// 间距密度档位：同一档内所有留白都由字号推导，换字号自动联动。
@@ -117,13 +119,28 @@ pub fn capsule_height(style: TextStyle, scale: f32) -> i32 {
     height_with_visual_pad(style, 1.06, scale)
 }
 
-/// 墨迹中心校正偏移（物理 px）：文字层按行盒段落居中绘制，但行盒上下固有空白
-/// 不对称时墨迹中心偏离容器中心（blank_top − blank_bottom)/2。把文字矩形
-/// 纵向平移这个偏移，墨迹中心即与容器中心对齐（规则 02 的绘制侧落地）。
+/// 墨迹中心校正偏移的模型值（物理 px）：文字层按行盒段落居中绘制，
+/// 代表字形墨迹中心相对行盒中心偏 (blank_top − blank_bottom) / 2，
+/// 把文字矩形反向平移 (blank_bottom − blank_top) / 2 即对齐（规则 02）。
+///
+/// 注意这只是代表字形模型：真实字体 metrics 与具体文案（全角标点等）
+/// 可让实际偏移差出 1px 且方向相反（beta.17 tooltip 实测墨迹偏下约
+/// 1px，模型却给出 +0.26px 下移、取整为 0）。绘制侧应优先用
+/// [`ink_center_dy`] 的实测墨迹校正，本函数只作量不到时的回退。
 pub fn ink_center_offset(style: TextStyle, scale: f32) -> f32 {
     let s = scale.clamp(1.0, 3.0);
     let (blank_top, blank_bottom) = line_blank(style, s);
     (blank_bottom - blank_top) * 0.5
+}
+
+/// 绘制侧墨迹中心校正（整数物理 px）：优先按文案实测墨迹上下界
+/// （见 `text::ink_center_correction`，带缓存），量不到时回退代表字形
+/// 模型 [`ink_center_offset`]。取最接近居中的整数平移，残差 ≤0.5px；
+/// 实测偏移达到半像素时校正非零，不再被模型小量取整吃掉。
+pub fn ink_center_dy(text: &str, style: TextStyle, scale: f32, box_height: i32) -> i32 {
+    ink_center_correction(text, style, scale, box_height)
+        .unwrap_or_else(|| ink_center_offset(style, scale))
+        .round() as i32
 }
 
 /// 按内容定宽（物理 px）：中英文都实测全部候选文字，取最宽 + 左右留白，
@@ -412,6 +429,43 @@ mod tests {
         // tooltip 徽标高：目标视觉留白 0.30em 反推改造前 17（11.5 字号）。
         let key_h = height_with_visual_pad(TextStyle::UiCaption, 0.30, 1.0);
         assert!((key_h - 17).abs() <= 1, "key_h={key_h}");
+    }
+
+    #[test]
+    fn ink_center_dy_measured_nonzero_each_scale() {
+        // beta.17 回归：模型校正量在 scale=1 时取整为 0、方向还与实测
+        // 相反，tooltip 墨迹中心偏下约 1px。实测校正各 scale 都应非零
+        // 且向上（负值），整数平移后墨迹中心残差 ≤0.5px。
+        let cases = [
+            (
+                "描边：点一下或按住滑过几块，滚轮换层",
+                TextStyle::UiRegular,
+                PadDensity::Compact,
+            ),
+            (
+                "Outline: click or drag across regions, scroll to change layer",
+                TextStyle::UiRegular,
+                PadDensity::Compact,
+            ),
+        ];
+        for scale in [1.0f32, 1.25, 1.5, 2.0] {
+            for (text, style, density) in cases {
+                let box_h = button_height(style, density, scale);
+                let correction =
+                    ink_center_correction(text, style, scale, box_h).expect("有字体时应量到墨迹");
+                let dy = ink_center_dy(text, style, scale, box_h);
+                assert!(dy < 0, "scale={scale} text={text} dy={dy}");
+                assert!(
+                    (correction - dy as f32).abs() <= 0.5,
+                    "scale={scale} correction={correction} dy={dy}"
+                );
+            }
+            // 徽标数字与胶囊文案同一校正路径。
+            let key_h = height_with_visual_pad(TextStyle::UiCaption, 0.30, scale);
+            assert!(ink_center_dy("7", TextStyle::UiCaption, scale, key_h) < 0);
+            let pill_h = capsule_height(TextStyle::UiBodySemibold, scale);
+            assert!(ink_center_dy("已复制到剪贴板", TextStyle::UiBodySemibold, scale, pill_h) < 0);
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! 单行排字、换行与省略号。逐字摆放，不做连字等复杂排版，满足中英文界面。
 
-use ab_glyph::{Font, GlyphId, PxScale, ScaleFont};
+use ab_glyph::{point, Font, GlyphId, PxScale, ScaleFont};
 
 use super::fonts::{chain, pick, Face, Role};
 
@@ -47,6 +47,24 @@ impl Setter {
     pub fn line_height(&self) -> f32 {
         let (up, down) = self.ascent_descent();
         up + down
+    }
+
+    /// 实际字形墨迹相对基线的上下界（上界为负）：逐字读轮廓 bounds 取并集。
+    /// 空白/无轮廓字形不贡献；整行无墨迹时返回 `None`。
+    pub fn ink_bounds_y(&self, text: &str) -> Option<(f32, f32)> {
+        let line = self.line(text);
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for glyph in &line.glyphs {
+            let scale = px_scale(glyph.face, self.em);
+            let placed = glyph.id.with_scale_and_position(scale, point(glyph.x, 0.0));
+            if let Some(outline) = glyph.face.font.outline_glyph(placed) {
+                let bounds = outline.px_bounds();
+                top = top.min(bounds.min.y);
+                bottom = bottom.max(bounds.max.y);
+            }
+        }
+        (top <= bottom).then_some((top, bottom))
     }
 
     fn advance(&self, ch: char) -> f32 {

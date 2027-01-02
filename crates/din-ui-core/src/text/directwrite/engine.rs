@@ -328,6 +328,60 @@ impl DwriteEngine {
         result
     }
 
+    /// 实测墨迹上下界与基线（相对布局盒顶）：按段落居中把单行文字放进
+    /// 高 `box_height` 的布局盒，读墨迹相对布局盒上下边的溢出量
+    /// （负值即盒内留白）：上界 = -overhang.top，
+    /// 下界 = box_height + overhang.bottom。基线 = 行顶 + 行内基线偏移。
+    /// 该值不受像素吸附影响，与最终网格拟合的偏差在半像素内。
+    pub fn ink_bounds_y(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+        scale: f32,
+        box_height: i32,
+    ) -> Option<(f32, f32, f32)> {
+        let scale_key = (scale.clamp(1.0, 3.0) * 100.0).round() as u16;
+        let fmt = if let Some(cached) = self.measure_formats.get(&(style, scale_key)) {
+            cached.clone()
+        } else {
+            let (family, size, weight) = style.spec(scale);
+            let created = self.create_format(
+                family,
+                size,
+                DWRITE_FONT_WEIGHT(weight),
+                false,
+                TextAlign::Left,
+                false,
+            )?;
+            self.measure_formats
+                .insert((style, scale_key), created.clone());
+            created
+        };
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let layout = self
+                .dwrite
+                .CreateTextLayout(&wide, &fmt, 100_000.0, box_height as f32)
+                .ok()?;
+            let overhang = layout.GetOverhangMetrics().ok()?;
+            let mut metrics = Default::default();
+            layout.GetMetrics(&mut metrics).ok()?;
+            let mut line_count = 0u32;
+            let mut lines = [Default::default(); 1];
+            layout
+                .GetLineMetrics(Some(&mut lines), &mut line_count)
+                .ok()?;
+            if line_count == 0 {
+                return None;
+            }
+            Some((
+                -overhang.top,
+                box_height as f32 + overhang.bottom,
+                metrics.top + lines[0].baseline,
+            ))
+        }
+    }
+
     pub fn measure_width(&mut self, text: &str, style: TextStyle, scale: f32) -> f32 {
         if text.is_empty() {
             return 0.0;

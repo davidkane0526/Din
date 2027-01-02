@@ -107,6 +107,16 @@ pub fn line_metrics(style: TextStyle, scale: f32) -> Option<(f32, f32)> {
     with_dwrite(|eng| eng.line_metrics(style, scale)).flatten()
 }
 
+/// 实测墨迹上下界与基线（见 `text::ink_center_correction`）。
+pub fn ink_bounds_y(
+    text: &str,
+    style: TextStyle,
+    scale: f32,
+    box_height: i32,
+) -> Option<(f32, f32, f32)> {
+    with_dwrite(|eng| eng.ink_bounds_y(text, style, scale, box_height)).flatten()
+}
+
 pub fn measure_text_width(text: &str, style: TextStyle, scale: f32) -> f32 {
     with_dwrite(|eng| eng.measure_width(text, style, scale))
         .unwrap_or_else(|| fallback_estimate_width(text, scale))
