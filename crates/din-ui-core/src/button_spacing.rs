@@ -460,7 +460,7 @@ mod tests {
                 assert_eq!(dy, correction.round() as i32);
                 #[cfg(windows)]
                 assert!(
-                    dy < 0 || scale != 1.0 && dy <= 0,
+                    dy == -1 || scale != 1.0 && dy <= 0,
                     "scale={scale} text={text} dy={dy} correction={correction}"
                 );
                 assert!(
@@ -477,7 +477,7 @@ mod tests {
             let pill_dy = ink_center_dy("已复制到剪贴板", TextStyle::UiBodySemibold, scale, pill_h);
             #[cfg(windows)]
             assert!(
-                pill_dy < 0 || scale != 1.0 && pill_dy <= 0,
+                pill_dy == -1 || scale != 1.0 && pill_dy <= 0,
                 "scale={scale} pill_dy={pill_dy}"
             );
             // 非 Windows 字体方向不定，只要求量得到且平移量合理。
