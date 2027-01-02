@@ -4,6 +4,7 @@ use super::super::{
     CaptureSession, Keep, PopupLayout, SliderTarget, StyleAction, StyleBarLayout, StyleItem,
     StylePopover, StyleWidget,
 };
+use crate::button_spacing::{text_button_width, PadDensity};
 use crate::canvas::{MosaicEffect, ShapeKind, ToolKind};
 use crate::text::TextStyle;
 use crate::widgets::fit_width;
@@ -89,7 +90,14 @@ impl CaptureSession {
                         let base = if keep == Keep::All { 40.0 } else { 62.0 };
                         let base = (base * scale).round() as i32;
                         let label = [keep.label()];
-                        let width = fit_width(base, &label, TextStyle::UiCaption, 14.0, scale);
+                        // 按内容定宽：左右留白随字号推导（Compact 档 11.5 字号左右各 7）。
+                        let width = text_button_width(
+                            &label,
+                            TextStyle::UiCaption,
+                            PadDensity::Compact,
+                            scale,
+                            base,
+                        );
                         specs.push(Some((StyleWidget::Keep(keep), width)));
                     }
                 }
@@ -191,12 +199,12 @@ impl CaptureSession {
                 specs.push(None);
                 specs.push(Some((
                     StyleWidget::ClearAllBtn,
-                    fit_width(
-                        (88.0 * scale).round() as i32,
+                    text_button_width(
                         &[tr!("全部清除", "Clear all")],
                         TextStyle::UiCaption,
-                        16.0,
+                        PadDensity::Compact,
                         scale,
+                        (88.0 * scale).round() as i32,
                     ),
                 )));
             }

@@ -102,6 +102,11 @@ pub(crate) fn create_canvas_text_layout(
 }
 
 /// 使用 DirectWrite 精确测量单行 UI 文本的物理像素宽度（含线程级缓存，热路径零开销）。
+/// 行盒高与基线位置（物理 px），来自字体 metrics；取不到时 `None` 走比例回退。
+pub fn line_metrics(style: TextStyle, scale: f32) -> Option<(f32, f32)> {
+    with_dwrite(|eng| eng.line_metrics(style, scale)).flatten()
+}
+
 pub fn measure_text_width(text: &str, style: TextStyle, scale: f32) -> f32 {
     with_dwrite(|eng| eng.measure_width(text, style, scale))
         .unwrap_or_else(|| fallback_estimate_width(text, scale))

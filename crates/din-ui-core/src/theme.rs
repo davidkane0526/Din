@@ -2,6 +2,9 @@
 
 use din_core::Rgba;
 
+use crate::button_spacing::{button_height, PadDensity};
+use crate::text::TextStyle;
+
 /// 界面深浅外观模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -593,7 +596,8 @@ impl ToolbarTheme {
             popover_radius: 10.0 * s,
             popover_pad: (5.0 * s).round() as i32,
             popover_title_h: (22.0 * s).round() as i32,
-            popover_row_h: (28.0 * s).round() as i32,
+            // 行高由字号+固有空白推导（Compact 档，13 字号时 28，与改造前一致）。
+            popover_row_h: button_height(TextStyle::UiSemibold, PadDensity::Compact, s),
             popover_row_gap: (1.0 * s).round() as i32,
             popover_arrow_h: 5.5 * s,
             popover_arrow_half_w: 5.5 * s,
@@ -631,9 +635,10 @@ impl PanelTheme {
             card_pad_y: (14.0 * s).round() as i32,
             row_h: (54.0 * s).round() as i32,
             ctrl_radius: 7.0 * s,
-            btn_h: (36.0 * s).round() as i32,
+            // 按钮高由字号+固有空白推导（Comfortable 档，14 字号时 36，与改造前一致）。
+            btn_h: button_height(TextStyle::UiBody, PadDensity::Comfortable, s),
             dropdown_w: (236.0 * s).round() as i32,
-            dropdown_h: (36.0 * s).round() as i32,
+            dropdown_h: button_height(TextStyle::UiBody, PadDensity::Comfortable, s),
         }
     }
 }

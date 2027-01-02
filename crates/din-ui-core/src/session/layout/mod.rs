@@ -11,7 +11,8 @@ mod style_bar;
 mod trigger;
 
 use super::{CaptureSession, DragMode, ToolbarAction, ToolbarButton, ToolbarLayout, ToolbarMenu};
-use crate::text::{measure_text_width, TextStyle};
+use crate::button_spacing::{button_height, text_button_width, PadDensity};
+use crate::text::TextStyle;
 use crate::theme::ToolbarTheme;
 use din_core::{PhysicalPoint, PhysicalRect};
 
@@ -29,9 +30,15 @@ pub fn compute_region_pill_local_rect(
     if lx + lw <= 0 || lx >= mb.width as i32 || ly + lh <= 0 || ly >= mb.height as i32 {
         return None;
     }
-    let pill_w = measure_text_width(label, TextStyle::UiSemibold, scale).ceil() as i32
-        + (20.0 * scale).round() as i32;
-    let pill_h = (26.0 * scale).round() as i32;
+    // 尺寸胶囊按内容定宽、高由固有空白推导（Regular/Compact 档）。
+    let pill_w = text_button_width(
+        &[label],
+        TextStyle::UiSemibold,
+        PadDensity::Regular,
+        scale,
+        0,
+    );
+    let pill_h = button_height(TextStyle::UiSemibold, PadDensity::Compact, scale);
     let gap = (10.0 * scale).round() as i32;
     let pill_x = lx.clamp(8, (mb.width as i32 - pill_w - 8).max(8));
     let pill_y = if ly - pill_h - gap >= 8 {

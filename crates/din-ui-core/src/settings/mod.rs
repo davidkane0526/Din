@@ -353,9 +353,14 @@ pub fn settings_theme(scale: f32) -> PanelTheme {
     // 行高容纳「标题 + 灰色说明行」两行文字（设计稿行内边距约 15 DIP）。
     pt.row_h = (60.0 * s).round() as i32;
     pt.ctrl_radius = 9.0 * s;
-    pt.btn_h = (34.0 * s).round() as i32;
+    // 按钮高由字号+固有空白推导（Regular 档，14 字号时 34，与改造前一致）。
+    pt.btn_h = crate::button_spacing::button_height(
+        crate::text::TextStyle::UiBodySemibold,
+        crate::button_spacing::PadDensity::Regular,
+        s,
+    );
     pt.dropdown_w = (224.0 * s).round() as i32;
-    pt.dropdown_h = (34.0 * s).round() as i32;
+    pt.dropdown_h = pt.btn_h;
     pt
 }
 

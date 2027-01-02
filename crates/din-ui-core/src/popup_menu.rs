@@ -7,6 +7,9 @@ use din_core::{
     CMD_TOGGLE_PINS, CMD_UNTHRU_PINS, CMD_UPDATE,
 };
 
+use crate::button_spacing::{
+    cached_ink_bounds, icon_text_offsets, pad_x, InkBounds, PadDensity, INK_PROBE_COLOR,
+};
 use crate::canvas::ToolKind;
 use crate::icons::{
     draw_checkmark_icon, draw_line_icon, draw_oval_icon, draw_shape_ellipse_icon,
@@ -28,6 +31,49 @@ pub enum PopupIcon {
     ShapeCircle,
     ShapeEllipse,
     ShapeRect,
+}
+
+/// 图标实际墨迹范围（相对名义图标盒）：离屏渲染扫描，带缓存。
+/// 换图标轮廓后图文间距自动跟随（规则 04）。
+fn popup_icon_ink(icon: PopupIcon) -> InkBounds {
+    cached_ink_bounds(&format!("popup:{icon:?}"), |surface, cx, cy, box_px| {
+        match icon {
+            PopupIcon::ShapeLine => draw_line_icon(surface, cx, cy, box_px, INK_PROBE_COLOR),
+            PopupIcon::ShapeArrow => draw_toolbar_icon_sized(
+                surface,
+                ToolbarAction::Tool(ToolKind::Arrow),
+                cx,
+                cy,
+                box_px,
+                INK_PROBE_COLOR,
+            ),
+            // 椭圆图标实际盒为名义盒的 0.82（与绘制处一致），按比例缩放测量。
+            PopupIcon::ShapeCircle => {
+                draw_shape_ellipse_icon(surface, cx, cy, box_px / 18.0 * 0.82, INK_PROBE_COLOR)
+            }
+            PopupIcon::ShapeEllipse => draw_oval_icon(surface, cx, cy, box_px, INK_PROBE_COLOR),
+            PopupIcon::ShapeRect => draw_toolbar_icon_sized(
+                surface,
+                ToolbarAction::Tool(ToolKind::Shape),
+                cx,
+                cy,
+                box_px,
+                INK_PROBE_COLOR,
+            ),
+        }
+    })
+}
+
+/// 图文行偏移（相对行左边缘）：图标墨迹左边缘落在左右留白处，
+/// 文字落在墨迹右边缘 + 图文间距处（Comfortable 档，14 字号留白 14/间距 11）。
+fn popup_icon_offsets(icon: PopupIcon, s: f32) -> (f32, i32) {
+    icon_text_offsets(
+        popup_icon_ink(icon),
+        18.0 * s,
+        TextStyle::UiBody,
+        PadDensity::Comfortable,
+        s,
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -204,7 +250,8 @@ impl Metrics {
             pad: px(5.0),
             row_h: px(32.0),
             sep_h: px(9.0),
-            text_x: px(14.0),
+            // 左右留白随字号推导（Comfortable 档 14 字号时 14，与改造前一致）。
+            text_x: pad_x(TextStyle::UiBody, PadDensity::Comfortable, s),
             swatch: px(18.0),
             swatch_gap: px(6.0),
             swatch_label_h: px(22.0),
@@ -215,7 +262,6 @@ impl Metrics {
 pub fn layout_rows(entries: Vec<Entry>, s: f32, min_content_w_dip: f32) -> (Vec<Row>, i32, i32) {
     let m = Metrics::new(s);
     let gap = (28.0 * s).round() as i32;
-    let icon_col = (24.0 * s).round() as i32;
     let check_col = (18.0 * s).round() as i32;
     let mut content_w = (min_content_w_dip * s).round() as i32;
     for e in &entries {
@@ -228,7 +274,8 @@ pub fn layout_rows(entries: Vec<Entry>, s: f32, min_content_w_dip: f32) -> (Vec<
                 ..
             } => {
                 let lw = measure_text_width(label, TextStyle::UiBody, s).ceil() as i32;
-                let iw = if icon.is_some() { icon_col } else { 0 };
+                // 图标列宽 = 文字偏移 − 左留白（按墨迹推导，与绘制一致）。
+                let iw = icon.map_or(0, |ic| popup_icon_offsets(ic, s).1 - m.text_x);
                 let cw = if *checked { check_col } else { 0 };
                 let kw = shortcut
                     .as_deref()
@@ -378,7 +425,8 @@ impl PopupMenu {
                         palette.text_primary
                     };
                     if let Some(ic) = *icon {
-                        let icx = (row.rect.x + m.text_x) as f32 + 8.0 * s;
+                        let (icon_cx_off, label_off) = popup_icon_offsets(ic, s);
+                        let icx = row.rect.x as f32 + icon_cx_off;
                         let icy = row.rect.y as f32 + row.rect.height as f32 * 0.5;
                         let box_px = 18.0 * s;
                         match ic {
@@ -408,7 +456,7 @@ impl PopupMenu {
                                 fg,
                             ),
                         }
-                        label_x += (24.0 * s).round() as i32;
+                        label_x = row.rect.x + label_off;
                     } else if *accent && !*checked {
                         let dot_r = 3.5 * s;
                         surface.fill_circle(

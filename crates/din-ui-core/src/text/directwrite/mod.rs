@@ -8,8 +8,8 @@ pub(crate) use self::engine::end_draw;
 pub use self::engine::release_dwrite_cache;
 pub(crate) use self::layout::{create_canvas_text_layout, with_canvas_d2d};
 pub use self::layout::{
-    draw_multiline_text, measure_multiline_text, measure_text_caret_offset, measure_text_width,
-    rasterize_text_mask,
+    draw_multiline_text, line_metrics, measure_multiline_text, measure_text_caret_offset,
+    measure_text_width, rasterize_text_mask,
 };
 pub use self::runs::FontSet;
 use din_core::Rgba;

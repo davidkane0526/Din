@@ -3,6 +3,7 @@
 use din_core::{tr, PhysicalPoint, PhysicalRect, Tr};
 use din_core::{AudioSource, RecordFormat};
 
+use crate::button_spacing::{text_button_width, PadDensity};
 use crate::controls::{
     draw_toolbar_button_bg_themed, draw_toolbar_divider_themed, draw_toolbar_shell_themed,
     toolbar_icon_color_themed,
@@ -173,9 +174,29 @@ impl RecordBarLayout {
         let m = ToolbarTheme::for_scale(scale);
         let s = m.scale;
         let div_w = m.divider_w;
-        let timer_w = (68.0 * s).round() as i32;
-        let fmt_w = (52.0 * s).round() as i32;
-        let fps_w = (62.0 * s).round() as i32;
+        // 文字钮按候选内容实测取宽（Compact 档留白随字号），不小于设计稿，
+        // 值切换时宽度不跳动。
+        let timer_w = text_button_width(
+            &["00:00", "-10s"],
+            TextStyle::UiValue,
+            PadDensity::Compact,
+            s,
+            (68.0 * s).round() as i32,
+        );
+        let fmt_w = text_button_width(
+            &["MP4", "GIF"],
+            TextStyle::UiValue,
+            PadDensity::Compact,
+            s,
+            (52.0 * s).round() as i32,
+        );
+        let fps_w = text_button_width(
+            &["60FPS", "15FPS"],
+            TextStyle::UiValue,
+            PadDensity::Compact,
+            s,
+            (62.0 * s).round() as i32,
+        );
         let by = m.pad_y;
 
         let mut cx = m.pad_x;

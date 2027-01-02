@@ -1,9 +1,9 @@
 //! 工具栏与画布的布局、命中。
 
 use super::super::state::{EditorTool, ImageEditorDoc};
+use crate::button_spacing::{text_button_width, PadDensity};
 use crate::canvas::ToolKind;
 use crate::text::{measure_text_width, TextStyle};
-use crate::widgets::fit_width;
 use din_core::{tr, trf, PhysicalPoint, PhysicalRect};
 
 /// 编辑器内全部可交互控件标识。
@@ -322,19 +322,20 @@ pub fn layout_strip_axis_bar(
     let pad_x = (8.0 * s).round() as i32;
     let btn_h = (24.0 * s).round() as i32;
     let gap = (4.0 * s).round() as i32;
-    let w_auto = fit_width(
-        (46.0 * s).round() as i32,
+    // 按内容定宽：左右留白随字号推导（Compact 档），不小于设计稿。
+    let w_auto = text_button_width(
         &[tr!("自动", "Auto")],
         TextStyle::UiCaption,
-        20.0,
+        PadDensity::Compact,
         s,
+        (46.0 * s).round() as i32,
     );
-    let w_axis = fit_width(
-        (56.0 * s).round() as i32,
+    let w_axis = text_button_width(
         &[tr!("裁剪行", "Rows"), tr!("裁剪列", "Columns")],
         TextStyle::UiCaption,
-        20.0,
+        PadDensity::Compact,
         s,
+        (56.0 * s).round() as i32,
     );
     let pill_w = pad_x * 2 + w_auto + w_axis * 2 + gap * 2;
     let px = canvas_rect.x + (canvas_rect.width as i32 - pill_w) / 2;
@@ -372,12 +373,12 @@ pub fn layout_annotation_style_bar(
     let div_w = (10.0 * s).round() as i32;
 
     let has_colors = !matches!(kind, ToolKind::Mosaic | ToolKind::Eraser);
-    let seg_w = fit_width(
-        (54.0 * s).round() as i32,
+    let seg_w = text_button_width(
         &[tr!("马赛克", "Mosaic"), tr!("模糊", "Blur")],
         TextStyle::UiCaption,
-        16.0,
+        PadDensity::Compact,
         s,
+        (54.0 * s).round() as i32,
     );
     let mut inner_w = 0i32;
 

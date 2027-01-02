@@ -115,13 +115,11 @@ pub fn draw_tooltip_card_themed(
     }
 }
 
-/// 放文字的宽度：中文沿用设计稿给的固定宽度；英文更长，放不下时按文字加宽。
+/// 放文字的宽度：中英文都实测按内容定宽（规则 01），不小于设计稿 `base`。
 ///
-/// `labels` 传这个位置可能出现的全部文字，状态切换时宽度就不会跳动；`pad` 为左右内边距之和。
+/// `labels` 传这个位置可能出现的全部文字，状态切换时宽度就不会跳动；`pad` 为左右内边距之和
+/// （逻辑 px；新代码优先用 `button_spacing::text_button_width` 按字号推导留白）。
 pub fn fit_width(base: i32, labels: &[&str], style: TextStyle, pad: f32, scale: f32) -> i32 {
-    if !din_core::is_english() {
-        return base;
-    }
     let text_w = labels
         .iter()
         .map(|l| measure_text_width(l, style, scale).ceil() as i32)

@@ -3,6 +3,7 @@
 use din_core::{tr, trf, CapturedFrame, OcrLine, PhysicalPoint, PhysicalRect, Rgba};
 
 use crate::appearance::active_palette;
+use crate::button_spacing::{text_button_width, PadDensity};
 use crate::controls::{
     button_width, draw_modern_button_themed, draw_toolbar_button_bg_themed,
     toolbar_icon_color_themed, ButtonStyle, ButtonVariant,
@@ -10,7 +11,7 @@ use crate::controls::{
 use crate::icons::{draw_eye_icon, draw_toolbar_icon_sized, ui_icon_box_px};
 use crate::session::ToolbarAction;
 use crate::surface::Surface;
-use crate::text::{measure_text_width, TextAlign, TextRun, TextStyle};
+use crate::text::{TextAlign, TextRun, TextStyle};
 use crate::theme::{PanelTheme, ToolbarTheme, UiPalette, ACCENT, DANGER};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -490,8 +491,15 @@ impl TranslateModel {
             (BtnId::ShowTranslation, tr!("译文", "Translation"), true),
         ];
         let inset = px(2.0);
+        // 按内容定宽：左右留白随字号推导（Compact 档 14 字号左右各 9）。
         let widths = tabs.map(|(_, label, _)| {
-            measure_text_width(label, TextStyle::UiBodySemibold, s).ceil() as i32 + px(20.0)
+            text_button_width(
+                &[label],
+                TextStyle::UiBodySemibold,
+                PadDensity::Compact,
+                s,
+                0,
+            )
         });
         let track = PhysicalRect::new(
             pad,
