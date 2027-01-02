@@ -295,7 +295,18 @@ pub fn ink_center_correction(
             // 汉字/数字/大写字母墨迹不受影响，只截降部与标点尾巴。
             let top = ink_top.max(baseline - font_px);
             let bottom = ink_bottom.min(baseline + font_px * 0.10);
-            Some(box_height as f32 * 0.5 - (top + bottom) * 0.5)
+            // 按墨迹像素行中心校正，不按设计墨迹界中心：文字只能整数
+            // 平移、字形又被网格拟合吸附到像素行，视觉留白对称与否由
+            // 墨迹占的行决定。雅黑 13 号实测设计中心只偏下 0.2px，
+            // 但墨迹行 9..20、上/下留白 9/7，仍明显偏下；行中心
+            // 校正给出 -1px，上/下留白变为 8/8。行界取墨迹界内侧
+            // 半像素处（覆盖率过半的行才算有墨）。
+            let top_row = (top - 0.5).ceil();
+            let bottom_row = (bottom - 0.5).floor();
+            if bottom_row < top_row {
+                return None;
+            }
+            Some(box_height as f32 * 0.5 - (top_row + bottom_row + 1.0) * 0.5)
         })
         // 校正量不可能超过半个字号量级；超出说明量测异常，宁可回退模型。
         .filter(|v| v.is_finite() && v.abs() <= font_px);
@@ -307,48 +318,4 @@ pub fn ink_center_correction(
         map.insert(key, measured);
     });
     measured
-}
-
-#[cfg(test)]
-mod ink_diag {
-    use super::*;
-    #[test]
-    fn ink_bounds_diagnostic() {
-        let mut out = String::new();
-        for scale in [1.0f32, 1.25, 1.5, 2.0] {
-            for (label, text, style, h) in [
-                (
-                    "zh",
-                    "描边：点一下或按住滑过几块，滚轮换层",
-                    TextStyle::UiRegular,
-                    (28.0 * scale).round() as i32,
-                ),
-                (
-                    "en",
-                    "Outline: click or drag across regions, scroll to change layer",
-                    TextStyle::UiRegular,
-                    (28.0 * scale).round() as i32,
-                ),
-                (
-                    "badge",
-                    "7",
-                    TextStyle::UiCaption,
-                    (18.0 * scale).round() as i32,
-                ),
-                (
-                    "pill",
-                    "已复制到剪贴板",
-                    TextStyle::UiBodySemibold,
-                    (43.0 * scale).round() as i32,
-                ),
-            ] {
-                out.push_str(&format!(
-                    "scale={scale} {label} h={h} bounds={:?} corr={:?}\n",
-                    backend::ink_bounds_y(text, style, scale, h),
-                    ink_center_correction(text, style, scale, h)
-                ));
-            }
-        }
-        panic!("INK DIAGNOSTIC\n{out}");
-    }
 }
