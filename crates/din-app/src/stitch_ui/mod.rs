@@ -11,7 +11,8 @@ use self::popup::{popup_wnd_proc, render_direction_popup};
 use self::preview::preview_wnd_proc;
 use crate::floating_ui::Win32Window;
 use crate::floating_ui::{
-    compute_floating_bar_pos, FloatingTooltip, GlobalEscGuard, HollowFrameWindow, PopoverPlacement,
+    compute_floating_bar_pos, monitor_work_area_for_rect, FloatingTooltip, GlobalEscGuard,
+    HollowFrameWindow, PopoverPlacement,
 };
 use crate::host::Screen;
 use crate::material_host::WindowMaterial;
@@ -32,9 +33,9 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetSystemMetrics, KillTimer, RegisterClassW, SetTimer,
-    CS_HREDRAW, CS_VREDRAW, SM_CXSCREEN, SM_CYSCREEN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DestroyWindow, KillTimer, RegisterClassW, SetTimer, CS_HREDRAW, CS_VREDRAW,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_VISIBLE,
 };
 
 const STITCH_BAR_CLASS: windows::core::PCWSTR = w!("Din.StitchBarWindow");
@@ -106,9 +107,13 @@ pub fn spawn_stitch_session(rect: PhysicalRect) -> Result<(), PlatformError> {
     let (bar_x, bar_y) = compute_floating_bar_pos(rect, layout.width, layout.m.bar_h, scale);
     let bar_rect = PhysicalRect::new(bar_x, bar_y, layout.width as u32, layout.m.bar_h as u32);
 
-    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let preview = PreviewMetrics::compute(rect, direction, scale, bar_rect, screen_w, screen_h);
+    let preview = PreviewMetrics::compute(
+        rect,
+        direction,
+        scale,
+        bar_rect,
+        monitor_work_area_for_rect(rect),
+    );
 
     let hinstance = unsafe { GetModuleHandleW(None)? };
     let bar_wc = WNDCLASSW {

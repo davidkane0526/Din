@@ -14,18 +14,23 @@ pub struct PreviewMetrics {
     pub height: i32,
     pub max_width: i32,
     pub max_height: i32,
+    /// 工作区上边界（含边距），纵向生长时顶边不越过它。
+    pub min_y: i32,
 }
 
 impl PreviewMetrics {
+    /// `work` 是选区所在显示器的工作区：预览停靠与钳制都以它为准，
+    /// 副屏负坐标、侧边任务栏下也不会跑回主屏或压住任务栏。
     pub fn compute(
         rect: PhysicalRect,
         direction: StitchDirection,
         scale: f32,
         bar_rect: PhysicalRect,
-        screen_w: i32,
-        screen_h: i32,
+        work: PhysicalRect,
     ) -> Self {
         let gap = (10.0 * scale).round() as i32;
+        let min_x = work.x + 8;
+        let min_y = work.y + 8;
         match direction {
             StitchDirection::Vertical => {
                 let width = (rect.width as f32 * 0.22)
@@ -33,25 +38,25 @@ impl PreviewMetrics {
                     .clamp(150.0 * scale, 220.0 * scale) as i32;
 
                 // 优先停靠在选区左侧底齐，左侧空间不足时自动切到右侧
-                let x = if rect.x - gap - width >= 8 {
+                let x = if rect.x - gap - width >= min_x {
                     rect.x - gap - width
-                } else if rect.right() + gap + width + 8 <= screen_w {
+                } else if rect.right() + gap + width + 8 <= work.right() {
                     rect.right() + gap
-                } else if rect.x > screen_w - rect.right() {
-                    8
+                } else if rect.x - work.x > work.right() - rect.right() {
+                    min_x
                 } else {
-                    (screen_w - width - 8).max(8)
+                    (work.right() - width - 8).max(min_x)
                 };
 
-                let bottom_anchor = rect.bottom().min(screen_h - 8);
+                let bottom_anchor = rect.bottom().min(work.bottom() - 8);
                 let max_height = (rect.height as i32)
-                    .min((bottom_anchor - 8).max(120))
+                    .min((bottom_anchor - min_y).max(120))
                     .max(120);
 
                 let init_h =
                     ((rect.height as u64 * width as u64) / rect.width.max(1) as u64) as i32;
                 let height = init_h.clamp((64.0 * scale).round() as i32, max_height);
-                let y = (bottom_anchor - height).max(8);
+                let y = (bottom_anchor - height).max(min_y);
 
                 Self {
                     direction,
@@ -62,6 +67,7 @@ impl PreviewMetrics {
                     height,
                     max_width: width,
                     max_height,
+                    min_y,
                 }
             }
             StitchDirection::Horizontal => {
@@ -72,24 +78,24 @@ impl PreviewMetrics {
 
                 // 避开悬浮工具栏：默认停靠在选区正上方，空间不足或工具栏在上方时自动避让至下方
                 let y = if !bar_above {
-                    if rect.y - gap - height >= 8 {
+                    if rect.y - gap - height >= min_y {
                         rect.y - gap - height
-                    } else if bar_rect.bottom() + gap + height + 8 <= screen_h {
+                    } else if bar_rect.bottom() + gap + height + 8 <= work.bottom() {
                         bar_rect.bottom() + gap
                     } else {
-                        8
+                        min_y
                     }
-                } else if rect.bottom() + gap + height + 8 <= screen_h {
+                } else if rect.bottom() + gap + height + 8 <= work.bottom() {
                     rect.bottom() + gap
-                } else if bar_rect.y - gap - height >= 8 {
+                } else if bar_rect.y - gap - height >= min_y {
                     bar_rect.y - gap - height
                 } else {
-                    (screen_h - height - 8).max(8)
+                    (work.bottom() - height - 8).max(min_y)
                 };
 
-                let x = rect.x.clamp(8, (screen_w - 120 - 8).max(8));
+                let x = rect.x.clamp(min_x, (work.right() - 120 - 8).max(min_x));
                 let max_width = (rect.width as i32)
-                    .min((screen_w - x - 8).max(120))
+                    .min((work.right() - x - 8).max(120))
                     .max(120);
                 let init_w =
                     ((rect.width as u64 * height as u64) / rect.height.max(1) as u64) as i32;
@@ -104,6 +110,7 @@ impl PreviewMetrics {
                     height,
                     max_width,
                     max_height: height,
+                    min_y,
                 }
             }
         }
@@ -115,7 +122,7 @@ impl PreviewMetrics {
                 let scaled_h =
                     ((total_h as u64 * self.width as u64) / total_w.max(1) as u64) as i32;
                 let height = scaled_h.clamp((64.0 * scale).round() as i32, self.max_height);
-                let top_y = (self.bottom_anchor - height).max(8);
+                let top_y = (self.bottom_anchor - height).max(self.min_y);
                 (self.x, top_y, self.width, height)
             }
             StitchDirection::Horizontal => {

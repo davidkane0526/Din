@@ -6,8 +6,8 @@ use super::update::{
 };
 use super::{settings_wnd_proc, SettingsState, SETTINGS_CLASS, SETTINGS_WIN, TIMER_ENSURE_VISIBLE};
 use crate::config::AppConfig;
-use crate::floating_ui::apply_window_app_icon;
 use crate::floating_ui::Win32Window;
+use crate::floating_ui::{apply_window_app_icon, monitor_work_area_at_cursor};
 use crate::material_host::{set_active_config, WindowMaterial};
 use crate::text::FontSet;
 use din_core::trf;
@@ -24,12 +24,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CreateWindowExW, GetClientRect, GetSystemMetrics, IsIconic, RegisterClassW,
-    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC,
-    HWND_NOTOPMOST, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, WM_SETFONT, WNDCLASSW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    BringWindowToTop, CreateWindowExW, GetClientRect, IsIconic, RegisterClassW, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, HWND_NOTOPMOST,
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+    SW_SHOWNOACTIVATE, WM_SETFONT, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
 pub fn sync_settings_material(st: &mut SettingsState) {
@@ -161,13 +160,14 @@ pub fn open_settings_window_inner(
         RegisterClassW(&wc);
     }
 
-    let sx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let sy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    // 在鼠标所在显示器的工作区居中，副屏上打开设置不再跳回主屏。
+    let work = monitor_work_area_at_cursor();
+    let (sx, sy) = (work.width as i32, work.height as i32);
     let scale = Win32Window(HWND::default()).scale_factor();
     let win_w = ((920.0 * scale).round() as i32).min(sx - 64).max(760);
     let win_h = ((640.0 * scale).round() as i32).min(sy - 80).max(520);
-    let x = ((sx - win_w) / 2).max(16);
-    let y = ((sy - win_h) / 2).max(16);
+    let x = work.x + ((sx - win_w) / 2).max(16);
+    let y = work.y + ((sy - win_h) / 2).max(16);
 
     let hwnd = unsafe {
         CreateWindowExW(

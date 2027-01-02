@@ -1,7 +1,7 @@
 //! 悬停提示。
 
 use super::layered::Win32Window;
-use super::system::{exclude_window_from_capture, rect_from, screen_size, window_rect};
+use super::system::{exclude_window_from_capture, monitor_work_area_for_rect, window_rect};
 use crate::material_host::{active_palette, WindowMaterial};
 use crate::render::Surface;
 use crate::text::FontSet;
@@ -11,12 +11,8 @@ use din_platform::SurfaceRole;
 use din_ui_core::placement;
 use din_ui_core::widgets::*;
 use din_ui_core::window::FloatingWindow;
-use std::mem::size_of;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
@@ -118,7 +114,7 @@ impl FloatingTooltip {
             avoid_rect,
             (tip_w, tip_h),
             gap,
-            screen_size(),
+            monitor_work_area_for_rect(bar),
         );
         self.present_card(tip_x, tip_y, tip_w, tip_h, label, keys);
     }
@@ -141,19 +137,7 @@ impl FloatingTooltip {
             return;
         };
         let (tip_w, tip_h, _, _) = measure_tooltip(label, keys, self.scale);
-        let work = unsafe {
-            let hmon = MonitorFromWindow(bar_hwnd, MONITOR_DEFAULTTONEAREST);
-            let mut mi = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if GetMonitorInfoW(hmon, &mut mi).as_bool() {
-                rect_from(mi.rcWork)
-            } else {
-                let (w, h) = screen_size();
-                PhysicalRect::new(0, 0, w as u32, h as u32)
-            }
-        };
+        let work = monitor_work_area_for_rect(bar);
         let gap = ToolbarTheme::for_scale(self.scale).tooltip_gap;
         let (tip_x, tip_y) =
             placement::tooltip_beside_pos(bar, btn_rect, (tip_w, tip_h), gap, work);

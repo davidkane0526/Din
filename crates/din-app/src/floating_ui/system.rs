@@ -4,17 +4,21 @@ use din_core::{PhysicalPoint, PhysicalRect};
 use std::mem::size_of;
 use std::sync::OnceLock;
 use windows::core::{s, w, PCWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, LOGPIXELSX};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromRect, ReleaseDC, LOGPIXELSX, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, GetWindowRect, LoadCursorW, LoadImageW, SendMessageW, SetCursor,
-    SetWindowDisplayAffinity, HTCAPTION, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, IDC_IBEAM,
-    IDC_SIZEALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CYICON,
-    SM_CYSCREEN, SM_CYSMICON, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCLBUTTONDOWN, WM_SETICON,
+    GetCursorPos, GetSystemMetrics, GetWindowRect, LoadCursorW, LoadImageW, SendMessageW,
+    SetCursor, SetWindowDisplayAffinity, HTCAPTION, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND,
+    IDC_IBEAM, IDC_SIZEALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON,
+    SM_CYICON, SM_CYSCREEN, SM_CYSMICON, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCLBUTTONDOWN,
+    WM_SETICON,
 };
 
 #[repr(C)]
@@ -84,6 +88,44 @@ pub(crate) fn include_window_in_capture(hwnd: HWND) {
 
 pub fn screen_size() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+/// 矩形所在显示器的工作区（避开任务栏，支持负坐标副屏与远程虚拟显示器）；
+/// 跨屏时取最近的显示器，查询失败回退主屏。悬浮 UI 的定位/钳制都应以它为准，
+/// 不能用主屏尺寸（`SM_CXSCREEN`）代替，否则副屏上会被钳回主屏。
+pub fn monitor_work_area_for_rect(rect: PhysicalRect) -> PhysicalRect {
+    let target = RECT {
+        left: rect.x,
+        top: rect.y,
+        right: rect.right(),
+        bottom: rect.bottom(),
+    };
+    unsafe {
+        let monitor = MonitorFromRect(&target, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !monitor.0.is_null() && GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let work = rect_from(info.rcWork);
+            if work.width > 0 && work.height > 0 {
+                return work;
+            }
+        }
+    }
+    let (w, h) = screen_size();
+    PhysicalRect::new(0, 0, w.max(0) as u32, h.max(0) as u32)
+}
+
+/// 鼠标所在显示器的工作区；无锚点窗口（设置/历史/翻译）居中时用，
+/// 跟着用户当前操作的屏幕走，而不是永远开在主屏。
+pub fn monitor_work_area_at_cursor() -> PhysicalRect {
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        monitor_work_area_for_rect(PhysicalRect::new(pt.x, pt.y, 1, 1))
+    } else {
+        monitor_work_area_for_rect(PhysicalRect::new(0, 0, 1, 1))
+    }
 }
 
 pub fn window_rect(hwnd: HWND) -> Option<PhysicalRect> {

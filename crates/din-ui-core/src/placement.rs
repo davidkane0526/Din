@@ -33,21 +33,24 @@ pub fn keep_on_screen(rect: PhysicalRect, screens: &[PhysicalRect]) -> PhysicalP
         .unwrap_or(here)
 }
 
-/// 悬浮栏默认贴在选区右下方，触底时翻到上方。
+/// 悬浮栏默认贴在选区右下方，触底时翻到上方。`work` 是锚点所在显示器的工作区，
+/// 副屏负坐标与侧边任务栏都靠它钳制，不能用主屏尺寸代替。
 pub fn floating_bar_pos(
     anchor: PhysicalRect,
     (bar_w, bar_h): (i32, i32),
     scale: f32,
-    (screen_w, screen_h): (i32, i32),
+    work: PhysicalRect,
 ) -> (i32, i32) {
     let margin = (10.0 * scale).round() as i32;
-    let x = (anchor.right() - bar_w).clamp(8, (screen_w - bar_w - 8).max(8));
-    let y = if anchor.bottom() + margin + bar_h + 8 <= screen_h {
+    let min_x = work.x + 8;
+    let x = (anchor.right() - bar_w).clamp(min_x, (work.right() - bar_w - 8).max(min_x));
+    let min_y = work.y + 8;
+    let y = if anchor.bottom() + margin + bar_h + 8 <= work.bottom() {
         anchor.bottom() + margin
-    } else if anchor.y - margin - bar_h >= 8 {
+    } else if anchor.y - margin - bar_h >= min_y {
         anchor.y - margin - bar_h
     } else {
-        (anchor.bottom() - margin - bar_h).max(8)
+        (anchor.bottom() - margin - bar_h).clamp(min_y, (work.bottom() - bar_h - 8).max(min_y))
     };
     (x, y)
 }
@@ -59,14 +62,15 @@ pub fn tooltip_pos(
     avoid: Option<PhysicalRect>,
     (tip_w, tip_h): (i32, i32),
     gap: i32,
-    (screen_w, screen_h): (i32, i32),
+    work: PhysicalRect,
 ) -> (i32, i32) {
     let center = bar.x + btn.x + btn.width as i32 / 2;
-    let x = (center - tip_w / 2).clamp(8, (screen_w - tip_w - 8).max(8));
+    let min_x = work.x + 8;
+    let x = (center - tip_w / 2).clamp(min_x, (work.right() - tip_w - 8).max(min_x));
     let above = bar.y - gap - tip_h;
     let below = bar.bottom() + gap;
-    let fits_above = above >= 4;
-    let fits_below = below + tip_h <= screen_h - 4;
+    let fits_above = above >= work.y + 4;
+    let fits_below = below + tip_h <= work.bottom() - 4;
     let clear = |y: i32| {
         avoid.is_none_or(|a| !overlaps(PhysicalRect::new(x, y, tip_w as u32, tip_h as u32), a))
     };
@@ -77,7 +81,7 @@ pub fn tooltip_pos(
     } else if fits_above {
         above
     } else {
-        below.min((screen_h - tip_h - 4).max(4))
+        below.min((work.bottom() - tip_h - 4).max(work.y + 4))
     };
     (x, y)
 }
@@ -111,7 +115,7 @@ pub fn tooltip_beside_pos(
 mod tests {
     use super::*;
 
-    const SCREEN: (i32, i32) = (1920, 1080);
+    const SCREEN: PhysicalRect = PhysicalRect::new(0, 0, 1920, 1080);
 
     #[test]
     fn a_window_from_an_unplugged_screen_moves_into_view() {
@@ -165,5 +169,22 @@ mod tests {
         let at = |x| tooltip_beside_pos(PhysicalRect::new(x, 200, 40, 500), btn, (80, 30), 6, work);
         assert_eq!(at(1860), (1774, 301));
         assert_eq!(at(20), (66, 301));
+    }
+
+    #[test]
+    fn bar_and_tooltip_stay_on_a_negative_coordinate_screen() {
+        // 副屏在主屏左侧（负坐标），底部任务栏占 40px：工作区 -1920..0 × 0..1040。
+        let work = PhysicalRect::new(-1920, 0, 1920, 1040);
+        let sel = PhysicalRect::new(-1600, 300, 600, 200);
+        assert_eq!(floating_bar_pos(sel, (300, 40), 1.0, work), (-1300, 510));
+        // 选区贴工作区底边：翻到选区上方，不压任务栏。
+        let low = PhysicalRect::new(-1600, 800, 600, 200);
+        assert_eq!(floating_bar_pos(low, (300, 40), 1.0, work), (-1300, 750));
+        // 选区占满副屏工作区：钳在工作区内侧。
+        assert_eq!(floating_bar_pos(work, (300, 40), 1.0, work), (-308, 990));
+        // 提示气泡同样不被钳回主屏。
+        let bar = PhysicalRect::new(-1300, 510, 300, 40);
+        let btn = PhysicalRect::new(100, 4, 32, 32);
+        assert_eq!(tooltip_pos(bar, btn, None, (80, 30), 6, work), (-1224, 474));
     }
 }
