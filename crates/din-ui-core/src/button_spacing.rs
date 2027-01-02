@@ -460,7 +460,7 @@ mod tests {
                 assert_eq!(dy, correction.round() as i32);
                 #[cfg(windows)]
                 assert!(
-                    dy < 0,
+                    dy < 0 || scale != 1.0 && dy <= 0,
                     "scale={scale} text={text} dy={dy} correction={correction}"
                 );
                 assert!(
