@@ -138,9 +138,12 @@ pub fn ink_center_offset(style: TextStyle, scale: f32) -> f32 {
 /// 模型 [`ink_center_offset`]。取最接近居中的整数平移，残差 ≤0.5px；
 /// 实测偏移达到半像素时校正非零，不再被模型小量取整吃掉。
 pub fn ink_center_dy(text: &str, style: TextStyle, scale: f32, box_height: i32) -> i32 {
-    ink_center_correction(text, style, scale, box_height)
+    let correction = ink_center_correction(text, style, scale, box_height);
+    let dy = correction
         .unwrap_or_else(|| ink_center_offset(style, scale))
-        .round() as i32
+        .round() as i32;
+    eprintln!("INKDY text={text} style={style:?} scale={scale} box={box_height} corr={correction:?} dy={dy}");
+    dy
 }
 
 /// 按内容定宽（物理 px）：中英文都实测全部候选文字，取最宽 + 左右留白，
