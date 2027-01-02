@@ -3,7 +3,7 @@
 use din_core::PhysicalRect;
 
 use crate::button_spacing::{
-    button_height, height_with_visual_pad, icon_gap, ink_center_offset, pad_x, text_button_width,
+    button_height, height_with_visual_pad, icon_gap, ink_center_dy, pad_x, text_button_width,
     PadDensity,
 };
 use crate::surface::Surface;
@@ -107,8 +107,10 @@ pub fn draw_tooltip_card_themed(
     surface.stroke_rounded_rect(tip_rect, tip_radius, t.border_width, palette.border);
 
     let mut cx = tip_rect.x + pad_x;
-    // 行盒居中不等于墨迹居中：按固有空白差平移，墨迹中心对齐条中心（规则 02）。
-    let label_dy = ink_center_offset(TOOLTIP_STYLE, t.scale).round() as i32;
+    // 行盒居中不等于墨迹居中：按文案实测墨迹上下界平移，墨迹中心对齐
+    // 条中心（规则 02）。代表字形模型在 scale=1 时校正量仅 +0.26px、
+    // 取整为 0 且方向与实测相反（墨迹实际偏下约 1px），不能只靠模型。
+    let label_dy = ink_center_dy(label, TOOLTIP_STYLE, t.scale, tip_rect.height as i32);
     texts.push(TextRun {
         x: cx,
         y: tip_rect.y + label_dy,
@@ -121,11 +123,10 @@ pub fn draw_tooltip_card_themed(
     });
     cx += label_w;
 
-    // 徽标按墨迹中心与文案对齐：浮点居中再叠加徽标字号的墨迹校正，
-    // 不再整数居中（旧 (26-17)/2 本身就偏下 0.5px）。
-    let key_dy = ink_center_offset(TOOLTIP_KEY_STYLE, t.scale);
-    let key_y =
-        tip_rect.y + (((tip_rect.height as i32 - key_h) as f32) * 0.5 + key_dy).round() as i32;
+    // 徽标矩形本身与条浮点居中（旧整数居中 (26-17)/2 本身就偏下 0.5px）；
+    // 徽标文字再按自身实测墨迹校正，与文案墨迹中心一致。
+    // 矩形不再叠加文字校正量，避免与文字平移双重计数。
+    let key_y = tip_rect.y + ((tip_rect.height as i32 - key_h) as f32 * 0.5).round() as i32;
     for (i, key) in keys.iter().take(3).enumerate() {
         cx += gap;
         let kw = key_widths[i];
@@ -133,7 +134,7 @@ pub fn draw_tooltip_card_themed(
         surface.fill_rounded_rect(krc, t.tooltip_key_radius, palette.key_bg);
         texts.push(TextRun {
             x: krc.x,
-            y: krc.y + key_dy.round() as i32,
+            y: krc.y + ink_center_dy(key, TOOLTIP_KEY_STYLE, t.scale, key_h),
             width: kw,
             height: key_h,
             text: (*key).into(),
@@ -198,8 +199,10 @@ mod tests {
 
     #[test]
     fn tooltip_ink_centers_align() {
-        // 文案与徽标文字都带墨迹中心校正，徽标中心与条中心偏差 ≤1px。
-        let (tip_w, tip_h, _, _) = measure_tooltip("描边", &["7"], 1.0);
+        // 文案与徽标文字都按实测墨迹校正（雅黑 scale=1 时非零、向上，
+        // 不再被模型小量取整成 0），徽标矩形中心与条中心偏差 ≤0.5px。
+        let label = "描边：点一下或按住滑过几块，滚轮换层";
+        let (tip_w, tip_h, _, _) = measure_tooltip(label, &["7"], 1.0);
         let mut buf = vec![0u8; (tip_w * tip_h * 4) as usize];
         let mut texts = Vec::new();
         {
@@ -207,7 +210,7 @@ mod tests {
             draw_tooltip_card(
                 &mut surface,
                 PhysicalRect::new(0, 0, tip_w as u32, tip_h as u32),
-                "描边",
+                label,
                 &["7"],
                 1.0,
                 false,
@@ -215,16 +218,19 @@ mod tests {
             );
         }
         assert_eq!(texts.len(), 2);
-        assert_eq!(
-            texts[0].y,
-            ink_center_offset(TextStyle::UiRegular, 1.0).round() as i32
-        );
+        let label_dy = ink_center_dy(label, TOOLTIP_STYLE, 1.0, tip_h);
+        assert_eq!(texts[0].y, label_dy);
+        // 雅黑下墨迹偏下，校正应向上且非零；其他字体方向随实测。
+        #[cfg(windows)]
+        assert!(label_dy < 0, "label_dy={label_dy} 应向上校正");
         let key_h = tooltip_key_height(1.0);
-        let badge_center2 =
-            (texts[1].y - ink_center_offset(TextStyle::UiCaption, 1.0).round() as i32) * 2 + key_h;
+        let key_dy = ink_center_dy("7", TOOLTIP_KEY_STYLE, 1.0, key_h);
+        let key_y = texts[1].y - key_dy;
         assert!(
-            (badge_center2 - tip_h).abs() <= 2,
-            "badge_center2={badge_center2} tip_h={tip_h}"
+            (key_y * 2 + key_h - tip_h).abs() <= 1,
+            "key_y={key_y} key_h={key_h} tip_h={tip_h}"
         );
+        #[cfg(windows)]
+        assert!(key_dy <= 0, "key_dy={key_dy} 不应向下校正");
     }
 }

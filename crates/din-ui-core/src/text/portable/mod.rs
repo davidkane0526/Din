@@ -44,6 +44,22 @@ pub fn line_metrics(style: TextStyle, scale: f32) -> Option<(f32, f32)> {
     Some((ascent + descent, ascent))
 }
 
+/// 实测墨迹上下界与基线（相对盒顶，见 `text::ink_center_correction`）：
+/// 绘制侧基线落在盒内 `(box_height - 行盒高) / 2 + ascent` 处，
+/// 字形轮廓 bounds 相对基线给出墨迹上下界。
+pub fn ink_bounds_y(
+    text: &str,
+    style: TextStyle,
+    scale: f32,
+    box_height: i32,
+) -> Option<(f32, f32, f32)> {
+    let setter = setter(style, scale)?;
+    let (ink_top, ink_bottom) = setter.ink_bounds_y(text)?;
+    let (ascent, descent) = setter.ascent_descent();
+    let baseline = (box_height as f32 - ascent - descent) * 0.5 + ascent;
+    Some((baseline + ink_top, baseline + ink_bottom, baseline))
+}
+
 pub fn measure_text_width(text: &str, style: TextStyle, scale: f32) -> f32 {
     if text.is_empty() {
         return 0.0;

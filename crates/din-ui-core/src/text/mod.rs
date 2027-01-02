@@ -239,3 +239,83 @@ pub fn line_blank(style: TextStyle, scale: f32) -> (f32, f32) {
         (line_h - ink_bottom).clamp(0.0, line_h),
     )
 }
+
+/// 实测墨迹中心校正（物理 px）：单行文字按行盒段落居中放进高 `box_height`
+/// 的矩形时，实际字形墨迹（黑盒）中心相对矩形中心的偏移，取反即绘制时
+/// 应给文字矩形 y 加的平移量，正值下移、负值上移。
+///
+/// 代表字形模型（[`line_blank`]）与真实字体/文案偏差可达 1px 量级：
+/// 微软雅黑 UI 的 ascent/descent 不对称、全角标点墨迹顶低于汉字，
+/// 模型校正量在 scale=1 时甚至被取整成 0（beta.17 实测 tooltip 墨迹
+/// 中心仍偏下约 1px）。因此绘制侧优先用这里量到的真实墨迹上下界：
+/// Windows 读 DirectWrite 布局的 `GetOverhangMetrics`（墨迹相对布局盒
+/// 的溢出量，负值即盒内留白），portable 读字形轮廓 bounds。
+/// 量不到（无字体/空文案）返回 `None`，调用方回退模型校正。
+///
+/// 结果按（文案、样式、缩放、盒高）缓存，绘制热路径不重复建布局。
+pub fn ink_center_correction(
+    text: &str,
+    style: TextStyle,
+    scale: f32,
+    box_height: i32,
+) -> Option<f32> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    type CacheKey = (String, TextStyle, u16, i32);
+    thread_local! {
+        static CACHE: RefCell<HashMap<CacheKey, Option<f32>>> = RefCell::new(HashMap::new());
+    }
+    if text.is_empty() || box_height <= 0 {
+        return None;
+    }
+    let scale_key = (scale.clamp(1.0, 3.0) * 100.0).round() as u16;
+    let key = (text.to_string(), style, scale_key, box_height);
+    if let Some(cached) = CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return cached;
+    }
+    let font_px = font_size_logical(style) * scale.clamp(1.0, 3.0);
+    let measured = backend::ink_bounds_y(text, style, scale, box_height)
+        .and_then(|(ink_top, ink_bottom, baseline)| {
+            if !(ink_top.is_finite() && ink_bottom.is_finite() && baseline.is_finite())
+                || ink_bottom <= ink_top
+            {
+                return None;
+            }
+            // 绘制时基线会被网格拟合吸附到整数像素（DirectWrite DEFAULT
+            // 渲染模式 / portable 取整基线），设计墨迹界不含这一步：
+            // beta.17 快照里墨迹行 9..20、上/下留白 9/7，设计中心却只
+            // 偏下不到半像素，吸附把整行又往下推。校正须按吸附后的
+            // 实际墨迹位置算，否则取整后仍为 0、视觉上继续偏下。
+            let snap = baseline.round() - baseline;
+            let (ink_top, ink_bottom, baseline) =
+                (ink_top + snap, ink_bottom + snap, baseline + snap);
+            // 视觉中心以字身主体为准：g/y 降部、全角标点尾巴等稀疏笔画
+            // 会把全文墨迹界中心拉偏（英文文案实测多偏约 1px），故上下界
+            // 钳制在字身主体范围内（基线上 1.0em、基线下 0.10em），
+            // 汉字/数字/大写字母墨迹不受影响，只截降部与标点尾巴。
+            let top = ink_top.max(baseline - font_px);
+            let bottom = ink_bottom.min(baseline + font_px * 0.10);
+            // 按墨迹像素行中心校正，不按设计墨迹界中心：文字只能整数
+            // 平移、字形又被网格拟合吸附到像素行，视觉留白对称与否由
+            // 墨迹占的行决定。雅黑 13 号实测设计中心只偏下 0.2px，
+            // 但墨迹行 9..20、上/下留白 9/7，仍明显偏下；行中心
+            // 校正给出 -1px，上/下留白变为 8/8。行界按任意覆盖取
+            // （墨迹界触及的行都算有墨，与快照像素量测口径一致）。
+            let top_row = top.floor();
+            let bottom_row = bottom.ceil() - 1.0;
+            if bottom_row < top_row {
+                return None;
+            }
+            Some(box_height as f32 * 0.5 - (top_row + bottom_row + 1.0) * 0.5)
+        })
+        // 校正量不可能超过半个字号量级；超出说明量测异常，宁可回退模型。
+        .filter(|v| v.is_finite() && v.abs() <= font_px);
+    CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() >= 256 {
+            map.clear();
+        }
+        map.insert(key, measured);
+    });
+    measured
+}

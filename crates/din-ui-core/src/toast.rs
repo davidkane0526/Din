@@ -2,7 +2,7 @@
 
 use din_core::{PhysicalRect, Rgba};
 
-use crate::button_spacing::ink_center_offset;
+use crate::button_spacing::ink_center_dy;
 use crate::icons::{draw_checkmark_icon, draw_toolbar_icon_sized};
 use crate::session::ToolbarAction;
 use crate::surface::Surface;
@@ -163,10 +163,11 @@ pub fn rasterize_pill(
         surface.fill_rounded_rect(rect, r, palette.pill_bg);
         surface.stroke_rounded_rect(rect, r, (1.0 * s).max(1.0), palette.pill_border);
     }
-    // 整高行盒居中 + 墨迹中心校正（规则 02），不再用写死行高凑位置。
+    // 整高行盒居中 + 实测墨迹中心校正（规则 02），不再用写死行高凑位置；
+    // 模型校正量取整为 0 时胶囊文字同样偏下（beta.17 快照实测约 1.5px）。
     vec![TextRun {
         x: 0,
-        y: ink_center_offset(TextStyle::UiBodySemibold, s).round() as i32,
+        y: ink_center_dy(text, TextStyle::UiBodySemibold, s, h),
         width: w,
         height: h,
         text: text.into(),
